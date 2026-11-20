@@ -68,13 +68,12 @@ private nonisolated struct SupplementalDataCache {
     var rateLimits: AccountRateLimitsResponse?
     var usage: AccountUsageResponse?
 
-    /// 返回缓存是否因账户变化而被丢弃, 调用方直接据此记录日志
-    @discardableResult
-    mutating func useAccount(_ account: CodexAccount) -> Bool {
-        guard self.account != account else { return false }
-        let hadCachedAccount = self.account != nil
+    mutating func useAccount(_ account: CodexAccount) {
+        guard !account.hasSameQuotaContext(as: self.account) else { return }
+        if self.account != nil {
+            AppLog.app.notice("额度缓存已丢弃: reason=accountChanged")
+        }
         self = Self(account: account)
-        return hadCachedAccount
     }
 }
 
@@ -328,9 +327,7 @@ actor CodexStatusService {
             throw AppServerError.notLoggedIn
         }
 
-        if supplementalDataCache.useAccount(account) {
-            AppLog.app.notice("额度缓存已丢弃: reason=accountChanged")
-        }
+        supplementalDataCache.useAccount(account)
 
         let rateLimitsResponse = try connection.session.perform(AccountRequests.rateLimits)
         supplementalDataCache.rateLimits = rateLimitsResponse
@@ -370,7 +367,7 @@ actor CodexStatusService {
         ) throws -> CachedSupplementalRead<Value> {
             // 缓存回退只包住接口读取, 认证刷新失败必须继续上抛
             try readWithAuthRefresh {
-                guard currentAccountResponse?.account == expectedAccount else { throw SupplementalReadError.accountChanged }
+                guard expectedAccount.hasSameQuotaContext(as: currentAccountResponse?.account) else { throw SupplementalReadError.accountChanged }
                 do {
                     let value = try Self.read(request, using: connection)
                     cache = value
@@ -402,12 +399,9 @@ actor CodexStatusService {
         }
 
         func readSnapshot() throws -> CodexQuotaSnapshot {
-            guard let accountResponse = currentAccountResponse,
-                  let account = accountResponse.account else { throw AppServerError.notLoggedIn }
+            guard let account = currentAccountResponse?.account else { throw AppServerError.notLoggedIn }
             trace.failureStage = .snapshot
-            if supplementalDataCache.useAccount(account) {
-                AppLog.app.notice("额度缓存已丢弃: reason=accountChanged")
-            }
+            supplementalDataCache.useAccount(account)
 
             let rateLimitsRead = try readSupplemental(AccountRequests.rateLimits, expectedAccount: account, cache: &supplementalDataCache.rateLimits)
             trace.rateLimits = rateLimitsRead.step
@@ -422,6 +416,7 @@ actor CodexStatusService {
 
             // rateLimits/usage 都可为空, 只要账户有效就让 UI 展示"暂无数据"
 
+            guard let accountResponse = currentAccountResponse else { throw AppServerError.notLoggedIn }
             let snapshot = try CodexQuotaSnapshot(
                 accountResponse: accountResponse,
                 rateLimitsResponse: rateLimitsRead.value,
