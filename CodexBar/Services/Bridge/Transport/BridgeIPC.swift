@@ -3,7 +3,7 @@ import Foundation
 
 nonisolated enum BridgeIPC {
     struct EndSession: Error {}
-    static let maximumRequestBytes = 256 * 1024
+    static let maximumRequestBytes = 2 * 1024 * 1024
     static let connected = Data("{\"bridge\":\"connected\"}\n".utf8)
     static let endSession = Data("{\"bridge\":\"end\"}\n".utf8)
 

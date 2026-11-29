@@ -109,7 +109,7 @@ nonisolated enum BridgeTool: String, CaseIterable {
             switch self {
             case .taskID, .turnID, .requestID, .operationID: 512
             case .project: Int(PATH_MAX)
-            case .prompt, .message: 64 * 1024
+            case .prompt, .message: 256 * 1024
             case .after, .cursor, .status: 8192
             case .locale: 128
             case .timeoutSeconds: 0

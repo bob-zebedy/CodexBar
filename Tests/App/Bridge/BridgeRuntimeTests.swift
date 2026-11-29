@@ -588,6 +588,22 @@ struct BridgeRuntimeTests {
         #expect(throws: BridgeFailure.self) { try BridgeTool.start.parse(args(257)) }
     }
 
+    @Test(arguments: [BridgeTool.start, .reply])
+    func submissionTextLimitUsesUTF8Bytes(tool: BridgeTool) throws {
+        let field = tool == .start ? "prompt" : "message"
+        var arguments: [String: BridgeJSON] = tool == .start ? ["project": "/tmp"] : ["taskId": "task"]
+        arguments["operationId"] = "submit"
+        let limit = 256 * 1024
+        let text = String(repeating: "é", count: limit / 2)
+        let description = try #require(tool.definition["inputSchema"]["properties"][field]["description"].text)
+        #expect(description.contains("\(limit) UTF-8 bytes"))
+        arguments[field] = .string(text)
+        _ = try tool.parse(.object(arguments))
+        arguments[field] = .string(text + "a")
+        let error = #expect(throws: BridgeFailure.self) { try tool.parse(.object(arguments)) }
+        #expect(error?.code == "invalid_argument" && error?.detail == field)
+    }
+
     @Test(.tags(.integration))
     func waitTimeoutRuleIsVisibleInToolDiscoveryAndInErrors() async throws {
         let preferences = try TestPreferences()

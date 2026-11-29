@@ -5,7 +5,7 @@ import Testing
 
 struct BridgeTransportTests {
     @Test func lineReaderDeliversCompleteLinesBeforeAnOversizedLine() throws {
-        let maxLine = Data(repeating: 97, count: 256 * 1024)
+        let maxLine = Data(repeating: 97, count: 2 * 1024 * 1024)
         var reader = BridgeLineReader(limit: BridgeIPC.maximumRequestBytes)
         var first = Data([10]) + maxLine.dropLast()
         #expect(try reader.nextLine(in: &first) == nil)
@@ -151,9 +151,11 @@ struct BridgeTransportTests {
         let handshake = try receive()
         #expect(handshake["session"] == .null && handshake["result"]["protocolVersion"] == "2025-11-25")
         try send(["jsonrpc": "2.0", "method": "notifications/initialized"])
-        try call(2, "codex_start", ["project": .string(directory.path), "prompt": "check", "operationId": "first"])
+        let prompt = String(repeating: "line 01\n", count: 32 * 1024)
+        try call(2, "codex_start", ["project": .string(directory.path), "prompt": .string(prompt), "operationId": "first"])
         let first = try receive()["result"]["structuredContent"]
         let task = try #require(first["taskId"].text)
+        #expect(upstream.answer?["params"]["input"].elements.first?["text"].text == prompt)
         func openApproval(_ runtime: BridgeRuntime, turn: BridgeJSON, id: Int) async throws -> BridgeJSON {
             try await runtime.receive(["id": .integer(id), "method": "item/commandExecution/requestApproval", "params": [
                 "threadId": .string(task), "turnId": turn, "itemId": "cmd", "command": "pwd", "cwd": .string(directory.path), "reason": "Check?"
