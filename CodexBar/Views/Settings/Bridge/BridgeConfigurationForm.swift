@@ -1,14 +1,16 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct BridgeConfigurationForm: View {
     let configuration: BridgeConfiguration?
     let errorMessage: String?
     let save: (String, BridgePermissions) -> Void
     @FocusState private var nameFocused: Bool
+    @State private var choosingDirectories = false
     @State private var name: String
     @State private var permissions: BridgePermissions
 
-    init(configuration: BridgeConfiguration? = nil, errorMessage: String? = nil, save: @escaping (String, BridgePermissions) -> Void) {
+    init(configuration: BridgeConfiguration?, errorMessage: String?, save: @escaping (String, BridgePermissions) -> Void) {
         self.configuration = configuration
         self.errorMessage = errorMessage
         self.save = save
@@ -35,25 +37,38 @@ struct BridgeConfigurationForm: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("bridge.permissions.title")
                         VStack(spacing: 0) {
-                            permission("bridge.permissions.file.title", hint: "bridge.permissions.file.description", selection: $permissions.writable) {
-                                ForEach([false, true], id: \.self) { writable in
-                                    Text(BridgePermissions.fileAccessTitle(writable: writable)).tag(writable)
+                            permission("bridge.permissions.sandbox.title", hint: "bridge.permissions.sandbox.description", selection: $permissions.sandbox) {
+                                ForEach(BridgePermissions.Sandbox.allCases, id: \.self) { mode in
+                                    Text(mode.title).tag(mode)
                                 }
                             }
+                            if permissions.sandbox == .workspaceWrite {
+                                VStack(spacing: 0) {
+                                    Divider()
+                                    directories
+                                }
+                                .padding(.leading, 14)
+                            }
                             Divider()
-                            permission("bridge.permissions.network.title", hint: "bridge.permissions.network.description", selection: $permissions.network) {
+                            permission("bridge.permissions.network.title", hint: "bridge.permissions.network.description", selection: networkSelection) {
                                 ForEach(BridgePermissions.Network.allCases, id: \.self) { network in
-                                    if network != .ask || permissions.approval == .ask {
-                                        Text(network.title).tag(network)
-                                    }
+                                    Text(network.title).tag(network)
                                 }
                             }
+                            .disabled(permissions.sandbox == .fullAccess)
                             Divider()
-                            permission("bridge.permissions.additional.title", hint: "bridge.permissions.additional.description", selection: approvalSelection) {
+                            permission("bridge.permissions.approval.title", hint: "bridge.permissions.approval.description", selection: $permissions.approval) {
                                 ForEach(BridgePermissions.Approval.allCases, id: \.self) { approval in
                                     Text(approval.title).tag(approval)
                                 }
                             }
+                            Divider()
+                            permission("bridge.permissions.reviewer.title", hint: "bridge.permissions.reviewer.description", selection: $permissions.approvalsReviewer) {
+                                ForEach(BridgePermissions.Reviewer.allCases, id: \.self) { reviewer in
+                                    Text(reviewer.title).tag(reviewer)
+                                }
+                            }
+                            .disabled(permissions.approval == .deny)
                         }
                         .padding(.horizontal, 14)
                         .bridgeSettingsGroup()
@@ -99,15 +114,56 @@ struct BridgeConfigurationForm: View {
         .padding(.vertical, 10)
     }
 
-    private var approvalSelection: Binding<BridgePermissions.Approval> {
-        Binding(get: { permissions.approval }, set: { approval in
-            var next = permissions
-            next.approval = approval
-            if !next.isValid {
-                next.network = .deny
+    private var networkSelection: Binding<BridgePermissions.Network> {
+        Binding(get: { permissions.effectiveNetwork }, set: { permissions.network = $0 })
+    }
+
+    private var directories: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack {
+                    Text("bridge.permissions.directories.title")
+                        .font(.system(size: 14, weight: .semibold))
+                    Spacer()
+                    Button("bridge.permissions.directories.add") { choosingDirectories = true }
+                }
+                Text("bridge.permissions.directories.description")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            permissions = next
-        })
+            if !permissions.writableRoots.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(permissions.writableRoots, id: \.self) { path in
+                        HStack(spacing: 6) {
+                            Button(role: .destructive) {
+                                permissions.writableRoots.removeAll { $0 == path }
+                            } label: {
+                                Label("bridge.permissions.directories.remove", systemImage: "minus.circle.fill")
+                                    .labelStyle(.iconOnly)
+                                    .foregroundStyle(.red)
+                                    .frame(width: 20, height: 20)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            Text(verbatim: path)
+                                .font(.caption)
+                                .textSelection(.enabled)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.vertical, 10)
+        .fileImporter(isPresented: $choosingDirectories, allowedContentTypes: [.folder], allowsMultipleSelection: true) { result in
+            guard case let .success(urls) = result else { return }
+            for url in urls {
+                let path = url.standardizedFileURL.path
+                if !permissions.writableRoots.contains(path) {
+                    permissions.writableRoots.append(path)
+                }
+            }
+        }
     }
 
     private var trimmedName: String {
@@ -124,9 +180,13 @@ struct BridgeConfigurationForm: View {
     }
 }
 
-extension BridgePermissions {
-    static func fileAccessTitle(writable: Bool) -> LocalizedStringResource {
-        writable ? "bridge.permissions.file.read-write" : "bridge.permissions.file.read-only"
+extension BridgePermissions.Sandbox {
+    var title: LocalizedStringResource {
+        switch self {
+        case .readOnly: "bridge.permissions.sandbox.read-only"
+        case .workspaceWrite: "bridge.permissions.sandbox.workspace-write"
+        case .fullAccess: "bridge.permissions.sandbox.full-access"
+        }
     }
 }
 
@@ -134,7 +194,6 @@ extension BridgePermissions.Network {
     var title: LocalizedStringResource {
         switch self {
         case .deny: "bridge.permissions.network.deny"
-        case .ask: "bridge.permissions.network.ask"
         case .allow: "bridge.permissions.network.allow"
         }
     }
@@ -143,8 +202,17 @@ extension BridgePermissions.Network {
 extension BridgePermissions.Approval {
     var title: LocalizedStringResource {
         switch self {
-        case .ask: "bridge.permissions.additional.ask"
-        case .deny: "bridge.permissions.additional.deny"
+        case .ask: "bridge.permissions.approval.ask"
+        case .deny: "bridge.permissions.approval.deny"
+        }
+    }
+}
+
+extension BridgePermissions.Reviewer {
+    var title: LocalizedStringResource {
+        switch self {
+        case .user: "bridge.permissions.reviewer.user"
+        case .autoReview: "bridge.permissions.reviewer.auto-review"
         }
     }
 }

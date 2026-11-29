@@ -3,7 +3,14 @@ import Foundation
 import SQLite3
 
 nonisolated struct BridgeConfiguration: Identifiable, Equatable, Sendable {
+    static let maximumCount = 64
     static let maximumNameLength = 30
+
+    struct LimitReached: LocalizedError {
+        var errorDescription: String? {
+            String(localized: "bridge.configuration.limit-reached", defaultValue: "\(BridgeConfiguration.maximumCount, specifier: "%lld")")
+        }
+    }
 
     let id: UUID
     let name: String

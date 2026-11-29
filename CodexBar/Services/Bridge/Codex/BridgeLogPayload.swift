@@ -95,9 +95,9 @@ nonisolated enum BridgeLogPayload {
             var result = Data()
             var start = data.startIndex
             for (range, replacement) in replacements.sorted(by: { $0.0.lowerBound < $1.0.lowerBound }) {
-                result.append(data[start ..< data.startIndex + range.lowerBound])
+                result.append(data[start ..< range.lowerBound])
                 result.append(replacement)
-                start = data.startIndex + range.upperBound
+                start = range.upperBound
             }
             result.append(data[start...])
             return String(data: result, encoding: .utf8) ?? ""
@@ -161,23 +161,19 @@ nonisolated enum BridgeLogPayload {
 
     /// 在已经过协议层解析的 JSON 中定位值, 只有选中的字符串需要解码和重新编码
     private struct Value {
-        let bytes: ArraySlice<UInt8>
+        let bytes: Data
 
         init(_ data: Data) {
-            bytes = Array(data)[...].drop(while: Self.whitespace)
-        }
-
-        init(bytes: ArraySlice<UInt8>) {
-            self.bytes = bytes
+            bytes = data.drop(while: Self.whitespace)
         }
 
         var string: String? {
             guard bytes.first == 34, bytes.last == 34 else { return nil }
             let content = bytes.dropFirst().dropLast()
             if content.contains(92) {
-                return try? JSONDecoder().decode(String.self, from: Data(bytes))
+                return try? JSONDecoder().decode(String.self, from: bytes)
             }
-            return String(bytes: content, encoding: .utf8)
+            return String(data: content, encoding: .utf8)
         }
 
         var fields: [String: Value] {
@@ -204,7 +200,7 @@ nonisolated enum BridgeLogPayload {
             byte == 32 || byte == 9 || byte == 10 || byte == 13
         }
 
-        private static func take(from rest: inout ArraySlice<UInt8>) -> Value? {
+        private static func take(from rest: inout Data) -> Value? {
             rest = rest.drop { whitespace($0) || $0 == 58 || $0 == 44 }
             guard let first = rest.first, first != 125, first != 93 else { return nil }
             var end = rest.startIndex
@@ -234,7 +230,7 @@ nonisolated enum BridgeLogPayload {
                     }
                 }
             } while depth > 0 && end < rest.endIndex
-            let value = Value(bytes: rest[..<end])
+            let value = Value(rest[..<end])
             rest = rest[end...]
             return value
         }

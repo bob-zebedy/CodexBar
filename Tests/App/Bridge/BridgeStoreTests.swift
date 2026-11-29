@@ -2,13 +2,21 @@ import Foundation
 import Testing
 
 struct BridgeStoreTests {
+    @Test func bridgeJSONPreservesBytesUsedToIdentifyRetries() throws {
+        let message: BridgeJSON = ["z": "/目录/a", "a": [.bool(true), .null, .integer(-17), .number(1.25)]]
+        let expected = #"{"a":[true,null,-17,1.25],"z":"/目录/a"}"#
+        #expect(try message.data() == Data(expected.utf8))
+        #expect(try message.jsonText() == expected)
+        #expect(throws: EncodingError.self) { try BridgeJSON.number(.infinity).jsonText() }
+    }
+
     @Test(.tags(.integration))
     func configurationPermissionsValidateOnWriteAndRead() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = try BridgeStore(directory: directory)
         let configuration = BridgeConfiguration(id: UUID(), name: "reader", permissions: .init())
-        let invalid = BridgeConfiguration(id: configuration.id, name: "invalid", permissions: .init(network: .ask, approval: .deny))
+        let invalid = BridgeConfiguration(id: configuration.id, name: "invalid", permissions: .init(writableRoots: ["relative"]))
         #expect(throws: BridgeFailure.self) { try store.addConfiguration(invalid, token: "token") }
         try store.addConfiguration(configuration, token: "token")
         #expect(throws: BridgeFailure.self) { try store.updateConfiguration(invalid) }
@@ -18,12 +26,11 @@ struct BridgeStoreTests {
         try store.db.rows("SELECT permissions FROM configurations") { row in
             stored = try JSONDecoder().decode(BridgeJSON.self, from: Data(BridgeSQLite.text(row, 0).utf8))
         }
-        #expect(stored == ["writable": .bool(false), "network": "ask", "approval": "ask"])
-        for json in [
-            #"{"writable":false,"network":"ask","approval":"deny"}"#,
-            #"{"writable":true,"network":"unknown","approval":"ask"}"#,
-            #"{"writable":true,"network":"allow"}"#
-        ] {
+        #expect(stored == ["sandbox": "read-only", "network": "deny", "approval": "on-request", "approvalsReviewer": "user", "writableRoots": []])
+        for (key, value) in [("sandbox", "unknown"), ("network", "ask"), ("approval", "sometimes"), ("approvalsReviewer", "unknown")] {
+            var fields = try #require(stored?.fields)
+            fields[key] = .string(value)
+            let json = try BridgeJSON.object(fields).jsonText()
             try store.db.run("UPDATE configurations SET permissions = ?", [.text(json)])
             let failure = #expect(throws: BridgeFailure.self) { try store.configurations() }
             #expect(failure?.code == "invalid_configuration")
@@ -48,6 +55,38 @@ struct BridgeStoreTests {
         #expect(conflict?.code == "operation_conflict")
         try reopened.prune(now: Date().addingTimeInterval(BridgeStore.retention + 1))
         #expect(try reopened.replay(key, digest: digest) == nil)
+    }
+
+    @Test(.tags(.integration))
+    func runtimePrunesDailyAndRetriesFiveSecondsAfterDatabaseContention() async throws {
+        let directory = try TestDirectory()
+        defer { try? directory.remove() }
+        let preferences = try TestPreferences()
+        defer { preferences.remove() }
+        let runtime = try preferences.makeBridgeRuntime(in: directory.url) { BridgeFixture() }
+        let configuration = try await runtime.createConfiguration(name: "reader")
+        let store = try BridgeStore(directory: directory.url)
+        let now = Date()
+        let expired = BridgeTaskRecord(id: "expired", configurationID: configuration.id, project: directory.url.path, title: "", status: .completed, updated: now.addingTimeInterval(-BridgeStore.retention - 1))
+        try store.insertTask(expired)
+        try await runtime.pruneIfNeeded(now: now)
+        #expect(try store.task(expired.id) != nil)
+
+        let due = now.addingTimeInterval(86400)
+        try store.db.run("BEGIN IMMEDIATE")
+        try await runtime.pruneIfNeeded(now: due)
+        try store.db.run("COMMIT")
+        try await runtime.pruneIfNeeded(now: due.addingTimeInterval(4))
+        #expect(try store.task(expired.id) != nil)
+        let retry = due.addingTimeInterval(5)
+        try await runtime.pruneIfNeeded(now: retry)
+        #expect(try store.task(expired.id) == nil)
+
+        try store.insertTask(expired)
+        try await runtime.pruneIfNeeded(now: retry.addingTimeInterval(86399))
+        #expect(try store.task(expired.id) != nil)
+        try await runtime.pruneIfNeeded(now: retry.addingTimeInterval(86400))
+        #expect(try store.task(expired.id) == nil)
     }
 
     @Test(.tags(.integration))

@@ -27,7 +27,7 @@ extension BridgeRuntime {
     func restore(_ record: BridgeTaskRecord) throws {
         let configuration = try requireConfiguration(record.configurationID)
         guard try resolveProject(record.project) == record.project else { throw BridgeFailure("project_changed") }
-        var params = configuration.permissions.threadOptions(project: record.project, bridgeDirectory: directory)
+        var params = try configuration.permissions.threadOptions(project: record.project, bridgeDirectory: directory)
         params["threadId"] = .string(record.id)
         params["excludeTurns"] = .bool(true)
         let result = try call("thread/resume", .object(params))
@@ -118,8 +118,8 @@ extension BridgeRuntime {
         try setStatus(waiting ? .waiting : .running, taskID: id, turnID: turn)
     }
 
-    func setStatus(_ status: BridgeTurnStatus, taskID: String, turnID: String, canReplaceLatestTurn: Bool = true) throws {
-        guard var task = try taskRecord(for: taskID), canReplaceLatestTurn || task.latestTurnID == turnID, task.latestTurnID != turnID || task.status != status else { return }
+    func setStatus(_ status: BridgeTurnStatus, taskID: String, turnID: String) throws {
+        guard var task = try taskRecord(for: taskID), task.latestTurnID != turnID || task.status != status else { return }
         task.latestTurnID = turnID
         task.status = status
         task.updated = Date()
@@ -186,7 +186,7 @@ extension BridgeRuntime {
                 try attach(original)
                 id = createdThread
             } else {
-                var options = configuration.permissions.threadOptions(project: project, bridgeDirectory: directory)
+                var options = try configuration.permissions.threadOptions(project: project, bridgeDirectory: directory)
                 options["threadSource"] = "codexbar_bridge"
                 try open()
                 try Task.checkCancellation()
@@ -236,7 +236,8 @@ extension BridgeRuntime {
         guard let current = try taskRecord(for: id) else { throw BridgeFailure("task_not_found") }
         if let target = mode.target {
             guard current.latestTurnID == target, current.status.isActive else { throw BridgeFailure("turn_changed") }
-            guard case .verified = subscriptions[id] else { throw BridgeFailure("policy_mismatch") }
+            let permissions = try requireConfiguration(current.configurationID).permissions
+            guard subscriptions[id] == .verified(permissions) else { throw BridgeFailure("policy_mismatch") }
         } else {
             if case .first = mode, current.latestTurnID != nil {
                 throw BridgeFailure("turn_changed")

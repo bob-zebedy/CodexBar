@@ -49,7 +49,7 @@ actor BridgeRuntime {
             guard isTrackingTask, request.form != nil else { return false }
             guard request.method.isApproval else { return true }
             guard case let .verified(applied) = self else { return false }
-            return applied == request.permissions || request.isPermitted(by: applied)
+            return applied == request.permissions
         }
     }
 
@@ -65,8 +65,8 @@ actor BridgeRuntime {
     }
 
     var waiters: [UUID: Waiter] = [:]
-    var lastPruned = Date.distantPast
-    private var pruneRetryAfter = Date.distantPast
+    private static let pruneInterval: TimeInterval = 86400
+    private var nextPruneAt = Date.distantPast
     var recoveryAfter: [String: Date] = [:]
 
     init(directory: URL = BridgeStore.directory, defaults: UserDefaults = .standard, connect: @escaping Connector = { try BridgeControlConnection(socket: CodexPaths.appServerSocket()) }) {
@@ -109,20 +109,19 @@ actor BridgeRuntime {
         let restored = try db.activeTasks()
         configurations = try db.configurations()
         activeTasks = Dictionary(uniqueKeysWithValues: restored.map { ($0.id, $0) })
-        lastPruned = Date()
+        nextPruneAt = Date().addingTimeInterval(Self.pruneInterval)
         database = db
         BridgeLogPrivacy.shared.finishRestoration()
     }
 
-    func pruneIfNeeded() throws {
-        let now = Date()
-        guard now.timeIntervalSince(lastPruned) >= 86400, now >= pruneRetryAfter else { return }
+    func pruneIfNeeded(now: Date = Date()) throws {
+        guard now >= nextPruneAt else { return }
         do {
             let removed = try store.prune(now: now)
-            lastPruned = now
+            nextPruneAt = now.addingTimeInterval(Self.pruneInterval)
             releaseTasks(removed)
         } catch let failure as BridgeSQLite.Failure where failure.isBusy {
-            pruneRetryAfter = now.addingTimeInterval(5)
+            nextPruneAt = now.addingTimeInterval(5)
         }
     }
 
@@ -170,13 +169,16 @@ actor BridgeRuntime {
     private func makeConfiguration(id configurationID: UUID, name: String, permissions: BridgePermissions) throws -> BridgeConfiguration {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name.count <= BridgeConfiguration.maximumNameLength, permissions.isValid else { throw BridgeFailure("invalid_configuration") }
-        return BridgeConfiguration(id: configurationID, name: name, permissions: permissions)
+        var normalized = permissions
+        normalized.writableRoots = permissions.writableRoots.map(CodexPaths.canonicalPath)
+        guard normalized.isValid else { throw BridgeFailure("invalid_configuration") }
+        return BridgeConfiguration(id: configurationID, name: name, permissions: normalized)
     }
 
     func createConfiguration(name: String, permissions: BridgePermissions = .init()) throws -> BridgeConfiguration {
         let configuration = try makeConfiguration(id: UUID(), name: name, permissions: permissions)
         try openStore()
-        guard configurations.count < 64 else { throw BridgeFailure("invalid_configuration") }
+        guard configurations.count < BridgeConfiguration.maximumCount else { throw BridgeConfiguration.LimitReached() }
         let alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")
         let secret = String((0 ..< 22).map { _ in alphabet[Int.random(in: alphabet.indices)] })
         try store.addConfiguration(configuration, token: secret)
@@ -192,9 +194,9 @@ actor BridgeRuntime {
         updated.usageCount = previous.usageCount
         try store.updateConfiguration(updated)
         configurations[index] = updated
-        guard previous.permissions != permissions else { return }
+        guard previous.permissions != updated.permissions else { return }
         let tasks = Set(activeTasks.values.filter { $0.configurationID == configurationID }.map(\.id))
-        for request in requests.disallowedApprovals(in: tasks, permissions: permissions) {
+        for request in requests.disallowedApprovals(in: tasks, permissions: updated.permissions) {
             try? resolve(request, response: ["action": "decline"])
         }
     }

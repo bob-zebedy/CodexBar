@@ -39,14 +39,13 @@ nonisolated struct BridgeQuestionForm {
         var required: [BridgeJSON] = []
         for question in questions {
             var field: [String: BridgeJSON] = ["type": "string", "title": .string(questions.count == 1 ? "" : question.title)]
-            if question.options.isEmpty || !question.allowsOther {
+            if let other = customKeys[question.key] {
+                fields[other] = ["type": "string", "title": ""]
+            } else {
                 required.append(.string(question.key))
             }
             if !question.options.isEmpty {
                 field["enum"] = .array(question.options.map(BridgeJSON.string))
-                if let other = customKeys[question.key] {
-                    fields[other] = ["type": "string", "title": ""]
-                }
             }
             fields[question.key] = .object(field)
         }

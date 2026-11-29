@@ -95,14 +95,11 @@ nonisolated enum BridgeJSON: Codable, Hashable, Sendable, ExpressibleByStringLit
     }
 
     func data() throws -> Data {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        return try encoder.encode(self)
+        try StorageJSON.stableEncoder.encode(self)
     }
 
     func jsonText() throws -> String {
-        guard let value = try String(data: data(), encoding: .utf8) else { throw BridgeFailure("invalid_json") }
-        return value
+        try StorageJSON.stableEncoder.encodeString(self)
     }
 
     var rpcID: Self? {

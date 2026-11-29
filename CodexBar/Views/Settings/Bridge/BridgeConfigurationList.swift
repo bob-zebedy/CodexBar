@@ -21,9 +21,9 @@ struct BridgeConfigurationList: View {
                         if let nameWidth {
                             columns(nameWidth: nameWidth) {
                                 columnTitle("bridge.configuration.name")
-                                columnTitle("bridge.permissions.file.title")
+                                columnTitle("bridge.permissions.sandbox.title")
                                 columnTitle("bridge.permissions.network.title")
-                                columnTitle("bridge.permissions.additional.title")
+                                columnTitle("bridge.permissions.approval.title")
                                 columnTitle("bridge.configuration.usage-count")
                             }
                             .foregroundStyle(.secondary)
@@ -59,14 +59,21 @@ struct BridgeConfigurationList: View {
                     if !compact {
                         name(configuration)
                     }
-                    cell("bridge.permissions.file.title", compact: compact) {
-                        Text(BridgePermissions.fileAccessTitle(writable: configuration.permissions.writable))
+                    cell("bridge.permissions.sandbox.title", compact: compact) {
+                        Text(configuration.permissions.sandbox.title)
                     }
                     cell("bridge.permissions.network.title", compact: compact) {
-                        Text(configuration.permissions.network.title)
+                        Text(configuration.permissions.effectiveNetwork.title)
                     }
-                    cell("bridge.permissions.additional.title", compact: compact) {
-                        Text(configuration.permissions.approval.title)
+                    cell("bridge.permissions.approval.title", compact: compact) {
+                        VStack(spacing: 2) {
+                            Text(configuration.permissions.approval.title)
+                            if configuration.permissions.approval == .ask {
+                                Text(configuration.permissions.approvalsReviewer.title)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
                     }
                     cell("bridge.configuration.usage-count", compact: compact) {
                         TokenCountText(tokens: Int(configuration.usageCount), font: .subheadline.monospacedDigit())

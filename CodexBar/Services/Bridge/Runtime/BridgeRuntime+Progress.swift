@@ -51,7 +51,9 @@ extension BridgeRuntime {
             event = ["type": "turn_started"]
         case "turn/completed":
             let status = BridgeTurnStatus(upstream: params["turn"]["status"])
-            try setStatus(status, taskID: taskID, turnID: turn, canReplaceLatestTurn: record.latestTurnID == turn || record.latestTurnID == nil)
+            if record.latestTurnID == nil || record.latestTurnID == turn {
+                try setStatus(status, taskID: taskID, turnID: turn)
+            }
             requests.endTurn(BridgeTurnKey(task: taskID, turn: turn), status: status)
             _ = ensureBuffer(turn, task: taskID)
             for item in params["turn"]["items"].elements {
@@ -210,7 +212,6 @@ extension BridgeRuntime {
         }
         let rpc = BridgeRPCRequest(
             id: rpcID, method: method, params: params, permissions: configuration.permissions,
-            project: record.project,
             changedPaths: requests.changedPaths(item: params["itemId"].text, in: BridgeTurnKey(task: record.id, turn: turn))
         )
         let request = BridgePendingRequest(id: UUID().uuidString, source: .rpc(rpc), task: record.id, turn: turn)

@@ -24,7 +24,7 @@ nonisolated struct BridgePendingRequest {
 
     func disallowsApproval(under permissions: BridgePermissions) -> Bool {
         guard case let .rpc(rpc) = source, rpc.method.isApproval else { return false }
-        return !rpc.isPermitted(by: permissions)
+        return rpc.permissions != permissions
     }
 
     var blocking: Bool {
@@ -59,9 +59,11 @@ nonisolated struct BridgePendingRequest {
         switch source {
         case let .rpc(request):
             guard let form = request.form else { return nil }
-            schema = switch form {
-            case let .approval(scope): approvalOptions.schema(for: scope)
-            case let .input(fields): fields
+            switch form {
+            case let .approval(scopes):
+                let message = scopes.contains(.session) ? request.approvalDetails + "\n\n" + approvalOptions.sessionDescription(for: request) : request.approvalDetails
+                return ["message": .string(message), "requestedSchema": approvalOptions.schema(for: scopes)]
+            case let .input(fields): schema = fields
             }
             multipleQuestions = request.method == .userInput && request.params["questions"].elements.count > 1
         case let .message(questions, _):

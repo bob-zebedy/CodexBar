@@ -15,7 +15,7 @@ struct BridgeRecoveryTests {
         defer { preferences.remove() }
         let runtime = try preferences.makeBridgeRuntime(in: directory.url) { upstream }
         try await runtime.setEnabled(true)
-        let owner = try await runtime.createConfiguration(name: "client", permissions: .init(writable: true)).id
+        let owner = try await runtime.createConfiguration(name: "client", permissions: .init(sandbox: .workspaceWrite)).id
         let start = try await runtime.execute(.start, args: ["project": .string(directory.url.path), "prompt": "check", "operationId": "start"], configurationID: owner)
         try await check(runtime, owner, start, directory.url, preferences)
         await runtime.shutdown()
@@ -135,6 +135,35 @@ struct BridgeRecoveryTests {
             #expect(latest["turnId"] == sent["turnId"])
             #expect(latest["pendingRequests"].elements.map { $0["summary"] } == ["Earlier form?"])
             await restored.shutdown()
+        }
+    }
+
+    @Test func lateFailureWakesThePreviousTurnsReaderAndPreservesTheCurrentTurn() async throws {
+        let upstream = BridgeFixture()
+        try await withTask(upstream: upstream) { runtime, owner, start, _, _ in
+            let task = start["taskId"], previous = start["turnId"]
+            let args: BridgeJSON = ["taskId": task, "after": start["cursor"]]
+            async let waiting = runtime.execute(.wait, args: args, configurationID: owner)
+            try #require(try await waitForCondition(timeout: .seconds(3), pollInterval: .milliseconds(5)) {
+                await runtime.waiters.count == 1
+            })
+
+            let successor = try upstream.call("turn/start", ["threadId": task])["turn"]
+            try await runtime.receive(["method": "turn/started", "params": ["threadId": task, "turn": successor]])
+            try #require(await runtime.waiters.count == 1)
+            let reason = "The previous turn failed"
+            try upstream.setHistory(start.required("turnId"), items: [], failure: reason)
+            try await runtime.receive(["method": "turn/completed", "params": ["threadId": task, "turn": [
+                "id": previous, "status": "failed", "error": ["message": .string(reason)]
+            ]]])
+
+            try #require(await runtime.waiters.isEmpty)
+            let failed = try await waiting
+            #expect(failed["turnId"] == previous && failed["status"] == "failed")
+            #expect(failed["events"] == [["type": "failed", "message": .string(reason)]])
+            #expect(failed["failureMessage"] == .string(reason))
+            let latest = try await runtime.execute(.wait, args: ["taskId": task, "timeoutSeconds": .integer(0)], configurationID: owner)
+            #expect(latest["turnId"] == successor["id"] && latest["status"] == "running")
         }
     }
 

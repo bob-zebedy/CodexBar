@@ -1,5 +1,13 @@
 import Foundation
 
+nonisolated extension JSONEncoder {
+    func encodeString(_ value: some Encodable) throws -> String {
+        // JSONEncoder 输出的字节始终是有效的 UTF-8
+        // swiftlint:disable:next optional_data_string_conversion
+        try String(decoding: encode(value), as: UTF8.self)
+    }
+}
+
 /// 落盘 JSON 与事件行共用的序列化配置
 nonisolated enum StorageJSON {
     static let newlineByte: UInt8 = 0x0A

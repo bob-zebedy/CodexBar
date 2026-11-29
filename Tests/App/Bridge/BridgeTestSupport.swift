@@ -52,15 +52,18 @@ final nonisolated class BridgeFixture: BridgeUpstream, @unchecked Sendable {
                 return BridgeJSON.string("thread-\(count)")
             }
             let profile = params["config"]["permissions.codexbar-bridge"]
+            if params["sandbox"] == "danger-full-access" {
+                return ["thread": ["id": id], "approvalPolicy": params["approvalPolicy"], "approvalsReviewer": params["approvalsReviewer"], "cwd": params["cwd"], "sandbox": ["type": "dangerFullAccess"]]
+            }
+            let roots = profile["filesystem"].fields?.compactMap { key, value in key.hasPrefix("/") && value == "write" ? BridgeJSON.string(key) : nil } ?? []
             let sandbox: BridgeJSON = profile["filesystem"][":project_roots"] == "write" ? "workspaceWrite" : "readOnly"
             return [
                 "thread": ["id": id],
-                "activePermissionProfile": ["id": "codexbar-bridge"],
                 "approvalPolicy": params["approvalPolicy"],
-                "approvalsReviewer": "user",
+                "approvalsReviewer": params["approvalsReviewer"],
                 "cwd": params["cwd"],
                 "sandbox": [
-                    "type": sandbox, "writableRoots": [], "excludeTmpdirEnvVar": .bool(true), "excludeSlashTmp": .bool(true), "networkAccess": profile["network"]["enabled"]
+                    "type": sandbox, "writableRoots": .array(roots), "excludeTmpdirEnvVar": .bool(true), "excludeSlashTmp": .bool(true), "networkAccess": profile["network"]["enabled"]
                 ]
             ]
         case "turn/start":
@@ -131,7 +134,7 @@ extension TestPreferences {
 
 extension BridgeRuntime {
     func createConfigurationToken(name: String, writable: Bool = false) throws -> String {
-        let configuration = try createConfiguration(name: name, permissions: .init(writable: writable))
+        let configuration = try createConfiguration(name: name, permissions: .init(sandbox: writable ? .workspaceWrite : .readOnly))
         let config = try JSONDecoder().decode(BridgeJSON.self, from: Data(exportMCPConfiguration(for: configuration.id, format: .genericJSON).utf8))
         return try #require(config["mcpServers"]["codex"]["env"]["CODEXBAR_BRIDGE_TOKEN"].text)
     }

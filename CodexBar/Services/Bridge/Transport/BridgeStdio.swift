@@ -39,7 +39,7 @@ final nonisolated class BridgeStdioRelay {
     private let input: Int32
     private let output: Int32
     private var socket: Int32 = -1
-    private var clientReader = BridgeLineReader(limit: 256 * 1024)
+    private var clientReader = BridgeLineReader(limit: BridgeIPC.maximumRequestBytes)
     private var hostReader = BridgeLineReader(limit: 16 * 1024 * 1024)
     private var session: BridgeJSON = .null
     private var initialized = false

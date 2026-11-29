@@ -43,7 +43,7 @@ struct BridgeSettingsView: View {
         VStack(spacing: 0) {
             switch listState {
             case let .loaded(configurations):
-                header
+                header(configurationCount: configurations.count)
                     .padding(.horizontal, 20)
                     .padding(.vertical, 12)
                 Divider()
@@ -124,7 +124,7 @@ struct BridgeSettingsView: View {
         }
     }
 
-    private var header: some View {
+    private func header(configurationCount: Int) -> some View {
         HStack(spacing: 4) {
             if page.showsBackButton {
                 Button { navigate(to: .configurations) } label: {
@@ -142,8 +142,14 @@ struct BridgeSettingsView: View {
             Spacer(minLength: 12)
             switch page {
             case .configurations:
-                Button("bridge.configuration.new", systemImage: "plus") { navigate(to: .editor(nil)) }
-                    .buttonStyle(.borderedProminent)
+                Button("bridge.configuration.new", systemImage: "plus") {
+                    if configurationCount >= BridgeConfiguration.maximumCount {
+                        errorMessage = BridgeConfiguration.LimitReached().localizedDescription
+                    } else {
+                        navigate(to: .editor(nil))
+                    }
+                }
+                .buttonStyle(.borderedProminent)
             case let .detail(configuration):
                 Button("bridge.configuration.delete.action", systemImage: "trash", role: .destructive) { configurationToDelete = configuration }
                     .buttonStyle(.borderedProminent)

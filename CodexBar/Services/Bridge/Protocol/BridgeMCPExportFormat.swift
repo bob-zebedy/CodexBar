@@ -74,8 +74,7 @@ nonisolated enum BridgeMCPExportFormat: CaseIterable, Hashable, Sendable {
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        guard let text = try String(data: encoder.encode(config), encoding: .utf8) else { throw BridgeFailure("invalid_json") }
-        return text
+        return try encoder.encodeString(config)
     }
 
     private static func quotedString(_ value: String) throws -> String {

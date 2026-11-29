@@ -5,11 +5,12 @@ import Testing
 
 struct BridgeTransportTests {
     @Test func lineReaderDeliversCompleteLinesBeforeAnOversizedLine() throws {
-        var reader = BridgeLineReader(limit: 4)
-        var first = Data("\nab".utf8)
+        let maxLine = Data(repeating: 97, count: 256 * 1024)
+        var reader = BridgeLineReader(limit: BridgeIPC.maximumRequestBytes)
+        var first = Data([10]) + maxLine.dropLast()
         #expect(try reader.nextLine(in: &first) == nil)
-        var rest = Data("cd\n\nx\nabcde\n".utf8)
-        #expect(try reader.nextLine(in: &rest) == Data("abcd\n".utf8))
+        var rest = Data("a\n\nx\n".utf8) + maxLine + Data("a\n".utf8)
+        #expect(try reader.nextLine(in: &rest) == maxLine + Data([10]))
         #expect(try reader.nextLine(in: &rest) == Data("x\n".utf8))
         let failure = #expect(throws: BridgeFailure.self) { try reader.nextLine(in: &rest) }
         #expect(failure?.code == "message_too_large")

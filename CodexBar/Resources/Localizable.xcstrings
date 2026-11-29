@@ -2737,6 +2737,22 @@
         }
       }
     },
+    "bridge.configuration.limit-reached" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You can create up to %lld configurations"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最多可创建 %lld 份配置"
+          }
+        }
+      }
+    },
     "bridge.configuration.list.empty" : {
       "localizations" : {
         "en" : {
@@ -2881,130 +2897,130 @@
         }
       }
     },
-    "bridge.permissions.additional.ask" : {
+    "bridge.permissions.approval.ask" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ask"
+            "value" : "On request"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "询问"
+            "value" : "按需审批"
           }
         }
       }
     },
-    "bridge.permissions.additional.deny" : {
+    "bridge.permissions.approval.deny" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Deny"
+            "value" : "Automatically deny"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "拒绝"
+            "value" : "自动拒绝"
           }
         }
       }
     },
-    "bridge.permissions.additional.description" : {
+    "bridge.permissions.approval.description" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "“Ask” prompts you to approve or deny requests for additional permissions. “Deny” rejects them automatically"
+            "value" : "Requests for additional permissions go to the reviewer under the “On request” policy. The “Automatically deny” policy rejects them without review"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "「询问」会在需要申请额外权限时征求你的同意。「拒绝」会自动拒绝这类申请"
+            "value" : "「按需审批」将额外权限请求提交审批，「自动拒绝」直接拒绝请求"
           }
         }
       }
     },
-    "bridge.permissions.additional.title" : {
+    "bridge.permissions.approval.title" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Additional permissions"
+            "value" : "Approval policy"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "额外权限"
+            "value" : "审批策略"
           }
         }
       }
     },
-    "bridge.permissions.file.description" : {
+    "bridge.permissions.directories.add" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "“Read only” lets Codex view project files. “Read and write” also lets Codex create, edit, and delete files in the project directory"
+            "value" : "Add directories…"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "「只读」允许 Codex 查看项目文件。「读写」还允许在项目目录内创建、修改和删除文件"
+            "value" : "添加目录…"
           }
         }
       }
     },
-    "bridge.permissions.file.read-only" : {
+    "bridge.permissions.directories.description" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Read only"
+            "value" : "Workspace write allows tasks to create, modify, and delete files in the specified directories outside the project"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "只读"
+            "value" : "「项目读写」模式下，任务可在项目以外的指定目录中创建、修改和删除文件"
           }
         }
       }
     },
-    "bridge.permissions.file.read-write" : {
+    "bridge.permissions.directories.remove" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Read and write"
+            "value" : "Remove directory"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "读写"
+            "value" : "移除目录"
           }
         }
       }
     },
-    "bridge.permissions.file.title" : {
+    "bridge.permissions.directories.title" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "File access"
+            "value" : "Additional directories"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "文件访问"
+            "value" : "额外目录"
           }
         }
       }
@@ -3014,29 +3030,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Allow"
+            "value" : "Allow network"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "允许"
-          }
-        }
-      }
-    },
-    "bridge.permissions.network.ask" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ask"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "询问"
+            "value" : "允许联网"
           }
         }
       }
@@ -3046,13 +3046,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Block"
+            "value" : "Block network"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "禁止"
+            "value" : "禁止联网"
           }
         }
       }
@@ -3062,13 +3062,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "“Block” prevents task commands from accessing the network. “Ask” requires approval before connecting. “Allow” lets commands connect without asking"
+            "value" : "Controls network access for commands running in the sandbox. Full access always permits network connections"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "「禁止」阻止任务命令联网。「询问」在联网前请求批准。「允许」无需询问即可联网"
+            "value" : "控制沙盒内命令的网络访问权限。「完全访问」模式始终允许联网"
           }
         }
       }
@@ -3085,6 +3085,150 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "网络访问"
+          }
+        }
+      }
+    },
+    "bridge.permissions.reviewer.auto-review" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatic review"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动审批"
+          }
+        }
+      }
+    },
+    "bridge.permissions.reviewer.description" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The user handles manual reviews. In automatic review, Codex approves or denies eligible requests"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "人工审批由用户负责。自动审批仅适用于符合条件的请求，由 Codex 决定是否批准"
+          }
+        }
+      }
+    },
+    "bridge.permissions.reviewer.title" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Approval reviewer"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "审批角色"
+          }
+        }
+      }
+    },
+    "bridge.permissions.reviewer.user" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Manual review"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "人工审批"
+          }
+        }
+      }
+    },
+    "bridge.permissions.sandbox.description" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Read-only mode prevents file changes. Workspace write allows changes to project files. Full access removes sandbox restrictions on file and network access"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「只读访问」仅允许读取文件，「项目读写」允许读写项目文件。「完全访问」解除沙盒对文件和网络访问的限制"
+          }
+        }
+      }
+    },
+    "bridge.permissions.sandbox.full-access" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Full access"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "完全访问"
+          }
+        }
+      }
+    },
+    "bridge.permissions.sandbox.read-only" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Read only"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只读访问"
+          }
+        }
+      }
+    },
+    "bridge.permissions.sandbox.title" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sandbox mode"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沙盒模式"
+          }
+        }
+      }
+    },
+    "bridge.permissions.sandbox.workspace-write" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Workspace write"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "项目读写"
           }
         }
       }

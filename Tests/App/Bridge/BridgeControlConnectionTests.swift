@@ -30,7 +30,7 @@ struct BridgeControlConnectionTests {
                 return raw
             }
             let handshake = try peer.readMessage()
-            #expect((handshake["params"] as? [String: Any])?["capabilities"] as? [String: Bool] == ["experimentalApi": true])
+            #expect((handshake["params"] as? [String: Any])?["capabilities"] as? [String: Bool] == ["experimentalApi": false])
             try peer.reply(to: handshake, result: ["userAgent": "codex/0.162.0"])
             #expect(try peer.readMessage()["method"] as? String == "initialized")
             _ = try read()
@@ -49,7 +49,7 @@ struct BridgeControlConnectionTests {
         defer { server.close() }
         let bridge = try BridgeControlConnection(socket: server.url, logs: logs)
         defer { bridge.close() }
-        #expect(try bridge.call("thread/start", ["cwd": "/project", "approvalPolicy": BridgePermissions.Approval.ask.policy])["thread"]["id"] == "t")
+        #expect(try bridge.call("thread/start", ["cwd": "/project", "approvalPolicy": "on-request"])["thread"]["id"] == "t")
         let input: BridgeJSON = [["type": "text", "text": .string(prompt)], ["type": "mention", "name": .string(prompt)]]
         let turn = try bridge.call("turn/start", ["threadId": "t", "input": input])
         #expect(turn["turn"]["items"].elements.first?["text"].text == answer)
@@ -96,7 +96,8 @@ struct BridgeControlConnectionTests {
         let original = #""text":"\#(full)""#
         var expected = reply
         try expected.replaceSubrange(#require(expected.range(of: original)), with: #""text":"\#(first)…""#)
-        #expect(BridgeLogPayload.text(Data(reply.utf8), method: "thread/items/list") == expected)
+        let framed = Data(("skip" + reply).utf8)
+        #expect(BridgeLogPayload.text(framed.dropFirst(4), method: "thread/items/list") == expected)
 
         var stream = BridgeLogPayload.Stream()
         func fragment(_ text: String, item: String) -> String {

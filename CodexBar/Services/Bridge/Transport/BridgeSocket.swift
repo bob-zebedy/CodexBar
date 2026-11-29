@@ -107,7 +107,7 @@ nonisolated struct BridgeSocketConnection: Sendable {
     }
 
     func readMessages(into peer: BridgePeer) async throws {
-        var reader = BridgeLineReader(limit: 256 * 1024)
+        var reader = BridgeLineReader(limit: BridgeIPC.maximumRequestBytes)
         while !Task.isCancelled {
             var received = 0
             for try await var chunk in readBatch() {

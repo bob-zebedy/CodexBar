@@ -15,7 +15,7 @@ final nonisolated class BridgeControlConnection: BridgeUpstream {
 
     init(socket: URL, logs: AppServerLogStore = .shared) throws {
         session = try AppServerSession(socketURL: socket, logStorage: logs, connectionName: Self.connectionName, maximumMessageSize: Self.maximumMessageSize)
-        try session.initialize(clientName: "codexbar_bridge", minimumVersion: CodexVersionReader.minimumAppServerVersion, experimentalAPI: true)
+        try session.initialize(clientName: "codexbar_bridge", minimumVersion: CodexVersionReader.minimumAppServerVersion)
     }
 
     func call(_ method: String, _ params: BridgeJSON) throws -> BridgeJSON {
