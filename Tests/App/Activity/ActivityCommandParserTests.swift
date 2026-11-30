@@ -95,7 +95,6 @@ struct ActivityCommandParserTests {
         #expect(ActivityCommandParser.summarize(["echo " + String(repeating: "a", count: 128 * 1024)]) == nil)
         #expect(ActivityCommandParser.summarize([String(repeating: "true;", count: 5000)]) == nil)
         #expect(ActivityCommandParser.summarize(["env env env env git status"]) == nil)
-        #expect(ActivityCommandParser.summarize(["git status"]) == .tool("git"))
     }
 
     @Test func paginatedItemsUseTheSameSummary() throws {

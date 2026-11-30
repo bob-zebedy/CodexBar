@@ -131,6 +131,8 @@ extension ActivityMonitor {
         refreshSnapshot(now: now)
     }
 
+    // MARK: - 静默计时与到期核查
+
     func scheduleNextInactivityCheck(now: Date) {
         guard canEvaluateProtection else {
             cancelInactivityCheck()
@@ -294,6 +296,8 @@ extension ActivityMonitor {
         )
         refreshSnapshot(now: Date())
     }
+
+    // MARK: - 隐藏与恢复任务
 
     func suppressActivityTaskSilently(
         _ key: ActivityTaskKey,
@@ -484,6 +488,8 @@ extension ActivityMonitor {
             cancelProtectionAttempt(for: key)
         }
     }
+
+    // MARK: - 保护记录的清理与写入
 
     func removeExpiredProtectionRecords(now: Date) {
         let expiredIdentifiers = protectionRecords.compactMap { identifier, record in

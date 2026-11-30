@@ -119,6 +119,14 @@ nonisolated struct BridgeFailure: LocalizedError {
         self.detail = detail
     }
 
+    init(upstreamError error: AppServerRPCError, method: String) {
+        if error.code == -32601 {
+            self.init("unsupported_capability", method)
+        } else {
+            self.init("codex_rejected", String(error.message.prefix(512)))
+        }
+    }
+
     var errorDescription: String? {
         detail.isEmpty ? code : "\(code): \(detail)"
     }

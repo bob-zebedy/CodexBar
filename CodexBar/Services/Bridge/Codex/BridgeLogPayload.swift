@@ -54,39 +54,6 @@ nonisolated enum BridgeLogPayload {
         return edits.apply(to: data)
     }
 
-    private struct Item: Hashable {
-        let thread: String
-        let turn: String
-        let id: String
-    }
-
-    struct Stream {
-        private var remaining: [Item: Int] = [:]
-
-        mutating func text(_ data: Data, method: String, params: [String: Any]?) -> String {
-            guard let thread = params?["threadId"] as? String else { return BridgeLogPayload.text(data, method: method) }
-            if method == "turn/completed", let turn = (params?["turn"] as? [String: Any])?["id"] as? String {
-                remaining = remaining.filter { $0.key.thread != thread || $0.key.turn != turn }
-            } else if let turn = params?["turnId"] as? String {
-                if method == "item/completed", let id = (params?["item"] as? [String: Any])?["id"] as? String {
-                    remaining.removeValue(forKey: Item(thread: thread, turn: turn, id: id))
-                } else if method == "item/agentMessage/delta", let id = params?["itemId"] as? String, let delta = params?["delta"] as? String {
-                    let key = Item(thread: thread, turn: turn, id: id)
-                    let available = remaining[key] ?? (remaining.count < 512 ? characterLimit : 0)
-                    let prefix = delta.prefix(available)
-                    if remaining[key] != nil || remaining.count < 512 {
-                        remaining[key] = available - prefix.count
-                    }
-                    guard prefix.endIndex != delta.endIndex else { return String(data: data, encoding: .utf8) ?? "" }
-                    var edits = Edits()
-                    edits.shorten(Value(data).fields["params"]?.fields["delta"], limit: available)
-                    return edits.apply(to: data)
-                }
-            }
-            return BridgeLogPayload.text(data, method: method)
-        }
-    }
-
     private struct Edits {
         var replacements: [(Range<Int>, Data)] = []
 
@@ -103,9 +70,9 @@ nonisolated enum BridgeLogPayload {
             return String(data: result, encoding: .utf8) ?? ""
         }
 
-        mutating func shorten(_ value: Value?, limit: Int = characterLimit) {
-            guard let value, value.bytes.count > limit + 2, let text = value.string else { return }
-            let prefix = text.prefix(limit)
+        mutating func shorten(_ value: Value?) {
+            guard let value, value.bytes.count > characterLimit + 2, let text = value.string else { return }
+            let prefix = text.prefix(characterLimit)
             guard prefix.endIndex != text.endIndex else { return }
             let encoder = JSONEncoder()
             encoder.outputFormatting = .withoutEscapingSlashes

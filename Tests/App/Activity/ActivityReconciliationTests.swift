@@ -152,7 +152,7 @@ struct ActivityReconciliationTests {
             try await Task.sleep(for: .milliseconds(5))
         }
         try #require(ready)
-        // 首次恢复读取后, 失败线程在 5, 20, 50 秒重试, 此后每 60 秒探测
+        // 按时核对时, 失败线程在第 5, 20, 50 秒重试, 随后每 60 秒探测一次
         let schedule = delayedRetry ? [(0, 2, 2), (70, 3, 3), (75, 3, 3), (129, 3, 3)]
             : [(0, 2, 2), (4, 2, 2), (5, 3, 2), (19, 3, 2), (20, 4, 2), (49, 4, 2), (50, 5, 2), (60, 5, 3), (109, 5, 3)]
         for (seconds, missingReads, normalReads) in schedule {

@@ -19,7 +19,7 @@ nonisolated struct ProtectionRemoval: Sendable {
     }
 }
 
-/// 异常任务标记的本地存储, actor 隔离进程内访问, flock 保护同一构建的多进程访问
+/// actor 串行处理本进程的保护记录, 使用同一数据目录的进程靠 flock 协调读写
 actor ProtectionStore {
     private let directoryURL: URL
     private let stateURL: URL

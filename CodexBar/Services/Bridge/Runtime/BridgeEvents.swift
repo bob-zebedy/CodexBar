@@ -6,6 +6,7 @@ nonisolated struct BridgeCursor: Codable {
     let turn: String
     var sequence: Int
     var offset: Int = 0
+    var resultVersion: Int?
 
     var encoded: BridgeJSON {
         .string((try? StorageJSON.stableEncoder.encode(self).base64EncodedString()) ?? "")
@@ -24,14 +25,14 @@ nonisolated struct BridgeCursor: Codable {
 
 nonisolated struct BridgeListCursor: Codable {
     let configurationID: UUID
-    let project: String?
+    let workspace: String?
     let status: String?
     let updated: Date
     let id: String
 
     private enum CodingKeys: String, CodingKey {
         case configurationID = "owner"
-        case project, status, updated, id
+        case workspace, status, updated, id
     }
 
     func encoded() throws -> BridgeJSON {
@@ -49,7 +50,7 @@ nonisolated struct BridgeListCursor: Codable {
 nonisolated struct BridgeTurnEvents {
     static let capacity = 192
     let task: String
-    var epoch = UUID()
+    let epoch = UUID()
     var updated = Date()
     nonisolated struct Delta {
         let kind: String
@@ -58,9 +59,9 @@ nonisolated struct BridgeTurnEvents {
         let since: Date
     }
 
-    nonisolated struct CapturedAnswer: Equatable {
+    nonisolated struct CapturedAnswer {
         let isExplicit: Bool
-        /// 已选中但超过大小上限的答复仅保留来源, 避免回退到更早的消息
+        /// 超限答复只保留来源, 以免把较早的消息当作最终答复
         let text: String?
     }
 
@@ -68,7 +69,9 @@ nonisolated struct BridgeTurnEvents {
     var sequence = 0
     var events: [BridgeJSON] = []
     private(set) var answer: CapturedAnswer?
+    // 历史补读用此计数判断扫描期间是否收到实时答复, 重复正文也计数
     private(set) var answerRevision = 0
+    private(set) var resultVersion = 0
     var historyUnavailable = false
     var terminalHistoryRead = false
     var needsHistory = true
@@ -79,27 +82,31 @@ nonisolated struct BridgeTurnEvents {
     var failureMessage: String?
 
     mutating func captureAnswer(_ item: BridgeJSON, newestFirst: Bool = false) {
-        if Self.selectAnswer(item, newestFirst: newestFirst, into: &answer) {
+        if let candidate = Self.preferredAnswer(from: item, over: answer, newestFirst: newestFirst) {
+            replaceAnswer(with: candidate)
             answerRevision += 1
         }
     }
 
-    @discardableResult
-    static func selectAnswer(_ item: BridgeJSON, newestFirst: Bool, into answer: inout CapturedAnswer?) -> Bool {
+    static func preferredAnswer(from item: BridgeJSON, over answer: CapturedAnswer?, newestFirst: Bool) -> CapturedAnswer? {
         guard item["type"] == "agentMessage", item["delivery"] != "async" || item["questions"].elements.isEmpty,
-              let text = item["text"].text, !text.isEmpty else { return false }
+              let text = item["text"].text, !text.isEmpty else { return nil }
         let explicit = item["phase"] == "final_answer"
         guard explicit || (item["phase"] == .null && answer?.isExplicit != true),
-              !newestFirst || answer?.isExplicit != explicit else { return false }
-        answer = CapturedAnswer(isExplicit: explicit, text: text.utf8.count <= 2 * 1024 * 1024 ? text : nil)
-        return true
+              !newestFirst || answer?.isExplicit != explicit else { return nil }
+        return CapturedAnswer(isExplicit: explicit, text: text.utf8.count <= 2 * 1024 * 1024 ? text : nil)
     }
 
     mutating func finishHistoryAnswer(_ candidate: CapturedAnswer?, since revision: Int) {
-        guard let candidate, answer != candidate, candidate.isExplicit || answer?.isExplicit != true,
+        guard let candidate, candidate.isExplicit || answer?.isExplicit != true,
               answerRevision == revision || (candidate.isExplicit && answer?.isExplicit != true) else { return }
-        if answer != nil {
-            epoch = UUID()
+        replaceAnswer(with: candidate)
+    }
+
+    private mutating func replaceAnswer(with candidate: CapturedAnswer) {
+        // 正文偏移按 UTF-8 字节计算, 相同正文的重复通知可以沿用已有偏移
+        if let previous = answer?.text, candidate.text?.utf8.elementsEqual(previous.utf8) != true {
+            resultVersion += 1
         }
         answer = candidate
     }
@@ -133,6 +140,7 @@ nonisolated struct BridgeTurnEvents {
         }
         guard let section = String(bytes: bytes[start ..< end], encoding: .utf8) else { return (.null, false) }
         cursor.offset += bytes.distance(from: start, to: end)
+        cursor.resultVersion = resultVersion
         return (.string(section), end < bytes.endIndex)
     }
 }

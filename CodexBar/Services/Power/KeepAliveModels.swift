@@ -76,8 +76,7 @@ extension KeepAliveController {
             )
         }
 
-        /// 日志以小时记录时限, 与 LowBatteryThreshold 一样用 -1 表示无限制或未启用
-        /// rawValue 使用秒数, 日志转换为小时便于阅读
+        /// 限时按秒保存, 记日志时换算成小时, 无时限沿用低电量阈值的 -1 约定
         var loggedHours: Int {
             self == .unlimited ? -1 : rawValue / 3600
         }

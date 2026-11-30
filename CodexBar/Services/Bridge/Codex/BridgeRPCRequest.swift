@@ -25,13 +25,67 @@ nonisolated struct BridgeRPCRequest {
         }
     }
 
+    enum Form {
+        case approval(scopes: [BridgeApprovalOptions.Scope], details: String)
+        case questions(BridgeQuestionForm)
+        case input(BridgeJSON)
+    }
+
     let id: BridgeJSON
     let method: Method
     let params: BridgeJSON
     let permissions: BridgePermissions
-    let changedPaths: [String]?
+    let form: Form
+    let summary: String
 
-    static func changedPaths(in item: BridgeJSON, project: String) -> [String]? {
+    init?(id: BridgeJSON, method: Method, params: BridgeJSON, permissions: BridgePermissions, changedPaths: [String]?) {
+        guard !method.isApproval || permissions.approval == .ask else { return nil }
+        self.id = id
+        self.method = method
+        self.params = params
+        self.permissions = permissions
+
+        let content: String
+        let scopes: [BridgeApprovalOptions.Scope]
+        switch method {
+        case .command:
+            guard let approval = Self.commandApproval(params) else { return nil }
+            (content, scopes) = approval
+        case .fileChange:
+            let root = params["grantRoot"].text
+            guard changedPaths?.isEmpty == false || root?.hasPrefix("/") == true else { return nil }
+            content = ((changedPaths ?? []) + [root].compactMap(\.self)).joined(separator: "\n")
+            scopes = [.once, .session]
+        case .permissions:
+            guard Self.permits(params["permissions"]), params["cwd"].text?.hasPrefix("/") == true else { return nil }
+            content = (try? params["permissions"].jsonText()) ?? ""
+            scopes = [.turn, .session]
+        case .userInput:
+            guard let questions = BridgeQuestionForm(userInput: params["questions"]) else { return nil }
+            form = .questions(questions)
+            summary = questions.summary()
+            return
+        case .elicitation:
+            guard params["mode"] == "form", params["_meta"] == .null, params["requestedSchema"]["type"] == "object" else { return nil }
+            form = .input(params["requestedSchema"])
+            summary = params["message"].text ?? ""
+            return
+        }
+        let reason = params["reason"].text ?? ""
+        var lines = [content]
+        if method != .fileChange, let cwd = params["cwd"].text {
+            lines.append(cwd)
+        }
+        if !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            lines.append(reason)
+        }
+        let details = lines.filter { !$0.isEmpty }.joined(separator: "\n")
+        guard !details.isEmpty, details.utf8.count <= 16384 else { return nil }
+        form = .approval(scopes: scopes, details: details)
+        summary = reason.contains(where: { !$0.isWhitespace }) ? reason : content
+    }
+
+    static func changedPaths(in item: BridgeJSON, workspace: String) -> [String]? {
         let changes = item["changes"].elements
         guard !changes.isEmpty, changes.count <= 32 else { return nil }
         var paths: [String] = []
@@ -39,55 +93,38 @@ nonisolated struct BridgeRPCRequest {
             guard let path = change["path"].text, ["add", "delete", "update"].contains(change["kind"]["type"].text) else { return nil }
             for path in [path, change["kind"]["move_path"].text].compactMap(\.self) {
                 guard !path.isEmpty, path.utf8.count <= 1024 else { return nil }
-                let absolute = path.hasPrefix("/") ? path : (project as NSString).appendingPathComponent(path)
+                let absolute = path.hasPrefix("/") ? path : (workspace as NSString).appendingPathComponent(path)
                 paths.append(CodexPaths.canonicalPath(absolute))
             }
         }
         return paths
     }
 
-    private var requestContent: String {
-        switch method {
-        case .command: networkDestination ?? params["command"].text ?? ""
-        case .fileChange:
-            ((changedPaths ?? []) + [params["grantRoot"].text].compactMap(\.self)).joined(separator: "\n")
-        case .permissions: (try? params["permissions"].jsonText()) ?? ""
-        case .elicitation: params["message"].text ?? ""
-        case .userInput: params["questions"].elements.compactMap { $0["question"].text }.joined(separator: "\n")
-        }
-    }
-
-    var summary: String {
-        if method.isApproval, let reason = params["reason"].text, reason.contains(where: { !$0.isWhitespace }) {
-            return reason
-        }
-        return requestContent
-    }
-
-    enum Form {
-        case approval([BridgeApprovalOptions.Scope])
-        case input(BridgeJSON)
-    }
-
-    var networkDestination: String? {
+    private static func commandApproval(_ params: BridgeJSON) -> (String, [BridgeApprovalOptions.Scope])? {
+        guard params["kind"] == .null || params["kind"] == "command", params["additionalPermissions"] == .null else { return nil }
         let context = params["networkApprovalContext"]
-        guard let host = context["host"].text, !host.isEmpty, let scheme = context["protocol"].text,
-              ["http", "https", "socks5Tcp", "socks5Udp"].contains(scheme) else { return nil }
-        return scheme + "://" + host
+        let content: String
+        if context != .null {
+            guard let host = context["host"].text, !host.isEmpty, let scheme = context["protocol"].text,
+                  ["http", "https", "socks5Tcp", "socks5Udp"].contains(scheme) else { return nil }
+            content = scheme + "://" + host
+        } else {
+            guard params["cwd"].text?.hasPrefix("/") == true, let command = params["command"].text, !command.isEmpty else { return nil }
+            content = command
+        }
+        let decisions = params["availableDecisions"]
+        var scopes: [BridgeApprovalOptions.Scope] = []
+        if decisions == .null || decisions.elements.contains("accept") {
+            scopes.append(.once)
+        }
+        // Codex 未列出选项时, 普通命令仅允许一次, 网络目标可以在会话内复用授权
+        if decisions.elements.contains("acceptForSession") || (decisions == .null && context != .null) {
+            scopes.append(.session)
+        }
+        return scopes.isEmpty ? nil : (content, scopes)
     }
 
-    var approvalDetails: String {
-        var details = [requestContent]
-        if method == .command || method == .permissions, let cwd = params["cwd"].text {
-            details.append(cwd)
-        }
-        if let reason = params["reason"].text, !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            details.append(reason)
-        }
-        return details.filter { !$0.isEmpty }.joined(separator: "\n")
-    }
-
-    private func permits(_ requestedPermissions: BridgeJSON) -> Bool {
+    private static func permits(_ requestedPermissions: BridgeJSON) -> Bool {
         guard let raw = requestedPermissions.fields, Set(raw.keys).isSubset(of: ["network", "fileSystem"]) else { return false }
         let network = requestedPermissions["network"]
         if network != .null {
@@ -112,81 +149,30 @@ nonisolated struct BridgeRPCRequest {
         }
     }
 
-    var form: Form? {
-        if method.isApproval {
-            guard permissions.approval == .ask, !approvalDetails.isEmpty, approvalDetails.utf8.count <= 16384 else { return nil }
-        }
-        switch method {
-        case .command:
-            guard params["kind"] == .null || params["kind"] == "command", params["additionalPermissions"] == .null else { return nil }
-            if params["networkApprovalContext"] != .null {
-                guard networkDestination != nil else { return nil }
-            } else {
-                guard params["cwd"].text?.hasPrefix("/") == true, params["command"].text?.isEmpty == false else { return nil }
-            }
-            let decisions = params["availableDecisions"]
-            var scopes: [BridgeApprovalOptions.Scope] = []
-            if decisions == .null || decisions.elements.contains("accept") {
-                scopes.append(.once)
-            }
-            // Codex 未列出选项时, 普通命令仅允许一次, 网络目标可以在会话内复用授权
-            if decisions.elements.contains("acceptForSession") || (decisions == .null && networkDestination != nil) {
-                scopes.append(.session)
-            }
-            return scopes.isEmpty ? nil : .approval(scopes)
-        case .permissions:
-            guard permits(params["permissions"]), params["cwd"].text?.hasPrefix("/") == true else { return nil }
-            return .approval([.turn, .session])
-        case .fileChange:
-            let root = params["grantRoot"].text
-            guard changedPaths?.isEmpty == false || root?.hasPrefix("/") == true else { return nil }
-            return .approval([.once, .session])
-        case .userInput:
-            return questionForm.map { .input($0.schema) }
-        case .elicitation:
-            guard params["mode"] == "form", params["_meta"] == .null, params["requestedSchema"]["type"] == "object" else { return nil }
-            return .input(params["requestedSchema"])
-        }
-    }
-
-    private var questionForm: BridgeQuestionForm? {
-        var questions: [BridgeQuestionForm.Question] = []
-        var keys = Set<String>()
-        for question in params["questions"].elements {
-            guard question["isSecret"] != .bool(true), let key = try? question.required("id"),
-                  let title = question["question"].text, keys.insert(key).inserted else { return nil }
-            let options = question["options"].elements.compactMap { $0["label"].text }
-            questions.append(.init(key: key, title: title, options: options, allowsOther: question["isOther"] == .bool(true)))
-        }
-        return questions.isEmpty ? nil : BridgeQuestionForm(questions)
-    }
-
-    func answer(_ response: BridgeJSON) throws -> BridgeJSON {
+    func answer(_ response: BridgeJSON, customText: BridgeJSON = .null) throws -> BridgeJSON {
         guard ["accept", "decline", "cancel"].contains(response["action"].text) else { throw BridgeFailure("invalid_form_response") }
         if response["action"] == "decline" {
             return method.declinedResult
         }
         let content = response["content"]
         let accepted = response["action"] == "accept"
-        switch method {
-        case .command, .fileChange, .permissions:
+        switch form {
+        case let .approval(scopes, _):
             guard accepted, let decision = content["decision"].text, decision != "deny" else { return method.declinedResult }
-            guard let scope = BridgeApprovalOptions.Scope(rawValue: decision), case let .approval(scopes) = form,
-                  scopes.contains(scope) else { throw BridgeFailure("unsupported_approval") }
+            guard let scope = BridgeApprovalOptions.Scope(rawValue: decision), scopes.contains(scope) else { throw BridgeFailure("unsupported_approval") }
             if method == .permissions {
                 return ["permissions": params["permissions"], "scope": .string(scope == .session ? "session" : "turn")]
             }
             return ["decision": .string(scope == .session ? "acceptForSession" : "accept")]
-        case .userInput:
+        case let .questions(form):
             var answers: [String: BridgeJSON] = [:]
             if accepted {
-                guard let form = questionForm else { throw BridgeFailure("invalid_form_response") }
                 for question in form.questions {
-                    answers[question.key] = try ["answers": [.string(form.answer(question, in: content))]]
+                    answers[question.key] = try ["answers": [.string(form.answer(question, in: content, customText: customText))]]
                 }
             }
             return ["answers": .object(answers)]
-        case .elicitation: return ["action": response["action"], "content": accepted ? content : .null, "_meta": .null]
+        case .input: return ["action": response["action"], "content": accepted ? content : .null, "_meta": .null]
         }
     }
 }

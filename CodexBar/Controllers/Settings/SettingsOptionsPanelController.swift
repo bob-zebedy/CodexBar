@@ -21,9 +21,8 @@ enum SettingsOptionsPanelAction {
     case closeAll
 }
 
-/// 子面板入场时的内容重建信号
-/// 原生 Switch 的 thumb 由 WindowPortal 投射, 首次布局失败后需要重建内容才能显示
-/// bump 在 present 之后执行, 此时动画已将内容移出可视区, 重建过程不可见
+/// 原生开关的滑块由 WindowPortal 绘制, 首次布局可能缺失
+/// 首次展开时趁内容还在可视区外重建一次
 @MainActor
 private final class SidePanelEntryCue: ObservableObject {
     @Published private(set) var pass = 0
@@ -43,9 +42,8 @@ private struct SidePanelEntryRebuildHost<Content: View>: View {
     }
 }
 
-/// 设置窗口右侧子选项面板的公共装配
-/// 各子面板只差内容视图与高度变化来源, 窗口组关闭规则由 SettingsWindowController 统一维护
-/// 常驻 hosting controller 保留交互状态, 内容通过 ObservableObject 更新
+/// 设置窗口的子面板共用同一个控制器类型, 各自提供内容和高度变化来源
+/// 宿主保留交互状态, 窗口组何时收起由 SettingsWindowController 决定
 @MainActor
 final class SettingsOptionsPanelController {
     private let animationKey: String
@@ -138,7 +136,7 @@ final class SettingsOptionsPanelController {
     }
 
     private func scheduleResize() {
-        // 同步检查 isVisible, 隐藏时跳过 Task 创建及两轮 runloop 等待
+        // 面板隐藏时跳过测量, 也不用为已经收起的内容排队调整窗口
         guard !resizesWithContent, panel?.isVisible == true, !isEntryAnimationRunning else {
             return
         }
@@ -178,8 +176,7 @@ final class SettingsOptionsPanelController {
             return
         }
         (panel as? KeyableBorderlessPanel)?.sharedUndoManager = window.undoManager
-        // validFittingSize 已完成布局, 无需再次测量
-        // 此前的操作只影响设置窗口, 不会使面板布局失效
+        // validFittingSize 已测过面板, 之后只调整了主窗口, 可以沿用这次测量
         let windowSurfaceFrame = SidePanelSupport.contentScreenFrame(for: contentView, in: window) ?? window.frame
         let screen = window.screen ?? NSScreen.main
         let visibleFrame = screen?.visibleFrame ?? windowSurfaceFrame
@@ -217,7 +214,6 @@ final class SettingsOptionsPanelController {
                 scheduleResize()
             }
         }
-        // present 已将内容移出可视区, 此时重建不会出现在画面中
         if needsEntryRebuild {
             entryCue.bump()
         }

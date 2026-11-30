@@ -4,19 +4,15 @@ import Testing
 
 @Suite(.timeLimit(.minutes(1)))
 struct PowerHelperManagerClientTests {
-    @Test func transientStatusFailureRecoversWithinSameRequest() async throws {
-        let execution = PowerHelperManagerExecutionStub(failures: 1, status: .enabled)
-        let client = PowerHelperManagerClient(retryDelay: .zero, executeCommand: { try await execution.execute($0) })
-        #expect(try await client.perform(.status) == .enabled)
-        #expect(await execution.commands == [.status, .status])
-    }
-
-    @Test(arguments: [SMAppService.Status.notRegistered, .enabled, .requiresApproval, .notFound])
-    func validStatusIsNeverRetried(_ status: SMAppService.Status) async throws {
-        let execution = PowerHelperManagerExecutionStub(failures: 0, status: status)
+    @Test(arguments: [
+        (SMAppService.Status.notRegistered, 0), (.enabled, 0), (.requiresApproval, 0), (.notFound, 0),
+        (.enabled, 1)
+    ])
+    func statusReadRetriesOnlyUntilItSucceeds(status: SMAppService.Status, failures: Int) async throws {
+        let execution = PowerHelperManagerExecutionStub(failures: failures, status: status)
         let client = PowerHelperManagerClient(retryDelay: .zero, executeCommand: { try await execution.execute($0) })
         #expect(try await client.perform(.status) == status)
-        #expect(await execution.commands == [.status])
+        #expect(await execution.commands == Array(repeating: .status, count: failures + 1))
     }
 
     @Test func persistentFailureStopsAfterThreeAttemptsAndAllowsLaterRefresh() async throws {

@@ -3,11 +3,6 @@ import Foundation
 import Testing
 
 struct CodexServiceStatusTests {
-    @Test func unrelatedIncidentsDoNotChangeCodexStatus() throws {
-        let data = try Self.response(affected: [("chatgpt", "full_outage")])
-        #expect(try CodexServiceStatus(data: data) == .operational)
-    }
-
     @Test(arguments: [
         ("api", "Codex API"), ("cli", "CLI"), ("web", "Codex Web"),
         ("extension", "VS Code extension"), ("desktop", "Codex in ChatGPT Desktop")
@@ -91,8 +86,9 @@ struct CodexServiceStatusTests {
         #expect(throws: DecodingError.self) { try CodexServiceStatus(data: Data(#"{"summary":{}}"#.utf8)) }
     }
 
-    @Test func noImpactAndExplicitRecoveryAreOperational() throws {
+    @Test func noCodexImpactOrExplicitRecoveryIsOperational() throws {
         #expect(try CodexServiceStatus(data: Self.response()) == .operational)
+        #expect(try CodexServiceStatus(data: Self.response(affected: [("chatgpt", "full_outage")])) == .operational)
         #expect(try CodexServiceStatus(data: Self.response(affected: [("cli", "operational")])) == .operational)
         #expect(CodexServiceStatus.operational.level == .operational)
         #expect(CodexServiceStatus.operational.componentNames.isEmpty)

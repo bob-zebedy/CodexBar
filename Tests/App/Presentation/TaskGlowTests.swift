@@ -5,68 +5,41 @@ import Testing
 struct TaskGlowTests {
     @Test(arguments: ["#", " ", "\t\n", "中文", "😀", "éß１２", "!@#$%^&*()"])
     func nonAlphanumericInputPreservesSelectedColor(_ input: String) {
-        let formatter = TaskGlowHexFormatter()
-        let original = "123456"
-        let selectedRange = NSRange(location: 2, length: 2)
-        var proposed = (original as NSString).replacingCharacters(in: selectedRange, with: input) as NSString
-        var proposedRange = NSRange(location: 2 + (input as NSString).length, length: 0)
-        #expect(!formatter.isPartialStringValid(
-            &proposed,
-            proposedSelectedRange: &proposedRange,
-            originalString: original,
-            originalSelectedRange: selectedRange,
-            errorDescription: nil
-        ))
-        #expect(proposed as String == original)
-        #expect(proposedRange == selectedRange)
+        let selection = NSRange(location: 2, length: 2)
+        let edit = correctedEdit(in: "123456", selection: selection, inserting: input)
+        #expect(edit.text == "123456")
+        #expect(edit.selection == selection)
     }
 
     @Test func pastedColorFiltersNonAlphanumericCharactersBeforeApplyingLengthLimit() {
-        let formatter = TaskGlowHexFormatter()
-        var proposed: NSString = " #a b-1😀2\t中e_f!78 "
-        var proposedRange = NSRange(location: proposed.length, length: 0)
-        #expect(!formatter.isPartialStringValid(
-            &proposed,
-            proposedSelectedRange: &proposedRange,
-            originalString: "",
-            originalSelectedRange: NSRange(location: 0, length: 0),
-            errorDescription: nil
-        ))
-        #expect(proposed as String == "AB12EF")
-        #expect(proposedRange == NSRange(location: 6, length: 0))
+        let edit = correctedEdit(in: "", selection: NSRange(location: 0, length: 0), inserting: " #a b-1😀2\t中e_f!78 ")
+        #expect(edit.text == "AB12EF")
+        #expect(edit.selection == NSRange(location: 6, length: 0))
     }
 
     @Test(arguments: [0, 2, 6])
     func overflowPreservesColorAndSelection(_ cursor: Int) {
-        let formatter = TaskGlowHexFormatter()
-        let original = "123456"
-        let originalRange = NSRange(location: cursor, length: 0)
-        var proposed = (original as NSString).replacingCharacters(in: originalRange, with: "a") as NSString
-        var proposedRange = NSRange(location: cursor + 1, length: 0)
-        #expect(!formatter.isPartialStringValid(
-            &proposed,
-            proposedSelectedRange: &proposedRange,
-            originalString: original,
-            originalSelectedRange: originalRange,
-            errorDescription: nil
-        ))
-        #expect(proposed as String == original)
-        #expect(proposedRange == originalRange)
+        let selection = NSRange(location: cursor, length: 0)
+        let edit = correctedEdit(in: "123456", selection: selection, inserting: "a")
+        #expect(edit.text == "123456")
+        #expect(edit.selection == selection)
     }
 
     @Test func colorFormatterLimitsReplacementWithoutChangingSurroundingText() {
-        let formatter = TaskGlowHexFormatter()
-        var proposed: NSString = "12abcdef56"
-        var proposedRange = NSRange(location: 8, length: 0)
-        #expect(!formatter.isPartialStringValid(
-            &proposed,
-            proposedSelectedRange: &proposedRange,
-            originalString: "123456",
-            originalSelectedRange: NSRange(location: 2, length: 2),
-            errorDescription: nil
-        ))
-        #expect(proposed as String == "12AB56")
-        #expect(proposedRange == NSRange(location: 4, length: 0))
+        let edit = correctedEdit(in: "123456", selection: NSRange(location: 2, length: 2), inserting: "abcdef")
+        #expect(edit.text == "12AB56")
+        #expect(edit.selection == NSRange(location: 4, length: 0))
+    }
+
+    private func correctedEdit(in original: String, selection: NSRange, inserting input: String, sourceLocation: SourceLocation = #_sourceLocation) -> (text: String, selection: NSRange) {
+        var proposed = (original as NSString).replacingCharacters(in: selection, with: input) as NSString
+        var proposedRange = NSRange(location: selection.location + (input as NSString).length, length: 0)
+        let accepted = TaskGlowHexFormatter().isPartialStringValid(
+            &proposed, proposedSelectedRange: &proposedRange, originalString: original,
+            originalSelectedRange: selection, errorDescription: nil
+        )
+        #expect(!accepted, sourceLocation: sourceLocation)
+        return (proposed as String, proposedRange)
     }
 
     @Test func colorStoragePreservesDisplayP3Components() throws {

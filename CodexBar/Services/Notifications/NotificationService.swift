@@ -566,7 +566,7 @@ final class NotificationService: NSObject {
 
     // MARK: - 去重与持久化
 
-    /// app-server 的重置时间可能在连接重建后出现秒级漂移, 误差不超过容差时复用旧 key
+    /// 重连后上报的重置时间可能相差几秒, 在容差内复用原来的去重键
     private func lowQuotaDedupKey(stateKey: String, resetsAt: Date) -> String {
         let prefix = "low|\(stateKey)|"
         let resetEpoch = Self.epoch(resetsAt)
@@ -806,6 +806,8 @@ final class NotificationService: NSObject {
         var hasObservedConsumption = false
     }
 }
+
+// MARK: - 前台通知与点击响应
 
 extension NotificationService: UNUserNotificationCenterDelegate {
     /// 菜单栏常驻应用处于前台时也要展示横幅并播放声音

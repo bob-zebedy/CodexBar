@@ -2,16 +2,17 @@ import Foundation
 import SQLite3
 
 nonisolated extension BridgeStore {
-    private static let taskColumns = "id, configuration, project, title, turn, status, updated"
-
-    private func records(_ predicate: String, _ values: [BridgeSQLite.Value] = []) throws -> [BridgeTaskRecord] {
+    private func records(_ predicate: String, _ values: [BridgeSQLite.Value] = [], statusExpression: String = "status") throws -> [BridgeTaskRecord] {
         var records: [BridgeTaskRecord] = []
-        try db.rows("SELECT \(Self.taskColumns) FROM tasks WHERE " + predicate, values) { row in
+        try db.rows("""
+        SELECT id, configuration, workspace, title, turn, \(statusExpression) AS effective_status, updated
+        FROM tasks WHERE \(predicate)
+        """, values) { row in
             guard let configurationID = UUID(uuidString: BridgeSQLite.text(row, 1)) else { throw BridgeFailure("invalid_configuration_id") }
             records.append(BridgeTaskRecord(
                 id: BridgeSQLite.text(row, 0),
                 configurationID: configurationID,
-                project: BridgeSQLite.text(row, 2),
+                workspace: BridgeSQLite.text(row, 2),
                 title: BridgeSQLite.text(row, 3),
                 latestTurnID: BridgeSQLite.optionalText(row, 4),
                 status: BridgeTurnStatus(rawValue: BridgeSQLite.text(row, 5)) ?? .unknown,
@@ -33,39 +34,40 @@ nonisolated extension BridgeStore {
         try db.rows("SELECT id FROM tasks") { visit(BridgeSQLite.text($0, 0)) }
     }
 
-    func list(configurationID: UUID, project: String?, status: String?, after: BridgeListCursor?, blocking: Set<BridgeTurnKey>) throws -> [BridgeTaskRecord] {
+    func list(configurationID: UUID, workspace: String?, status: String?, after: BridgeListCursor?, blocking: Set<BridgeTurnKey>) throws -> [BridgeTaskRecord] {
+        var values: [BridgeSQLite.Value] = []
+        var statusExpression = "status"
+        if !blocking.isEmpty {
+            let pairs = Array(repeating: "(?, ?)", count: blocking.count).joined(separator: ", ")
+            statusExpression = "CASE WHEN (id, turn) IN (VALUES \(pairs)) THEN 'waiting' ELSE status END"
+            for request in blocking {
+                values += [.text(request.task), .text(request.turn)]
+            }
+        }
         var filters = ["configuration = ?"]
-        var values: [BridgeSQLite.Value] = [.text(configurationID.uuidString)]
-        if let project {
-            filters.append("project = ?")
-            values.append(.text(project))
+        values.append(.text(configurationID.uuidString))
+        if let workspace {
+            filters.append("workspace = ?")
+            values.append(.text(workspace))
         }
         if let after {
             filters.append("(updated, id) < (?, ?)")
             try values += [.integer(Self.milliseconds(after.updated)), .text(after.id)]
         }
         if let status {
-            var expression = "status"
-            if !blocking.isEmpty {
-                let pairs = Array(repeating: "(?, ?)", count: blocking.count).joined(separator: ", ")
-                expression = "CASE WHEN (id, turn) IN (VALUES \(pairs)) THEN 'waiting' ELSE status END"
-                for request in blocking {
-                    values += [.text(request.task), .text(request.turn)]
-                }
-            }
-            filters.append(expression + " = ?")
+            filters.append("effective_status = ?")
             values.append(.text(status))
         }
-        return try records(filters.joined(separator: " AND ") + " ORDER BY updated DESC, id DESC LIMIT 41", values)
+        return try records(filters.joined(separator: " AND ") + " ORDER BY updated DESC, id DESC LIMIT 41", values, statusExpression: statusExpression)
     }
 
     func insertTask(_ record: BridgeTaskRecord) throws {
         try db.run(
-            "INSERT INTO tasks (\(Self.taskColumns)) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO tasks (id, configuration, workspace, title, turn, status, updated) VALUES (?, ?, ?, ?, ?, ?, ?)",
             [
                 .text(record.id),
                 .text(record.configurationID.uuidString),
-                .text(record.project),
+                .text(record.workspace),
                 .text(record.title),
                 .optional(record.latestTurnID),
                 .text(record.status.rawValue),
@@ -106,17 +108,17 @@ nonisolated extension BridgeStore {
         """, [.text(task), .text(item), .text(turn)]) == 1
     }
 
-    func questionState(task: String, turn: String) throws -> (closed: Set<String>, carried: [String: Set<String>]) {
+    func questionState(task: String, turn: String) throws -> (closed: Set<String>, originByItem: [String: String]) {
         var closed = Set<String>()
-        var carried: [String: Set<String>] = [:]
+        var originByItem: [String: String] = [:]
         try db.rows("SELECT item, origin FROM questions WHERE task = ? AND turn = ?", [.text(task), .text(turn)]) { row in
             let item = BridgeSQLite.text(row, 0)
             if let origin = BridgeSQLite.optionalText(row, 1) {
-                carried[origin, default: []].insert(item)
+                originByItem[item] = origin
             } else {
                 closed.insert(item)
             }
         }
-        return (closed, carried)
+        return (closed, originByItem)
     }
 }

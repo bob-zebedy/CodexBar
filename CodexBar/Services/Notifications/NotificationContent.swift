@@ -179,5 +179,3 @@ nonisolated struct NotificationContent: Equatable {
         )
     }
 }
-
-// MARK: - UNUserNotificationCenterDelegate

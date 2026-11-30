@@ -15,7 +15,7 @@ nonisolated struct ActivityTaskSnapshot: Equatable, Identifiable {
     let effort: String?
     let startedAt: Date?
     let stateChangedAt: Date
-    /// nil 表示活动字段不足, 无法可靠统计; 0 表示已确认当前没有活跃子 Agent
+    /// 缺少统计所需的活动字段时为 nil, 确认没有活跃子 Agent 时为 0
     let activeSubagentCount: Int?
     var tokenUsage: TokenUsage?
     var approvalActionText: String?
@@ -23,7 +23,7 @@ nonisolated struct ActivityTaskSnapshot: Equatable, Identifiable {
     let threadID: String
 }
 
-/// 最近确认结束的任务; 完成只表示一轮任务结束, 不代表执行成功
+/// 轮次结束后生成的记录, 仅凭这条记录无法判断任务是否成功
 nonisolated struct ActivityCompletion: Equatable, Identifiable {
     let id: UUID
     // 延续运行期间的 UI 状态, 终态记录仍使用独立的 id

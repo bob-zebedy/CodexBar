@@ -1,34 +1,33 @@
 import Foundation
 
 nonisolated struct BridgeAsyncQuestions {
-    typealias Question = BridgeQuestionForm.Question
     static let maximumBytes = 32 * 1024
     let itemID: String
-    let questions: [Question]
+    let form: BridgeQuestionForm
 
     init?(_ item: BridgeJSON) {
         let input = item["questions"]
         guard item["type"] == "agentMessage", item["delivery"] == "async",
               let id = try? item.required("id"), !input.elements.isEmpty,
               let size = try? input.data().count, size <= Self.maximumBytes else { return nil }
-        var questions: [Question] = []
+        var questions: [BridgeQuestionForm.Question] = []
         for (index, value) in input.elements.enumerated() {
             guard value["isSecret"] != .bool(true), let title = try? value.required("title", maxBytes: 8192) else { return nil }
-            var options: [String] = []
+            var options: [BridgeQuestionForm.Option] = []
             if value["options"] != .null {
                 guard case let .array(choices) = value["options"] else { return nil }
                 var seen = Set<String>()
                 for choice in choices {
                     guard let label = choice.text, !label.isEmpty else { return nil }
                     if seen.insert(label).inserted {
-                        options.append(label)
+                        options.append(.init(label: label))
                     }
                 }
             }
-            questions.append(Question(key: "q\(index + 1)", title: title, options: options, allowsOther: true))
+            questions.append(.init(key: "q\(index + 1)", title: title, options: options, allowsOther: true))
         }
         itemID = id
-        self.questions = questions
+        form = BridgeQuestionForm(questions)
     }
 
     static func replyIndices(in item: BridgeJSON) -> [String: Set<Int>] {
@@ -40,29 +39,16 @@ nonisolated struct BridgeAsyncQuestions {
         }
     }
 
-    func isAnswered(by indices: Set<Int>?) -> Bool {
-        guard let indices else { return false }
-        return questions.indices.allSatisfy(indices.contains)
+    func isAnswered(by indices: Set<Int>) -> Bool {
+        form.questions.indices.allSatisfy(indices.contains)
     }
 
-    var summary: String {
-        questions.map(\.title).joined(separator: "\n")
-    }
-
-    var schema: BridgeJSON {
-        BridgeQuestionForm(questions).schema
-    }
-
-    func reply(_ response: BridgeJSON) throws -> String? {
-        switch response["action"] {
-        case "decline", "cancel": return nil
-        case "accept": break
-        default: throw BridgeFailure("invalid_form_response")
-        }
-        let content = response["content"]
-        let form = BridgeQuestionForm(questions)
-        let answers: [BridgeJSON] = try questions.enumerated().map { index, question in
-            let answer = try form.answer(question, in: content)
+    func reply(to content: BridgeJSON, customText: BridgeJSON = .null, excluding answered: Set<Int>) throws -> String {
+        let remaining = form.indices(excluding: answered)
+        guard !remaining.isEmpty else { throw BridgeFailure("request_closed") }
+        let answers: [BridgeJSON] = try remaining.map { index in
+            let question = form.questions[index]
+            let answer = try form.answer(question, in: content, customText: customText)
             // Codex 客户端用工具名, 消息 ID 和问题序号关联异步答复
             let key: BridgeJSON = ["request_user_input_async", .string(itemID), .integer(index)]
             return try ["questionItemId": .string(key.jsonText()), "question": .string(question.title), "answer": .string(answer)]

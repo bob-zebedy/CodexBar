@@ -2982,13 +2982,29 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Workspace write allows tasks to create, modify, and delete files in the specified directories outside the project"
+            "value" : "Workspace write allows tasks to create, modify, and delete files in the specified directories outside the workspace"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "「项目读写」模式下，任务可在项目以外的指定目录中创建、修改和删除文件"
+            "value" : "「工作区读写」模式下，任务可在工作区以外的指定目录中创建、修改和删除文件"
+          }
+        }
+      }
+    },
+    "bridge.permissions.directories.protected" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose a writable directory outside the Codex Bridge data folder"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请选择 Codex Bridge 数据目录以外的其他目录"
           }
         }
       }
@@ -3158,13 +3174,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Read-only mode prevents file changes. Workspace write allows changes to project files. Full access removes sandbox restrictions on file and network access"
+            "value" : "Read-only mode prevents file changes. Workspace write allows changes to files in the workspace. Full access removes sandbox restrictions on file and network access"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "「只读访问」仅允许读取文件，「项目读写」允许读写项目文件。「完全访问」解除沙盒对文件和网络访问的限制"
+            "value" : "「只读访问」仅允许读取文件，「工作区读写」允许读写工作区内的文件。「完全访问」解除沙盒对文件和网络访问的限制"
           }
         }
       }
@@ -3228,7 +3244,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "项目读写"
+            "value" : "工作区读写"
           }
         }
       }

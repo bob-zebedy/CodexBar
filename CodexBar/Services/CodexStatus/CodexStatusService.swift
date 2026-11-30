@@ -206,8 +206,7 @@ actor CodexStatusService {
         )
     }
 
-    /// 复用连接出现传输故障时只重建重试一次
-    /// 避免故障状态下反复建立连接
+    /// 复用的连接发生传输故障时只重连一次
     private func resolveOutcome(
         allowRebuild: Bool,
         trace: inout CodexFetchTrace
@@ -344,9 +343,7 @@ actor CodexStatusService {
         )
     }
 
-    /// 额度与用量独立读取
-    /// 认证失败全程只刷新一次 token
-    /// 传输故障交给外层重建连接
+    /// 额度和用量分别读取, 两次读取共用一次认证刷新机会, 传输故障交给外层重连
     private func fetchData(
         using connection: AppServerConnection,
         refreshAccountInfo: Bool,
@@ -390,9 +387,7 @@ actor CodexStatusService {
             }
         }
 
-        // 新建连接已读过 account; 复用连接才刷新账户状态
-
-        // 随流程更新当前步骤, 供失败日志定位
+        // 新建连接时已读过账户信息, 复用连接才需要再读一次
         trace.failureStage = .account
         if refreshAccountInfo {
             let response = try readWithAuthRefresh {

@@ -168,6 +168,8 @@ actor AppServerActivityReader {
         self.onBatch = onBatch
     }
 
+    // MARK: - 采集启停与恢复
+
     func start() {
         guard !isRunning, !isStopping else { return }
         isRunning = true
@@ -226,8 +228,8 @@ actor AppServerActivityReader {
         return saved
     }
 
-    /// 每次调用执行本次请求之后的查询, 不复用正在进行的旧快照
-    /// 同一轮恢复只补读未核对成功的线程, 新一轮恢复仍执行完整读取屏障
+    /// 每个调用方都要等一轮在它发出请求后才开始的查询
+    /// 同一次恢复只补查尚未成功的线程, 下次恢复再全部核对
     func drainForRecovery(generation: UUID) async -> ActivityEventDrainResult {
         guard isRunning, !Task.isCancelled else { return .cancelled }
         guard session != nil else { return .sourceUnavailable }
@@ -379,6 +381,8 @@ actor AppServerActivityReader {
             await publish(.sourceUnavailable)
         }
     }
+
+    // MARK: - 已加载线程与轮次核对
 
     private func readBudget() -> AppServerRequestBudget {
         AppServerRequestBudget(deadline: Date().addingTimeInterval(reconciliationTimeout))
@@ -636,7 +640,7 @@ actor AppServerActivityReader {
         let newSubscription = !subscribed.contains(id)
         let read: ActivityThreadRead = try await request(ActivityRequests.thread(id), generation: current)
         if checkpoint.lifecycleID != lifecycleChanges[id]?.id, reducer.threads[id] == nil {
-            // 已接收事实仍需要来源信息, 旧响应只能补身份, 不能恢复运行状态
+            // 旧响应仍可补全已接收事件的线程身份, 不能用它恢复任务的运行状态
             reducer.threads[id] = read.thread
             consumeDeferred(for: id)
             applyLifecycleChange(id)
@@ -727,6 +731,8 @@ actor AppServerActivityReader {
             try checkLifecycle(thread.id, checkpoint: checkpoint)
         }
     }
+
+    // MARK: - 历史回填与用量恢复
 
     private func finishBackfillDiscovery(threadID: String, turns: [ActivityTurn], remaining: Set<String>) {
         guard !turns.isEmpty, remaining.isEmpty, turns.allSatisfy({
@@ -880,6 +886,8 @@ actor AppServerActivityReader {
             logStorage?.recordFailure(method: "activity/backfill", message: error.localizedDescription, connection: "activity/backfill")
         }
     }
+
+    // MARK: - 实时请求与推送
 
     private func consumeDeferred(for id: String) {
         guard reducer.threads[id] != nil else { return }
@@ -1091,6 +1099,8 @@ actor AppServerActivityReader {
         }
         try await publishPendingUpdates(generation: current)
     }
+
+    // MARK: - 写入队列与快照发布
 
     private func startStorageWorker() {
         guard storageTask == nil else { return }

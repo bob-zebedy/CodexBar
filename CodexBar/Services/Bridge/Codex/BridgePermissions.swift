@@ -26,7 +26,14 @@ nonisolated struct BridgePermissions: Codable, Equatable, Sendable {
 
     enum Reviewer: String, CaseIterable, Codable, Sendable {
         case user
-        case autoReview = "auto_review"
+        case autoReview = "auto-review"
+
+        var appServerValue: String {
+            switch self {
+            case .user: "user"
+            case .autoReview: "auto_review"
+            }
+        }
     }
 
     private static let profileName = "codexbar-bridge"
@@ -39,6 +46,12 @@ nonisolated struct BridgePermissions: Codable, Equatable, Sendable {
 
     var effectiveNetwork: Network {
         sandbox == .fullAccess ? .allow : network
+    }
+
+    func hasSamePolicy(as other: Self) -> Bool {
+        sandbox == other.sandbox && effectiveNetwork == other.effectiveNetwork
+            && approval == other.approval && approvalsReviewer == other.approvalsReviewer
+            && (sandbox != .workspaceWrite || Set(writableRoots) == Set(other.writableRoots))
     }
 
     var isValid: Bool {
@@ -57,9 +70,13 @@ nonisolated struct BridgePermissions: Codable, Equatable, Sendable {
         return permissions
     }
 
-    func threadOptions(project: String, bridgeDirectory: URL) throws -> [String: BridgeJSON] {
+    func hasProtectedWritableRoot(under protected: String) -> Bool {
+        sandbox == .workspaceWrite && writableRoots.contains { $0 == protected || $0.hasPrefix(protected + "/") }
+    }
+
+    func threadOptions(workspace: String, bridgeDirectory: URL) throws -> [String: BridgeJSON] {
         var options: [String: BridgeJSON] = [
-            "cwd": .string(project), "approvalPolicy": .string(approval.rawValue), "approvalsReviewer": .string(approvalsReviewer.rawValue)
+            "cwd": .string(workspace), "approvalPolicy": .string(approval.rawValue), "approvalsReviewer": .string(approvalsReviewer.appServerValue)
         ]
         if sandbox == .fullAccess {
             options["sandbox"] = .string(sandbox.rawValue)
@@ -69,9 +86,12 @@ nonisolated struct BridgePermissions: Codable, Equatable, Sendable {
         let protected = CodexPaths.canonicalPath(bridgeDirectory.path)
         var filesystem: [String: BridgeJSON] = ["/": "read", protected: "none"]
         if sandbox == .workspaceWrite {
+            guard !hasProtectedWritableRoot(under: protected) else {
+                throw BridgeFailure("invalid_configuration", "An additional writable directory is unavailable or protected.")
+            }
             filesystem[":project_roots"] = "write"
             for root in writableRoots {
-                guard CodexPaths.canonicalPath(root) == root, root != protected, !root.hasPrefix(protected + "/"),
+                guard CodexPaths.canonicalPath(root) == root,
                       (try? URL(fileURLWithPath: root).resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else {
                     throw BridgeFailure("invalid_configuration", "An additional writable directory is unavailable or protected.")
                 }
@@ -88,10 +108,10 @@ nonisolated struct BridgePermissions: Codable, Equatable, Sendable {
         return options
     }
 
-    func validate(_ result: BridgeJSON, project: String) throws {
+    func validate(_ result: BridgeJSON, workspace: String) throws {
         let policy = result["sandbox"]
-        guard result["cwd"].text.map(CodexPaths.canonicalPath) == project, result["approvalPolicy"].text == approval.rawValue,
-              result["approvalsReviewer"].text == approvalsReviewer.rawValue, policy["type"].text == sandbox.policyType else {
+        guard result["cwd"].text.map(CodexPaths.canonicalPath) == workspace, result["approvalPolicy"].text == approval.rawValue,
+              result["approvalsReviewer"].text == approvalsReviewer.appServerValue, policy["type"].text == sandbox.policyType else {
             throw BridgeFailure("policy_mismatch")
         }
         guard sandbox != .fullAccess else { return }
@@ -100,9 +120,9 @@ nonisolated struct BridgePermissions: Codable, Equatable, Sendable {
             guard policy["excludeTmpdirEnvVar"] == .bool(true), policy["excludeSlashTmp"] == .bool(true),
                   case let .array(roots) = policy["writableRoots"] else { throw BridgeFailure("policy_mismatch") }
             let paths = roots.compactMap(\.text)
-            // Codex 可以省略已由工作区隐含授权的项目根目录
+            // Codex 可以从额外可写目录中省略已获授权的工作区根目录
             guard paths.count == roots.count, paths.allSatisfy({ $0.hasPrefix("/") }),
-                  Set(paths.map(CodexPaths.canonicalPath)).subtracting([project]) == Set(writableRoots).subtracting([project]) else {
+                  Set(paths.map(CodexPaths.canonicalPath)).subtracting([workspace]) == Set(writableRoots).subtracting([workspace]) else {
                 throw BridgeFailure("policy_mismatch")
             }
         }

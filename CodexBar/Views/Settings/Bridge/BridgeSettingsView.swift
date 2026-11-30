@@ -59,6 +59,7 @@ struct BridgeSettingsView: View {
                     } actions: {
                         Button("common.action.retry") { loadAttempt += 1 }
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
         }

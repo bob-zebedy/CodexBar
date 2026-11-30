@@ -138,9 +138,9 @@ final class KeepAliveController: ObservableObject {
         // 低电量保护默认关闭, 由用户选择是否允许它解除防睡眠
         lowBatteryThreshold = (defaults.object(forKey: Self.lowBatteryThresholdKey) as? Int)
             .flatMap(LowBatteryThreshold.init(rawValue:)) ?? .off
-        // 默认关闭: 等待回应可能持续到用户返回, 避免无人值守时持续防睡眠
+        // 等待回应可能一直持续到用户回来, 因此默认只为运行中的任务防睡眠
         keepsAwakeWhileWaiting = defaults.bool(forKey: Self.keepsAwakeWhileWaitingKey)
-        // 默认关闭, 保持屏幕常亮会让用户离开后机器仍处于解锁状态, 需由用户自行开启
+        // 屏幕常亮会同时阻止闲置锁屏, 需由用户主动开启
         keepsDisplayAwake = defaults.bool(forKey: Self.keepsDisplayAwakeKey)
         activityMonitor.setProtectionEnabled(isEnabled)
         powerHelperPackageValidation.onValidated = { [weak self] in
@@ -214,8 +214,8 @@ final class KeepAliveController: ObservableObject {
         invalidateConnection()
     }
 
-    /// App 退出时先等 root 侧取消唤醒计划并把已取得的睡眠所有权恢复为 0
-    /// 本轮没有对应所有权时, 两条清理请求均返回成功, 不执行实际清理
+    /// 退出前先取消本应用的唤醒计划, 再释放本进程的防睡眠租约
+    /// 没有需要清理的计划或租约时, 对应请求直接返回成功
     func prepareForTermination() async -> Bool {
         guard isStarted else {
             return true
@@ -631,8 +631,7 @@ final class KeepAliveController: ObservableObject {
         isPowerHelperStatusAvailable = true
         let previousStatus = powerHelperStatus
         assign(PowerHelperStatus(status), to: \.powerHelperStatus)
-        // 每次 App 激活都会查询, 仅记录状态变化
-        // 取局部量再插值: Logger 的插值是 autoclosure, 直接写属性会被要求显式 self, 与 --self remove 冲突
+        // App 每次激活都会查询注册状态, 只在前后两次结果不同时记日志
         let currentStatus = powerHelperStatus
         if currentStatus != previousStatus {
             let details = LogFields.joined(
@@ -1333,8 +1332,7 @@ final class KeepAliveController: ObservableObject {
             return
         }
 
-        // 每次重试都会重建特权连接并以 root 拉起 pmset
-        // 限制重试次数, 避免 Power Helper 持续失败时反复拉起特权进程
+        // 重试可能再次启动特权进程执行 pmset, 连续失败时按预算停止
         guard let delay = sleepRetry.nextDelay(for: requested, delays: PowerHelperConfiguration.sleepToggleRetryDelays) else {
             AppLog.keepAlive.error(
                 "KeepAlive 切换重试已放弃: attempts=\(PowerHelperConfiguration.sleepToggleRetryDelays.count)"

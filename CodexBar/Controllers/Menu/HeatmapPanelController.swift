@@ -159,8 +159,7 @@ final class HeatmapPanelController {
             return
         }
         if drawerTransition == .switchingSide {
-            // 切边动画过程中只保留最新请求
-            // 防止连续 hover 造成动画队列堆积
+            // 切边动画只保留最后一次悬停请求, 免得指针已经移开还在切换旧日期
             pendingSideSwitchRequest = request
             return
         }

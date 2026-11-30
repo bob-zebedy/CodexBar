@@ -21,11 +21,17 @@ nonisolated struct BridgeConfiguration: Identifiable, Equatable, Sendable {
 nonisolated struct BridgeTaskRecord {
     let id: String
     let configurationID: UUID
-    let project: String
+    let workspace: String
     let title: String
-    var latestTurnID: String?
-    var status = BridgeTurnStatus.idle
-    var updated = Date()
+    private(set) var latestTurnID: String?
+    private(set) var status = BridgeTurnStatus.idle
+    private(set) var updated = Date()
+
+    mutating func updateTurn(_ turnID: String, status: BridgeTurnStatus, at date: Date = Date()) {
+        latestTurnID = turnID
+        self.status = status
+        updated = date
+    }
 }
 
 final nonisolated class BridgeStore {
@@ -76,7 +82,7 @@ final nonisolated class BridgeStore {
         CREATE TABLE tasks (
             id TEXT PRIMARY KEY NOT NULL,
             configuration TEXT NOT NULL REFERENCES configurations(id) ON DELETE CASCADE,
-            project TEXT NOT NULL, title TEXT NOT NULL, turn TEXT,
+            workspace TEXT NOT NULL, title TEXT NOT NULL, turn TEXT,
             status TEXT NOT NULL, updated INTEGER NOT NULL
         )
         """)

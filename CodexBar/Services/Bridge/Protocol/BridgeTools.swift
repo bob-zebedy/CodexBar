@@ -2,14 +2,14 @@ import Foundation
 
 nonisolated struct BridgeSubmission {
     enum Target {
-        case project(String)
+        case workspace(String)
         case task(String, turn: String?)
     }
 
     let target: Target
     let message: String
     let operationID: String
-    let arguments: Data
+    let argumentsDigest: Data
 }
 
 nonisolated enum BridgeCommand {
@@ -17,7 +17,7 @@ nonisolated enum BridgeCommand {
     case wait(task: String, turn: String?, after: String?, seconds: Int)
     case respond(task: String, request: String, options: BridgeApprovalOptions)
     case interrupt(task: String, turn: String)
-    case list(project: String?, status: String?, cursor: String?)
+    case list(workspace: String?, status: String?, cursor: String?)
 }
 
 nonisolated enum BridgeTool: String, CaseIterable {
@@ -30,25 +30,26 @@ nonisolated enum BridgeTool: String, CaseIterable {
 
     private var description: String {
         switch self {
-        case .start: "Use when the user asks Codex to work on a new task in a project directory. Reuse operationId when retrying. Call codex_wait with the returned cursor."
+        case .start: "Use when the user asks Codex to work on a new task in a workspace directory. Reuse operationId when retrying. Call codex_wait with the returned cursor."
         case .wait:
             "Read turn progress. Follow nextAction even after completion. Show formRequired instructions to the user. Call again with nextCursor as after while the turn is running or hasMore is true."
-                + " Honor retryAfterSeconds. Report history_unavailable or an outcome_unknown submission and check again later."
+                + " On cursor_expired, discard previously collected result text and process this page's result and events."
+                + " Honor retryAfterSeconds and report history_unavailable. After an outcome_unknown submission, check again with taskId only. A later turn alone cannot confirm delivery."
         case .reply: "Send instructions to the active turn or start a follow-up turn. Reuse operationId on retry. Call codex_wait with the returned cursor."
         case .respond: "Open a pending question or approval in this client's MCP form. Submit the answer through the form. Pass any returned cursor to codex_wait."
         case .interrupt: "Request interruption of one specific turn. Check codex_wait for the confirmed outcome."
-        case .list: "Find tasks created with the current Bridge token, optionally filtering by project and latest turn status."
+        case .list: "Find tasks created with the current Bridge token, optionally filtering by workspace and latest turn status."
         }
     }
 
     private var fields: (required: [Field], optional: [Field]) {
         switch self {
-        case .start: ([.project, .prompt, .operationID], [])
+        case .start: ([.workspace, .prompt, .operationID], [])
         case .wait: ([.taskID], [.turnID, .after, .timeoutSeconds])
         case .reply: ([.taskID, .message, .operationID], [.turnID])
         case .respond: ([.taskID, .requestID], [.locale])
         case .interrupt: ([.taskID, .turnID], [])
-        case .list: ([], [.project, .status, .cursor])
+        case .list: ([], [.workspace, .status, .cursor])
         }
     }
 
@@ -73,17 +74,19 @@ nonisolated enum BridgeTool: String, CaseIterable {
         func optionalText(_ field: Field) throws -> String? {
             try values[field.rawValue].map { _ in try text(field) }
         }
+        func submit(to target: BridgeSubmission.Target, message: Field) throws -> BridgeCommand {
+            try .submit(BridgeSubmission(target: target, message: text(message), operationID: text(.operationID), argumentsDigest: BridgeStore.digest(args.data())))
+        }
         switch self {
         case .start:
-            return try .submit(BridgeSubmission(target: .project(text(.project)), message: text(.prompt), operationID: text(.operationID), arguments: args.data()))
+            return try submit(to: .workspace(text(.workspace)), message: .prompt)
         case .reply:
-            let target = try BridgeSubmission.Target.task(text(.taskID), turn: optionalText(.turnID))
-            return try .submit(BridgeSubmission(target: target, message: text(.message), operationID: text(.operationID), arguments: args.data()))
+            return try submit(to: .task(text(.taskID), turn: optionalText(.turnID)), message: .message)
         case .respond:
             let options = try BridgeApprovalOptions(locale: optionalText(.locale))
             return try .respond(task: text(.taskID), request: text(.requestID), options: options)
         case .interrupt: return try .interrupt(task: text(.taskID), turn: text(.turnID))
-        case .list: return try .list(project: optionalText(.project), status: optionalText(.status), cursor: optionalText(.cursor))
+        case .list: return try .list(workspace: optionalText(.workspace), status: optionalText(.status), cursor: optionalText(.cursor))
         case .wait:
             let seconds = try values[Field.timeoutSeconds.rawValue].map { value in
                 guard let seconds = value.int, Field.waitRange.contains(seconds) else { throw BridgeFailure("invalid_argument", Field.waitConstraint) }
@@ -98,7 +101,7 @@ nonisolated enum BridgeTool: String, CaseIterable {
         case turnID = "turnId"
         case requestID = "requestId"
         case operationID = "operationId"
-        case project, prompt, message, after, cursor, status, timeoutSeconds, locale
+        case workspace, prompt, message, after, cursor, status, timeoutSeconds, locale
 
         static let waitRange = 0 ... 30
         static var waitConstraint: String {
@@ -108,7 +111,7 @@ nonisolated enum BridgeTool: String, CaseIterable {
         var maxBytes: Int {
             switch self {
             case .taskID, .turnID, .requestID, .operationID: 512
-            case .project: Int(PATH_MAX)
+            case .workspace: Int(PATH_MAX)
             case .prompt, .message: 256 * 1024
             case .after, .cursor, .status: 8192
             case .locale: 128
@@ -118,7 +121,7 @@ nonisolated enum BridgeTool: String, CaseIterable {
 
         func description(for tool: BridgeTool) -> String {
             switch self {
-            case .project: "Absolute path to an existing project directory on the Mac running CodexBar. Expand ~ before calling. Paths cannot contain NUL."
+            case .workspace: "Absolute path to an existing workspace directory on the Mac running CodexBar. Expand ~ before calling. Paths cannot contain NUL."
             case .prompt: "Initial instructions for the new Codex task."
             case .message: "Instructions for the specified Codex task."
             case .operationID: "Choose a new ID per submission. Retry with the same token, tool and arguments, including this ID. Changed arguments cause operation_conflict."
@@ -128,7 +131,7 @@ nonisolated enum BridgeTool: String, CaseIterable {
             case .turnID: "Exact turnId of the task to interrupt. Use the turnId returned by codex_start, codex_reply or codex_wait."
             case .after: "Use cursor from codex_start, codex_reply or codex_respond, or nextCursor from codex_wait, for the same task and turn. Omit for a snapshot at the current position."
             case .requestID: "Use requestId from this task's codex_wait.pendingRequests while the request is open. The form collects the user's answer."
-            case .locale: "BCP 47 tag of the current conversation, such as zh-CN. Simplified Chinese tags select Chinese approval labels. Other or omitted tags use English."
+            case .locale: "BCP 47 tag of the current conversation, such as zh-CN. Simplified Chinese tags select Chinese approval and custom-answer labels. Other or omitted tags use English."
             case .cursor: "Omit for the first page. For the next page, pass nextCursor from codex_list unchanged with the same token and filters. A null nextCursor ends the list."
             case .status: "Match the latest turn status exactly (\(BridgeTurnStatus.allCases.map(\.rawValue).joined(separator: ", "))). Omit for all statuses. Other values match no tasks."
             case .timeoutSeconds: "\(Self.waitConstraint) Defaults to \(Self.waitRange.upperBound). Use 0 to return immediately. For longer waits, call again with nextCursor as after."

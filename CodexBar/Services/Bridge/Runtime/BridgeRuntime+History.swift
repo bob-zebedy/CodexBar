@@ -1,6 +1,6 @@
 import Foundation
 
-/// 先读当前轮次的答复, 再回到原轮次读取随追问保留下来的题目
+/// 表单可跨轮次保留, 补读时要把后续回复与原轮次的题目对应起来
 nonisolated struct BridgeHistoryScan {
     var turns: [String]
     var cursor: String?
@@ -11,6 +11,7 @@ nonisolated struct BridgeHistoryScan {
     var answer: BridgeTurnEvents.CapturedAnswer?
     let answerRevision: Int
     var successor: BridgeJSON?
+    var hasSuccessorHistory = false
     var confirmed: (item: String, key: BridgeOperationKey)?
     var answered: [String: Set<Int>] = [:]
 
@@ -57,8 +58,14 @@ nonisolated struct BridgeHistoryRetry {
 extension BridgeRuntime {
     func recoverHistoryIfNeeded(record: BridgeTaskRecord, turn: String, state: BridgeTurnStatus, knownEntry: BridgeJSON?) throws -> BridgeHistoryStatus {
         var buffer = ensureBuffer(turn, task: record.id)
-        if buffer.historyUnavailable {
-            return .unavailable
+        if deletedThreads.contains(record.id) {
+            if state == .completed, buffer.answer == nil, !buffer.terminalHistoryRead {
+                return .unavailable
+            }
+            if state == .failed, buffer.failureMessage == nil, !buffer.terminalHistoryRead {
+                return .unavailable
+            }
+            return .ready
         }
         if buffer.hasDeferredQuestions, requests.hasQuestionCapacity {
             buffer.hasDeferredQuestions = false
@@ -70,6 +77,9 @@ extension BridgeRuntime {
             return retry.status
         }
         do {
+            if buffer.historyUnavailable {
+                return .unavailable
+            }
             let history = try readHistory(record: record, turn: turn, state: state, knownEntry: knownEntry, buffer: buffer)
             buffers[turn]?.historyRetry = nil
             return history
@@ -106,12 +116,12 @@ extension BridgeRuntime {
         let unconfirmed = pending.contains(where: \.submissionUncertain)
         let completedForms = state == .completed && !buffer.terminalHistoryRead && pending.contains(where: \.isMessageQuestion)
         let questions = record.latestTurnID == turn && (state.isActive || state == .completed) && (buffer.needsHistory || unconfirmed || completedForms)
-        let result = state == .completed && !buffer.terminalHistoryRead && (buffer.answer == nil || buffer.needsHistory)
+        let result = state == .completed && !buffer.terminalHistoryRead && (buffer.answer?.isExplicit != true || buffer.needsHistory)
         guard questions || result || buffer.historyScan != nil else { return .ready }
-        let budget = AppServerRequestBudget(deadline: Date().addingTimeInterval(5))
+        let budget = Self.historyReadBudget
         return try AppServerRequestBudget.$current.withValue(budget) {
             let saved = questions ? try store.questionState(task: record.id, turn: turn) : nil
-            var scan = try buffer.historyScan ?? beginHistoryScan(record: record, turn: turn, carried: saved?.carried, state: state)
+            var scan = try buffer.historyScan ?? beginHistoryScan(record: record, turn: turn, originByItem: saved?.originByItem, state: state)
             var reader: (any BridgeUpstream)?
             defer { reader?.close() }
             for _ in 0 ..< 16 {
@@ -119,8 +129,8 @@ extension BridgeRuntime {
                 let page = try historyPage(task: record.id, turn: turn, origin: origin, scan: &scan, reader: &reader, budget: budget)
                 for entry in page["data"].elements where entry["turnId"].text == origin {
                     let item = entry["item"]
-                    if origin == turn {
-                        BridgeTurnEvents.selectAnswer(item, newestFirst: true, into: &scan.answer)
+                    if origin == turn, let answer = BridgeTurnEvents.preferredAnswer(from: item, over: scan.answer, newestFirst: true) {
+                        scan.answer = answer
                     }
                     guard let saved else { continue }
                     try recoverQuestion(item, in: origin, for: record, turn: turn, saved: saved, scan: &scan)
@@ -133,10 +143,10 @@ extension BridgeRuntime {
                 buffers[turn]?.historyScan = scan
             }
             guard scan.turns.isEmpty else { return .more }
-            try commitConfirmedReply(scan, record: record, turn: turn)
+            try reconcileQuestionReply(scan, record: record, turn: turn)
             buffers[turn]?.finishHistoryAnswer(scan.answer, since: scan.answerRevision)
             buffers[turn]?.historyScan = nil
-            buffers[turn]?.needsHistory = scan.successor != nil && scan.confirmed == nil
+            buffers[turn]?.needsHistory = record.latestTurnID != turn || (scan.successor != nil && scan.confirmed == nil)
             if state == .completed {
                 buffers[turn]?.terminalHistoryRead = true
             }
@@ -144,13 +154,21 @@ extension BridgeRuntime {
         }
     }
 
-    private func commitConfirmedReply(_ scan: BridgeHistoryScan, record: BridgeTaskRecord, turn: String) throws {
-        guard let successor = scan.successor, let next = successor["id"].text, let confirmed = scan.confirmed,
-              try taskRecord(for: record.id)?.latestTurnID == turn, try store.isPending(confirmed.key) else { return }
+    private func reconcileQuestionReply(_ scan: BridgeHistoryScan, record: BridgeTaskRecord, turn: String) throws {
+        guard let successor = scan.successor, let next = successor["id"].text, try taskRecord(for: record.id)?.latestTurnID == turn else { return }
+        let status = BridgeTurnStatus(upstream: successor["status"])
+        guard let confirmed = scan.confirmed else {
+            // 后继轮次结束并有历史记录后才能排除原提交, 空历史仍可能迟到
+            if status.isTerminal, scan.hasSuccessorHistory {
+                try setStatus(status, taskID: record.id, turnID: next) {
+                    try store.finishUnconfirmedQuestionReplies(for: record, turn: turn)
+                }
+            }
+            return
+        }
+        guard try store.isPending(confirmed.key) else { return }
         var updated = record
-        updated.latestTurnID = next
-        updated.status = BridgeTurnStatus(upstream: successor["status"])
-        updated.updated = Date()
+        updated.updateTurn(next, status: status)
         let cursor = BridgeCursor(epoch: ensureBuffer(next, task: record.id).epoch, task: record.id, turn: next, sequence: 0)
         try commitInput(confirmed.key, cursor: cursor, updatedTask: updated, previous: turn, answered: confirmed.item)
         if let request = requests.question(task: record.id, item: confirmed.item) {
@@ -175,7 +193,7 @@ extension BridgeRuntime {
                 reader = nil
             } read: { limit in
                 params["limit"] = .integer(limit)
-                let connection = try reader ?? connect()
+                let connection = try reader ?? connect(.history)
                 reader = connection
                 return try connection.call("thread/items/list", .object(params))
             }
@@ -186,11 +204,12 @@ extension BridgeRuntime {
         }
     }
 
-    private func beginHistoryScan(record: BridgeTaskRecord, turn: String, carried: [String: Set<String>]?, state: BridgeTurnStatus) throws -> BridgeHistoryScan {
-        var turns = (carried?.keys.filter { $0 != turn }.sorted() ?? []) + [turn]
-        // 已结束轮次的表单答复可能落在新轮次, 只读取其回复标识以核对投递
+    private func beginHistoryScan(record: BridgeTaskRecord, turn: String, originByItem: [String: String]?, state: BridgeTurnStatus) throws -> BridgeHistoryScan {
+        var turns = originByItem.map { Set($0.values).subtracting([turn]).sorted() } ?? []
+        turns.append(turn)
+        // 表单答复可能另开一轮, 从紧接的下一轮查找题目标识, 再用回复正文的摘要核对原提交
         var successor: BridgeJSON?
-        if carried != nil, state == .completed, try store.hasUnconfirmedQuestionReply(for: record),
+        if originByItem != nil, state == .completed, try store.hasUnconfirmedQuestionReply(for: record),
            let entry = try readTurn(in: record.id, .following(turn)), let latest = entry["id"].text {
             successor = entry
             turns.append(latest)
@@ -200,11 +219,13 @@ extension BridgeRuntime {
 
     private func recoverQuestion(
         _ item: BridgeJSON, in origin: String, for record: BridgeTaskRecord, turn: String,
-        saved: (closed: Set<String>, carried: [String: Set<String>]), scan: inout BridgeHistoryScan
+        saved: (closed: Set<String>, originByItem: [String: String]), scan: inout BridgeHistoryScan
     ) throws {
-        for (itemID, indices) in BridgeAsyncQuestions.replyIndices(in: item) {
-            if origin == scan.successor?["id"].text {
-                let source = saved.carried.first { $0.value.contains(itemID) }?.key ?? turn
+        let replies = BridgeAsyncQuestions.replyIndices(in: item)
+        if origin == scan.successor?["id"].text {
+            scan.hasSuccessorHistory = true
+            for itemID in replies.keys {
+                let source = saved.originByItem[itemID] ?? turn
                 let key = try BridgeOperationKey.question(record.configurationID, task: record.id, origin: source, item: itemID)
                 for part in item["content"].elements {
                     if let text = part["text"].text, try store.hasPendingReply(key, message: text) {
@@ -212,24 +233,23 @@ extension BridgeRuntime {
                     }
                 }
             }
+            return
+        }
+        for (itemID, indices) in replies {
             scan.answered[itemID, default: []].formUnion(indices)
             if scan.confirmed?.item != itemID, let request = requests.question(task: record.id, item: itemID), request.turn == turn,
-               case let .message(group, questionOrigin) = request.source, origin == turn || questionOrigin == origin,
-               group.isAnswered(by: requests.includeAnswers(indices, for: request.id)) {
-                try closeAnsweredQuestion(group, record: record, turn: turn, origin: questionOrigin)
+               case let .message(group, questionOrigin) = request.source, origin == turn || questionOrigin == origin {
+                let answered = requests.includeAnswers(indices, for: request.id)
+                try receiveQuestions(group, record: record, turn: turn, origin: questionOrigin, answered: answered)
             }
         }
         guard let group = BridgeAsyncQuestions(item), !saved.closed.contains(group.itemID),
-              origin == turn || saved.carried[origin]?.contains(group.itemID) == true else { return }
+              origin == turn || saved.originByItem[group.itemID] == origin else { return }
         let answered = (scan.answered[group.itemID] ?? []).union(buffers[turn]?.liveReplies[group.itemID] ?? [])
         if scan.confirmed?.item == group.itemID {
             return
         }
         let combined = requests.question(task: record.id, item: group.itemID).map { requests.includeAnswers(answered, for: $0.id) } ?? answered
-        if group.isAnswered(by: combined) {
-            try closeAnsweredQuestion(group, record: record, turn: turn, origin: origin)
-        } else {
-            try receiveQuestions(group, record: record, turn: turn, origin: origin, answered: combined)
-        }
+        try receiveQuestions(group, record: record, turn: turn, origin: origin, answered: combined)
     }
 }

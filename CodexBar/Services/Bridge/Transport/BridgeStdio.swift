@@ -57,7 +57,9 @@ final nonisolated class BridgeStdioRelay {
         let flags = fcntl(output, F_GETFL)
         guard flags >= 0, fcntl(output, F_SETFL, flags | O_NONBLOCK) == 0 else { throw POSIXError(.EIO) }
         defer { _ = fcntl(output, F_SETFL, flags) }
-        try connect()
+        do { try connect() } catch is BridgeIPC.EndSession {
+            throw BridgeFailure("unauthorized", "CodexBar rejected the initial connection. Check that Codex Bridge is enabled and copy the current MCP configuration for your token.")
+        }
         defer { closeSocket() }
         while true {
             var sources = [pollfd(fd: socket, events: Int16(POLLIN), revents: 0), pollfd(fd: input, events: Int16(POLLIN), revents: 0)]

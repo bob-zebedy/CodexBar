@@ -22,7 +22,7 @@ nonisolated struct CodexServerConnectionInfo: Equatable {
     let version: String
 }
 
-/// 一次 PATH 扫描得到的安装结果, 供版本检测使用
+/// PATH 中的 CLI 若指向 App 内置的可执行文件, 只记作内置安装
 nonisolated struct CodexInstallations: Equatable {
     let standalonePath: String?
     let bundledPath: String?
@@ -49,8 +49,7 @@ nonisolated enum CodexPaths {
         return nil
     }
 
-    /// Codex 配置目录: 优先 CODEX_HOME, 回退真实用户 HOME 下的 .codex
-    /// Codex 后台服务 socket 位置统一从这里解析
+    /// 后台服务的 socket 位于 Codex 配置目录下, 优先取 CODEX_HOME, 未设置时用用户主目录下的 .codex
     static func codexHomeDirectory(environment: [String: String] = environment) -> URL {
         if let codexHome = nonEmptyEnvironmentValue("CODEX_HOME", in: environment) {
             return URL(fileURLWithPath: codexHome, isDirectory: true)

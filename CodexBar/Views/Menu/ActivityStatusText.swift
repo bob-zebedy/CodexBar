@@ -7,11 +7,15 @@ struct ActivityStatusText: View {
         case ionizing(taskID: UUID)
     }
 
+    enum Layout {
+        case singleLine
+        case wrapping(supplement: String?)
+    }
+
     let text: String
     let tint: Color
     let effect: Effect
-    var lineLimit: Int? = 1
-    var supplement: String?
+    var layout: Layout = .singleLine
 
     var body: some View {
         label
@@ -27,7 +31,6 @@ struct ActivityStatusText: View {
                         .allowsHitTesting(false)
                 }
             }
-            .lineLimit(lineLimit)
             .truncationMode(.tail)
             .anchorPreference(key: ActivityIonizationSourceKey.self, value: .bounds) { bounds in
                 if case let .ionizing(taskID) = effect {
@@ -37,13 +40,81 @@ struct ActivityStatusText: View {
             }
     }
 
-    @ViewBuilder
-    private var label: some View {
-        if let supplement {
-            ActivitySummaryText(components: [text, supplement], supplementaryLineLimit: 1)
-        } else {
+    @ViewBuilder private var label: some View {
+        switch layout {
+        case .singleLine:
             Text(text)
+                .lineLimit(1)
+        case let .wrapping(supplement):
+            ActivityStatusLabelLayout(hasSupplement: supplement != nil) {
+                Text(text)
+                    .lineLimit(nil)
+                Text(verbatim: " • ")
+                    .hidden()
+                    .overlay { Text(verbatim: supplement == nil ? "" : " • ") }
+                    .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                    .clipped()
+                Text(supplement ?? "")
+                    .lineLimit(1)
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            }
         }
+    }
+}
+
+/// 保留两段文字的视图身份, 首次显示附加信息或换行时仍能执行文字过渡
+private struct ActivityStatusLabelLayout: Layout {
+    let hasSupplement: Bool
+    var supplementVisibility: Double
+
+    init(hasSupplement: Bool) {
+        self.hasSupplement = hasSupplement
+        supplementVisibility = hasSupplement ? 1 : 0
+    }
+
+    var animatableData: Double {
+        get { supplementVisibility }
+        set { supplementVisibility = newValue }
+    }
+
+    func makeCache(subviews: Subviews) -> CGSize {
+        subviews[2].sizeThatFits(.unspecified)
+    }
+
+    func updateCache(_ cache: inout CGSize, subviews: Subviews) {
+        // 退场文字已变为空串, 保留原尺寸供文字过渡和换行布局使用
+        if hasSupplement {
+            cache = subviews[2].sizeThatFits(.unspecified)
+        }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout CGSize) -> CGSize {
+        frames(for: subviews, proposal: proposal, supplementSize: cache).reduce(CGRect.zero) { $0.union($1) }.size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout CGSize) {
+        for (subview, frame) in zip(subviews, frames(for: subviews, proposal: proposal, supplementSize: cache)) {
+            let origin = CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY)
+            subview.place(at: origin, anchor: .topLeading, proposal: ProposedViewSize(frame.size))
+        }
+    }
+
+    private func frames(for subviews: Subviews, proposal: ProposedViewSize, supplementSize: CGSize) -> [CGRect] {
+        // 入场首帧就需要完整空间, 退场结束后再收起
+        guard hasSupplement || supplementVisibility > 0 else {
+            let primary = CGRect(origin: .zero, size: subviews[0].sizeThatFits(proposal))
+            let trailing = CGRect(origin: CGPoint(x: primary.maxX, y: 0), size: .zero)
+            return [primary, trailing, trailing]
+        }
+        let primary = CGRect(origin: .zero, size: subviews[0].sizeThatFits(.unspecified))
+        let separator = CGRect(origin: CGPoint(x: primary.maxX, y: 0), size: subviews[1].sizeThatFits(.unspecified))
+        let supplement = CGRect(origin: CGPoint(x: separator.maxX, y: 0), size: supplementSize)
+        guard let width = proposal.width, supplement.maxX > width else { return [primary, separator, supplement] }
+
+        let row = ProposedViewSize(width: width, height: nil)
+        let first = CGRect(origin: .zero, size: subviews[0].sizeThatFits(row))
+        let second = CGRect(x: 0, y: first.maxY + 2, width: width, height: supplementSize.height)
+        return [first, .zero, second]
     }
 }
 

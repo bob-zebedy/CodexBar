@@ -126,8 +126,8 @@ actor BridgeHost {
         stopping = true
         restoration?.cancel()
         let active = stopListening()
-        await runtime.shutdown()
         await disconnect(active, endingClients: false)
+        await runtime.shutdown()
     }
 
     private func stopListening() -> [Session] {

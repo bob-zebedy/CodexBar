@@ -167,6 +167,8 @@ final nonisolated class HistoryDatabase {
         }
     }
 
+    // MARK: - 原始事件与累计用量
+
     @discardableResult
     func append(_ record: AppServerEventRecord) throws -> Bool {
         try transaction { try insert(record) }
@@ -275,6 +277,8 @@ final nonisolated class HistoryDatabase {
         }
     }
 
+    // MARK: - 每日聚合与读取进度
+
     func activityDataAggregates() throws -> [ActivityDataAggregate] {
         var values: [ActivityDataAggregate] = []
         try query("SELECT activityData FROM aggregates WHERE activityData IS NOT NULL ORDER BY date") {
@@ -304,7 +308,7 @@ final nonisolated class HistoryDatabase {
         return dates
     }
 
-    /// 聚合和源位置在同一事务提交, 失败不会留下已推进的检查点
+    /// 聚合结果和已读位置一起提交, 写入失败时下次仍会读到同一批事件
     func aggregateActivityData(date: String, rebuilding: Bool = false, now: Date = Date()) throws -> ActivityDataAggregate {
         try transaction {
             var hasSource = false
@@ -429,6 +433,8 @@ final nonisolated class HistoryDatabase {
             return aggregate
         }
     }
+
+    // MARK: - 保留期清理与 SQL 读写
 
     func prune(now: Date) throws -> Int {
         let cutoff = HistoryStorage.dateKey(for: HistoryStorage.retentionCutoffDate(today: now))

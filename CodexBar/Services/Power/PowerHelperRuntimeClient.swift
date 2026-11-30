@@ -269,6 +269,7 @@ final class PowerHelperRuntimeClient {
     }
 
     private func finishRequest(_ result: RequestResult, generation: UInt64) {
+        // 取消或超时后仍可能收到 XPC 回复, 旧请求的回调不能结束新请求
         guard generation == requestGeneration, let continuation = requestContinuation else {
             return
         }

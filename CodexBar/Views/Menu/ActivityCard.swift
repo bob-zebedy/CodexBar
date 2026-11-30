@@ -374,7 +374,7 @@ struct ActivityCard: View {
     private func eventDetail(_ detail: String, content: ActivityCardContent) -> some View {
         ActivityStatusText(
             text: detail, tint: content.tint, effect: allowsAnimations ? content.statusTextEffect : .none,
-            lineLimit: nil, supplement: content.detailSupplement
+            layout: .wrapping(supplement: content.detailSupplement)
         )
         .numericTransition(value: [detail, content.detailSupplement])
         .fixedSize(horizontal: false, vertical: true)

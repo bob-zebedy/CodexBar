@@ -95,6 +95,8 @@ final nonisolated class AppServerLogStore: @unchecked Sendable {
         }
     }
 
+    // MARK: - 写入交互日志
+
     func beginRequest(method: String, payload: String, connection: String? = nil, source: AppServerLogEntry.Source = .request) -> UUID {
         let entry = AppServerLogEntry(id: UUID(), connection: connection, requestedAt: Date(), source: source, status: .pending, method: method, request: payload)
         append(entry)
@@ -172,6 +174,8 @@ final nonisolated class AppServerLogStore: @unchecked Sendable {
         append(entry)
         return entry.id
     }
+
+    // MARK: - 分页查询与清空
 
     func page(before position: Int64? = nil, limit: Int = 100, methods: Set<String> = []) async throws -> AppServerLogPage {
         try await perform { storage in
@@ -259,6 +263,8 @@ final nonisolated class AppServerLogStore: @unchecked Sendable {
             }
         }
     }
+
+    // MARK: - 队列与数据库连接
 
     private func enqueue(cost: Int, _ operation: @escaping @Sendable (AppServerLogStore) throws -> Void) {
         admissionLock.lock()
@@ -391,6 +397,8 @@ final nonisolated class AppServerLogStore: @unchecked Sendable {
         }
     }
 
+    // MARK: - 保存记录与容量维护
+
     private func save(_ entry: AppServerLogEntry, inserting: Bool) throws {
         let previousBytes = inserting ? 0 : try scalar("SELECT COALESCE(length(payload), 0) FROM entries WHERE id = '\(entry.id.uuidString)'")
         guard inserting || previousBytes > 0 else { return }
@@ -414,7 +422,7 @@ final nonisolated class AppServerLogStore: @unchecked Sendable {
     private func pruneIfNeeded() throws {
         let cutoff = HistoryStorage.retentionCutoffDate(today: now())
         if lastRetentionCutoff != cutoff {
-            // 按正文中的时间清理过期日志, 正文损坏时仍受条数和容量限制
+            // 按 requestedAt 清理过期日志, 无法解析的记录仍受条数和字节上限约束
             try execute("""
             DELETE FROM entries WHERE CASE WHEN json_valid(CAST(payload AS TEXT))
                 THEN json_extract(CAST(payload AS TEXT), '$.requestedAt') END < \(cutoff.timeIntervalSinceReferenceDate)

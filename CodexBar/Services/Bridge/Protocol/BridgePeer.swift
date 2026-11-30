@@ -91,7 +91,7 @@ actor BridgePeer {
                 "protocolVersion": .string(Self.protocolVersion),
                 "capabilities": ["tools": [:]],
                 "serverInfo": ["name": "codexbar-bridge", "version": "1"],
-                "instructions": "When asked to delegate project work to Codex, use codex_start. Wait with the cursor and follow nextAction, even after completion."
+                "instructions": "When asked to delegate a task to Codex, use codex_start with the workspace directory. Wait with the cursor and follow nextAction, even after completion."
             ]
             // 仅本地转发进程保留协商结果, 客户端只收到标准 MCP 响应
             try await send(["jsonrpc": "2.0", "id": id, "result": result, "session": ["version": .string(Self.protocolVersion), "forms": .bool(supportsForms)]])
@@ -185,6 +185,7 @@ actor BridgePeer {
             try await withCheckedThrowingContinuation { continuation in
                 pendingFormReplies[id] = continuation
                 Task {
+                    guard pendingFormReplies[id] != nil else { return }
                     do {
                         try await send(["jsonrpc": "2.0", "id": id, "method": "elicitation/create", "params": form])
                     } catch { await dismiss(id) }

@@ -2,12 +2,12 @@ import Foundation
 import Testing
 
 final nonisolated class BridgeFixture: BridgeUpstream, @unchecked Sendable {
-    let losesTurnResponse: Bool
+    private let lostTurnResponseNumber: Int?
     private let beforeCall: @Sendable (String, BridgeJSON) throws -> Void
 
-    init(losesTurnResponse: Bool = false, beforeCall: @escaping @Sendable (String, BridgeJSON) throws -> Void = { _, _ in }) {
+    init(lostTurnResponseNumber: Int? = nil, beforeCall: @escaping @Sendable (String, BridgeJSON) throws -> Void = { _, _ in }) {
         self.beforeCall = beforeCall
-        self.losesTurnResponse = losesTurnResponse
+        self.lostTurnResponseNumber = lostTurnResponseNumber
     }
 
     private let lock = NSLock()
@@ -20,14 +20,20 @@ final nonisolated class BridgeFixture: BridgeUpstream, @unchecked Sendable {
 
     private var history: [String: [BridgeJSON]] = [:]
     private var failures: [String: String] = [:]
+    private var runningTurns: Set<String> = []
     private var unsubscribed: [String] = []
     var subscriptionsRemoved: [String] {
         lock.withLock { unsubscribed }
     }
 
-    func setHistory(_ turn: String, items: [BridgeJSON], failure: String? = nil) {
+    func setHistory(_ turn: String, items: [BridgeJSON], failure: String? = nil, running: Bool = false) {
         lock.withLock { history[turn] = items
             failures[turn] = failure
+            if running {
+                runningTurns.insert(turn)
+            } else {
+                runningTurns.remove(turn)
+            }
         }
     }
 
@@ -67,14 +73,14 @@ final nonisolated class BridgeFixture: BridgeUpstream, @unchecked Sendable {
                 ]
             ]
         case "turn/start":
-            if losesTurnResponse {
-                throw AppServerError.serverConnectionClosed
-            }
             let thread = try params.required("threadId")
-            return lock.withLock {
+            return try lock.withLock {
                 let id = "turn-\(thread)-\(turns[thread, default: []].count)"
                 turns[thread, default: []].append(id)
                 captured = ["method": .string(method), "params": params]
+                if turns[thread]?.count == lostTurnResponseNumber {
+                    throw AppServerError.serverConnectionClosed
+                }
                 return ["turn": ["id": .string(id), "status": "inProgress"]]
             }
         case "thread/turns/list":
@@ -84,6 +90,9 @@ final nonisolated class BridgeFixture: BridgeUpstream, @unchecked Sendable {
                 return turns[thread, default: []].map { id in
                     if let failure = failures[id] {
                         return ["id": .string(id), "status": "failed", "error": ["message": .string(failure)]]
+                    }
+                    if runningTurns.contains(id) {
+                        return ["id": .string(id), "status": "inProgress"]
                     }
                     return ["id": .string(id), "status": "completed"]
                 }
@@ -126,6 +135,10 @@ final nonisolated class BridgeFixture: BridgeUpstream, @unchecked Sendable {
 }
 
 extension TestPreferences {
+    func makeBridgeRuntime(in directory: URL, connect: @escaping @Sendable () throws -> any BridgeUpstream) throws -> BridgeRuntime {
+        try makeBridgeRuntime(in: directory) { _ in try connect() }
+    }
+
     func makeBridgeRuntime(in directory: URL, connect: @escaping BridgeRuntime.Connector) throws -> BridgeRuntime {
         guard let defaults = UserDefaults(suiteName: suite) else { throw CocoaError(.fileReadUnknown) }
         return BridgeRuntime(directory: directory, defaults: defaults, connect: connect)

@@ -1,6 +1,6 @@
 import os
 
-/// 小型刷新任务状态机, 由 MainActor ViewModel 持有和调用
+/// ViewModel 在 MainActor 上用它协调刷新任务
 final nonisolated class RefreshTaskCoordinator: Sendable {
     private struct State {
         var task: Task<Void, Never>?
@@ -23,8 +23,7 @@ final nonisolated class RefreshTaskCoordinator: Sendable {
         return generation
     }
 
-    /// ViewModel 共用的刷新流程: 设置刷新标记后读取数据, 仅在当前代次仍有效时提交
-    /// 过期刷新结果直接丢弃, 避免慢请求覆盖后启动的新状态
+    /// 只接受当前一轮的读取结果, 避免较早发出的慢请求覆盖新状态
     @MainActor
     func run<Value>(
         setRefreshing: @escaping @MainActor @Sendable (Bool) -> Void,

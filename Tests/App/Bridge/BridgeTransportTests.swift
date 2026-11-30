@@ -152,7 +152,7 @@ struct BridgeTransportTests {
         #expect(handshake["session"] == .null && handshake["result"]["protocolVersion"] == "2025-11-25")
         try send(["jsonrpc": "2.0", "method": "notifications/initialized"])
         let prompt = String(repeating: "line 01\n", count: 32 * 1024)
-        try call(2, "codex_start", ["project": .string(directory.path), "prompt": .string(prompt), "operationId": "first"])
+        try call(2, "codex_start", ["workspace": .string(directory.path), "prompt": .string(prompt), "operationId": "first"])
         let first = try receive()["result"]["structuredContent"]
         let task = try #require(first["taskId"].text)
         #expect(upstream.answer?["params"]["input"].elements.first?["text"].text == prompt)
@@ -195,6 +195,86 @@ struct BridgeTransportTests {
         #expect(upstream.starts == 1 && upstream.answer == ["id": .integer(7), "result": ["decision": "decline"]])
         try await replacement.setEnabled(false)
         #expect(try Self.readFrame(fd) == nil)
+    }
+
+    @Test(.tags(.integration))
+    func firstHandshakeWithARevokedTokenReportsTheRejectedConnection() async throws {
+        let directory = try TestDirectory()
+        defer { try? directory.remove() }
+        let preferences = try TestPreferences()
+        defer { preferences.remove() }
+        let runtime = try preferences.makeBridgeRuntime(in: directory.url) { BridgeFixture() }
+        let host = BridgeHost(runtime: runtime)
+        try await host.setEnabled(true)
+        let token = try await runtime.createConfigurationToken(name: "revoked")
+        let owner = try runtime.configurationID(forToken: token)
+        try await host.deleteConfiguration(owner)
+        let endpoint = try BridgeEndpoint(in: directory.url)
+        let input = Pipe(), output = Pipe()
+        try input.fileHandleForWriting.close()
+        let attempt = Task.detached {
+            try BridgeStdioRelay(endpoint: endpoint, token: token, input: input.fileHandleForReading.fileDescriptor, output: output.fileHandleForWriting.fileDescriptor).run()
+        }
+        let failure = await #expect(throws: BridgeFailure.self) { try await attempt.value }
+        #expect(failure?.code == "unauthorized" && failure?.detail.contains("MCP configuration") == true)
+        #expect(failure?.detail.contains(token) == false)
+        await host.stop()
+    }
+
+    @Test(.tags(.integration), arguments: [false, true])
+    func sharedRequestDismissesTheOtherFormAndIgnoresLateReplies(cancelsFirst: Bool) async throws {
+        let directory = try TestDirectory()
+        defer { try? directory.remove() }
+        let preferences = try TestPreferences()
+        defer { preferences.remove() }
+        let upstream = BridgeFixture()
+        let runtime = try preferences.makeBridgeRuntime(in: directory.url) { upstream }
+        try await runtime.setEnabled(true)
+        let token = try await runtime.createConfigurationToken(name: "two callers", writable: true)
+        let config = try runtime.configurationID(forToken: token)
+        let path = CodexPaths.canonicalPath(directory.url.path)
+        let task = try await runtime.execute(.start, args: ["workspace": .string(path), "prompt": "test", "operationId": "start"], configurationID: config)
+        try await runtime.receive(["method": "item/commandExecution/requestApproval", "id": .integer(91), "params": [
+            "threadId": task["taskId"], "turnId": task["turnId"], "itemId": "item", "command": "pwd", "cwd": .string(path), "reason": "Check?"
+        ]])
+        let snapshot = try await runtime.execute(.wait, args: ["taskId": task["taskId"], "after": task["cursor"]], configurationID: config)
+        let call: BridgeJSON = ["jsonrpc": "2.0", "id": .integer(2), "method": "tools/call", "params": ["name": "codex_respond", "arguments": snapshot["nextAction"]["arguments"]]]
+        let aOutput = BridgeFixtureOutput(), bOutput = BridgeFixtureOutput()
+        let peerA = BridgePeer(runtime: runtime, output: { try await aOutput.write($0) })
+        let peerB = BridgePeer(runtime: runtime, output: { try await bOutput.write($0) })
+        let hello: BridgeJSON = ["credential": .string(token), "session": ["version": "2025-11-25", "forms": .bool(true)], "initialized": .bool(true)]
+        for peer in [peerA, peerB] {
+            try await peer.accept(hello.data())
+            try await peer.accept(call.data())
+        }
+        let a = try await aOutput.wait { $0["method"] == "elicitation/create" }
+        let b = try await bOutput.wait { $0["method"] == "elicitation/create" }
+        #expect(a["id"] != b["id"])
+        let allowA: BridgeJSON = ["jsonrpc": "2.0", "id": a["id"], "result": ["action": "accept", "content": ["decision": "allow_once"]]]
+        if cancelsFirst {
+            let cancel: BridgeJSON = ["jsonrpc": "2.0", "method": "notifications/cancelled", "params": ["requestId": .integer(2)]]
+            try await peerA.accept(cancel.data())
+        }
+        let denyB: BridgeJSON = ["jsonrpc": "2.0", "id": b["id"], "result": ["action": "decline"]]
+        try await peerB.accept(denyB.data())
+        let resultB = try await bOutput.wait { $0["id"] == .integer(2) }
+        #expect(resultB["result"]["structuredContent"]["status"] == "submitted")
+        let cancelled = try await aOutput.wait { $0["method"] == "notifications/cancelled" }
+        #expect(cancelled["params"]["requestId"] == a["id"])
+        if !cancelsFirst {
+            let resultA = try await aOutput.wait { $0["id"] == .integer(2) }
+            #expect(resultA["result"]["structuredContent"]["error"] == "request_closed")
+        }
+        try await peerA.accept(allowA.data())
+        #expect(await !bOutput.values.contains { $0["method"] == "notifications/cancelled" })
+        let ping: BridgeJSON = ["jsonrpc": "2.0", "method": "ping", "id": .integer(3)]
+        try await peerA.accept(ping.data())
+        let pong = try await aOutput.wait { $0["id"] == .integer(3) }
+        #expect(pong["result"] == [:])
+        #expect(upstream.answer == ["id": .integer(91), "result": ["decision": "decline"]])
+        await peerA.close()
+        await peerB.close()
+        await runtime.shutdown()
     }
 
     @Test(.tags(.integration))
@@ -310,7 +390,7 @@ struct BridgeTransportTests {
         #expect(try call(first, 3)["error"]["code"] == .integer(-32603))
         try editor.run("DROP TRIGGER fail_count")
         try editor.run("CREATE TRIGGER fail_task BEFORE INSERT ON operations BEGIN SELECT RAISE(ABORT, 'fixture'); END")
-        let failed = try call(first, 4, "codex_start", ["project": .string(directory.path), "prompt": "test", "operationId": "busy"])
+        let failed = try call(first, 4, "codex_start", ["workspace": .string(directory.path), "prompt": "test", "operationId": "busy"])
         #expect(failed["result"]["isError"] == .bool(true))
         #expect(try call(first, 5)["result"]["isError"] == .bool(false))
         #expect(try editor.number("SELECT uses FROM configurations") == 105)

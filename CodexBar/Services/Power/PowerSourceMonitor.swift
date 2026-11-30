@@ -3,8 +3,7 @@ import Foundation
 import IOKit.ps
 import os
 
-/// 一次电源读取的结果
-/// 区分读取成功, 失败和无电池, 避免读取失败时隐藏设置项并解除保护
+/// 低电量保护需要区分读取失败和确认没有电池, 这两种结果对上次判定的影响不同
 nonisolated enum BatteryReading: Equatable {
     /// 确认这台机器没有内置电池 (台式机)
     case unavailable
@@ -193,8 +192,7 @@ final class PowerSourceMonitor {
             )
         }
 
-        // 走到这里既可能是台式机, 也可能是 IOKit 正在重新枚举而列表暂时为空
-        // 已确认有电池时按读取失败处理, 调用方保留上次判定, 避免枚举缺口解除保护
+        // 已知有内置电池时, IOKit 返回空列表可能只是正在重新枚举, 按读取失败返回, 由调用方沿用上次的保护状态
         return hasSeenBattery ? .unreadable : .unavailable
     }
 

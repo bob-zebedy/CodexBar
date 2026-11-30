@@ -48,7 +48,7 @@ nonisolated struct MainPanelLayout: Equatable, Sendable {
     }
 }
 
-/// 主面板布局 动画和热力图显示偏好
+/// 主面板的布局, 动画和热力图显示偏好
 @MainActor
 final class MainPanelSettings: ObservableObject {
     @Published private(set) var layout: MainPanelLayout

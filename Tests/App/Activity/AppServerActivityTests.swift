@@ -47,8 +47,8 @@ struct AppServerActivityTests {
         """)
     }
 
-    private func turn(_ id: String = "turn", status: String = "inProgress") -> ActivityTurn {
-        ActivityTurn(id: id, status: ActivityTurnStatus(rawValue: status == "inProgress" ? "running" : status) ?? .unknown, rootTurnId: id, startedAt: now)
+    private func turn(_ id: String = "turn", status: ActivityTurnStatus = .running) -> ActivityTurn {
+        ActivityTurn(id: id, status: status, rootTurnId: id, startedAt: now)
     }
 
     private func message(_ method: String, params: String, id: Int? = nil) throws -> ActivityInput {
@@ -322,7 +322,7 @@ struct AppServerActivityTests {
         var reducer = try prepared()
         var detached = try thread()
         detached.status = ActivityThreadStatus(type: .notLoaded)
-        _ = reducer.reconcile(thread: detached, turns: [turn(status: "interrupted")], now: now)
+        _ = reducer.reconcile(thread: detached, turns: [turn(status: .interrupted)], now: now)
         #expect(reducer.states.values.first?.terminal == nil)
         #expect(reducer.states.values.first?.readStatus == .unavailable)
     }
@@ -556,13 +556,13 @@ struct AppServerActivityTests {
 }
 
 extension AppServerActivityTests {
-    @Test(arguments: ["completed", "failed", "interrupted"])
-    func loadedTerminalWithoutTimestampEndsLiveTurn(status: String) throws {
+    @Test(arguments: [ActivityTurnStatus.completed, .failed, .interrupted])
+    func loadedTerminalWithoutTimestampEndsLiveTurn(status: ActivityTurnStatus) throws {
         var reducer = try prepared()
         let idle = ActivityThread(id: "main", status: ActivityThreadStatus(type: .idle))
         _ = reducer.reconcile(
             thread: idle,
-            turns: [ActivityTurn(id: "turn", status: ActivityTurnStatus(rawValue: status == "inProgress" ? "running" : status) ?? .unknown)],
+            turns: [ActivityTurn(id: "turn", status: status)],
             now: now.addingTimeInterval(30)
         )
         let state = try #require(reducer.states.values.first { $0.turnID == "turn" })
@@ -632,10 +632,10 @@ extension AppServerActivityTests {
     @Test func inactiveThreadMetadataExpiresWhileRunningAndLoadedThreadsRemain() throws {
         var reducer = AppServerActivityReducer()
         for index in 0 ..< 100 {
-            _ = try reducer.reconcile(thread: thread("old-\(index)"), turns: [turn(status: "completed")], now: now)
+            _ = try reducer.reconcile(thread: thread("old-\(index)"), turns: [turn(status: .completed)], now: now)
         }
         _ = try reducer.reconcile(thread: thread("running"), turns: [turn()], now: now)
-        _ = try reducer.reconcile(thread: thread("loaded"), turns: [turn(status: "completed")], now: now)
+        _ = try reducer.reconcile(thread: thread("loaded"), turns: [turn(status: .completed)], now: now)
         reducer.maintain(loadedThreads: ["loaded"], now: now.addingTimeInterval(2 * 86400))
         #expect(Set(reducer.threads.keys) == ["running", "loaded"])
         #expect(reducer.states.count == 1)
@@ -660,5 +660,3 @@ extension AppServerActivityTests {
         }
     }
 }
-
-extension AppServerActivityTests {}

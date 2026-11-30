@@ -14,6 +14,10 @@ nonisolated struct BridgeApprovalOptions {
         return language.languageCode?.identifier == "zh" && language.script?.identifier == "Hans"
     }
 
+    var otherAnswerTitle: String {
+        usesChinese ? "其他（填写自己的答案）" : "Other (enter your own answer)"
+    }
+
     func schema(for scopes: [Scope]) -> BridgeJSON {
         var choices = scopes.map { scope -> BridgeJSON in
             let title: String = switch scope {
@@ -30,7 +34,7 @@ nonisolated struct BridgeApprovalOptions {
 
     func sessionDescription(for request: BridgeRPCRequest) -> String {
         switch request.method {
-        case .command where request.networkDestination != nil:
+        case .command where request.params["networkApprovalContext"] != .null:
             usesChinese ? "允许在当前会话中再次连接此地址。" : "Allows further connections to this address during this session."
         case .command:
             usesChinese ? "允许在当前会话中执行符合本次审批条件的命令。" : "Allows commands that match this approval to run during this session."

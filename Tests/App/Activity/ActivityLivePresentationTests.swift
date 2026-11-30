@@ -228,6 +228,8 @@ struct ActivityLivePresentationTests {
         #expect(reducer.states.values.first?.presentation?.summary.waiting == nil)
     }
 
+    // MARK: - 工具进度与完成状态
+
     @Test func toolCompletionDoesNotMaskReasoningOrAnswerDeltas() throws {
         var reducer = try prepared()
         _ = try reducer.consume(message("item/started", #""item":{"id":"cmd","type":"commandExecution","commandActions":[{"type":"read"}]}"#), now: now)
@@ -262,20 +264,19 @@ struct ActivityLivePresentationTests {
         #expect(live.summary.toolCount == 0)
     }
 
-    @Test(arguments: [("commandExecution", "command")])
-    func outputAfterReconnectRestoresToolPhaseWithoutInventingInventory(type: String, key: String) throws {
+    @Test func commandOutputAfterReconnectRestoresToolPhaseWithoutInventingInventory() throws {
         var reducer = try prepared()
         reducer.reconnect()
         let thread = ActivityThread(id: "thread-a", status: ActivityThreadStatus(type: .active, activeFlags: []))
         _ = reducer.reconcile(thread: thread, turns: [ActivityTurn(id: "turn-a", status: .running)], now: now)
-        let output = try message("item/\(type)/outputDelta", #""itemId":"tool","delta":"Test output""#)
+        let output = try message("item/commandExecution/outputDelta", #""itemId":"tool","delta":"Test output""#)
         #expect(reducer.consume(output, now: now.addingTimeInterval(1)).isEmpty)
-        #expect(try summary(reducer).current.key == key)
+        #expect(try summary(reducer).current.key == "command")
         #expect(try summary(reducer).toolCount == nil)
         _ = reducer.consume(output, now: now.addingTimeInterval(2))
         #expect(try summary(reducer).toolCount == nil)
         _ = try reducer.consume(message("item/completed", """
-        "item":{"id":"tool","type":"\(type)","status":"completed"}
+        "item":{"id":"tool","type":"commandExecution","status":"completed"}
         """), now: now.addingTimeInterval(3))
         #expect(try summary(reducer).current.key == "processing")
         #expect(try summary(reducer).toolCount == nil)
@@ -450,6 +451,8 @@ struct ActivityLivePresentationTests {
         #expect(presentation.recent?.label.text == String(localized: "activity.live.action-interrupted", defaultValue: "\(detail)"))
         #expect(ActivityItem(id: "child", type: .subAgentActivity, kind: "interrupted").liveCompletionLabel?.key == "agent-interrupted")
     }
+
+    // MARK: - 阻塞请求与任务等待
 
     @Test(arguments: [
         ("form", "waiting-form"), ("openai/form", "waiting-form"), ("openaiForm", "waiting-form"),

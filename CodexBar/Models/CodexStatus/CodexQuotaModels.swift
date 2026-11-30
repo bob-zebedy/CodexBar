@@ -11,7 +11,7 @@ nonisolated enum CodexPercentageFormat {
     }
 }
 
-/// 由 account/rateLimits/usage 三路 app-server 响应合成的菜单面板快照
+/// 菜单面板把账户, 额度窗口和用量汇总在同一份快照中
 nonisolated struct CodexQuotaSnapshot: Equatable {
     let account: CodexAccount
     let planType: String?
@@ -86,7 +86,7 @@ private nonisolated extension String {
     }
 }
 
-/// 模型层定义的 primary/secondary 窗口标识, 用于选择指示器数据源和查找窗口
+/// 菜单栏指示器用 primary 或 secondary 选择对应的额度窗口
 nonisolated enum QuotaWindowKind: String, Equatable {
     case primary
     case secondary
@@ -153,7 +153,9 @@ nonisolated struct QuotaWindow: Equatable, Identifiable {
     }
 }
 
-/// app-server account/rateLimits 原始响应模型
+// MARK: - 额度与重置凭证响应
+
+/// account/rateLimits/read 返回主额度, 也可能附带按 ID 分组的额度和重置凭证
 nonisolated struct AccountRateLimitsResponse: Decodable {
     let ordinaryUsageAllowed: Bool?
     let rateLimits: RateLimitSnapshot
@@ -291,6 +293,8 @@ nonisolated struct RateLimitWindow: Decodable {
     }
 }
 
+// MARK: - 菜单快照的组装
+
 nonisolated extension CodexQuotaSnapshot {
     init(
         accountResponse: AccountReadResponse,
@@ -320,9 +324,7 @@ nonisolated extension CodexQuotaSnapshot {
             .rateLimitResetCredits?
             .autoResetCandidates
 
-        // rateLimits/usage 可同时为空
-        // 账户有效时仍生成快照给 UI 展示 `暂无数据`
-
+        // 账户有效时即使额度和用量都缺失, 菜单仍显示已登录并提示暂无数据
         self.init(
             account: account,
             planType: rateLimitsResponse?.rateLimits.planType,

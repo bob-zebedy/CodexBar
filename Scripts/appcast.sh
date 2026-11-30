@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# For builds below this threshold, provide patches from older branches when available
-# Otherwise, prompt users to upgrade manually
-#
-# For incompatible releases, update both the build threshold and upgrade guide version
-# Keep both values unchanged for subsequent compatible releases
+# For builds below the threshold, publish a compatible patch from an older branch if available
+# Otherwise direct users to the manual upgrade guide
+# Change both values for an incompatible release, then keep them for compatible releases
 readonly MINIMUM_COMPATIBLE_BUILD=200
 readonly UPGRADE_GUIDE_VERSION=5.0.0
 
@@ -61,11 +59,9 @@ xml_escape() {
         -e 's/"/\&quot;/g'
 }
 
-# Print the single entry matching a glob in a directory, or fail
-# $1 noun for "no X found" $2 find -type $3 -name glob
-# $4 noun for "multiple X found" $5 hint appended to the multiple-match error
-# $6 directory to search. Returns 1 when nothing matches, 2 when more than one
-# matches (printing the list)
+# Search directory $6 with find -type $2 -name $3 and print the path if exactly one entry matches
+# Return 1 if the directory is missing or no entry matches ($1 names the item in the no-match message)
+# For multiple matches, print the paths to stderr with the label $4 and hint $5, then return 2
 find_single() {
     local search_dir="$6"
     local items=()

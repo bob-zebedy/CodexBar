@@ -27,6 +27,7 @@ struct PowerHelperWakeScheduler: Sendable {
             return scheduleResult
         }
 
+        // 调度成功后回读系统计划, 确认自己的唤醒事件只有一条且时间正确
         let events = ownedEvents()
         guard events.count == 1,
               let scheduledDate = events[0][kIOPMPowerEventTimeKey] as? Date,

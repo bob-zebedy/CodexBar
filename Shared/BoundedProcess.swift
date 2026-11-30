@@ -140,6 +140,8 @@ nonisolated enum BoundedProcess {
         return execution.wait(isCancelled: isCancelled)
     }
 
+    // MARK: - 子进程执行与清理
+
     private enum Phase {
         case running
         case terminating(until: ContinuousClock.Instant)
@@ -235,6 +237,8 @@ nonisolated enum BoundedProcess {
             )
         }
     }
+
+    // MARK: - 管道输出读取
 
     /// 仅由执行线程访问, 字节上限与每轮读取次数分别限制内存和取消延迟
     private final class PipeReader {

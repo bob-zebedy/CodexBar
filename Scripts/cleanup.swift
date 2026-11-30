@@ -211,6 +211,8 @@ private final class PowerHelperCleanupCommand {
         )
     }
 
+    // MARK: - Locating installed apps
+
     private func makeTargets(options: CleanupOptions) throws -> [CleanupTarget] {
         try CleanupBuildConfiguration.allCases
             .filter(options.includes)
@@ -250,7 +252,7 @@ private final class PowerHelperCleanupCommand {
             return candidate
         }
 
-        // Treat an xcodebuild lookup failure as nonfatal since it does not imply a corrupt installation
+        // A failed build lookup does not tell us whether an installed app is damaged
         guard let builtAppURL = try? resolveBuiltAppURL(configuration: configuration) else {
             return nil
         }
@@ -306,6 +308,8 @@ private final class PowerHelperCleanupCommand {
             ).isEmpty
         }
     }
+
+    // MARK: - Preparing the signed cleanup executable
 
     private func prepareAndRun(
         target: CleanupTarget,
@@ -515,6 +519,8 @@ private final class PowerHelperCleanupCommand {
         )
     }
 }
+
+// MARK: - Unregistering the helper
 
 private func runUnregisterChild(serviceIdentifier: String, managerExecutable: String) -> Never {
     guard cancelAutoResetWakeScheduleBeforeUnregister(serviceIdentifier: serviceIdentifier) else {

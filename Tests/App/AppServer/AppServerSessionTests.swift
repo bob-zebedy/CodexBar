@@ -114,6 +114,7 @@ struct AppServerSessionTests {
         let server = try SharedServerFixture { peer in
             let first = try peer.readMessage()
             #expect(first["method"] as? String == "account/read")
+            try peer.send(["id": true, "result": ["value": -1]])
             try peer.send(["id": #require(first["id"]), "error": ["code": -32000, "message": "temporary failure"]])
             let retry = try peer.readMessage()
             #expect(retry["id"] as? Int != first["id"] as? Int)
@@ -180,6 +181,7 @@ struct AppServerSessionTests {
         let server = try SharedServerFixture { peer in
             let initialize = try peer.readMessage()
             #expect(initialize["method"] as? String == "initialize")
+            try peer.send(["id": true, "result": ["userAgent": "invalid"]])
             try peer.reply(to: initialize, result: ["userAgent": supported ? "codex/0.162.0" : "codex/0.159.0"])
             if supported {
                 #expect(try peer.readMessage()["method"] as? String == "initialized")

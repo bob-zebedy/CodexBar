@@ -273,7 +273,7 @@ struct BoundedProcessTests {
             #expect(completed.runningProcess == nil)
         }
         let after = try FileManager.default.contentsOfDirectory(atPath: "/dev/fd").count
-        // Foundation 和测试框架可能延迟打开描述符, 不要求全进程数量完全一致
+        // Foundation 和测试框架可能在测试期间打开描述符, 所以允许结束时比初始值多出少量描述符
         #expect(after <= before + 2)
     }
 }

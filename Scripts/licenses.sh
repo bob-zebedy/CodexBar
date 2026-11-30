@@ -63,7 +63,7 @@ for index in "${!PACKAGE_IDS[@]}"; do
     [[ -n "${SOURCES[index]-}" ]] || fail "Remove license sources for missing package '${PACKAGE_IDS[index]}' in Scripts/licenses.sh"
 done
 
-# Remove temporary files and directories on failure, keeping the existing license file
+# Stage downloads beside the output so a failed download leaves the existing license file intact
 WORK_DIR="$(mktemp -d "${OUTPUT%/*}/.third-party-licenses.XXXXXX")"
 TEMP_OUTPUT="${WORK_DIR}/licenses"
 DOWNLOAD_PATH="${WORK_DIR}/download"

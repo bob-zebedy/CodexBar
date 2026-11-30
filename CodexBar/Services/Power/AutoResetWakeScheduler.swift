@@ -105,6 +105,8 @@ final class AutoResetWakeScheduler {
         suspend()
     }
 
+    // MARK: - 退出与 Helper 中断
+
     func prepareForTermination(powerHelperSupportsWakeScheduling: Bool) async -> Bool {
         guard preparationState == .none else {
             return false
@@ -172,6 +174,8 @@ final class AutoResetWakeScheduler {
         syncTaskID = nil
         needsReconcile = false
     }
+
+    // MARK: - 唤醒计划的同步与取消
 
     private func reconcile() {
         guard preparationState == .none, isPowerHelperReady else {

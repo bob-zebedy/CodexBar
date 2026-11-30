@@ -530,8 +530,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         _ button: NSStatusBarButton,
         on targetScreen: NSScreen?
     ) -> Bool {
-        // 全局快捷键打开时必须确认 status item 锚点真实可用
-        // 否则使用无箭头 fallback 面板
+        // 用全局快捷键打开时先检查状态栏按钮的锚点, 无法定位就显示无箭头面板
         guard let window = button.window,
               let screen = window.screen,
               !button.isHidden,
@@ -754,8 +753,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         }
 
         guard animated else {
-            // 关闭菜单面板时短暂禁止辅助窗口抢回 key
-            // 避免设置/日志窗口闪前
+            // 菜单收起时短暂阻止设置窗口和日志窗口成为 key window, 避免它们突然跳到前台
             suspendAuxiliaryWindowKeyFocus()
             completeMenuSurfaceClose(hidesDetailPanel: false)
             return

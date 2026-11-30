@@ -52,12 +52,13 @@ struct LoginItemSettingsTests {
         }
     }
 
-    @Test func registrationErrorWhileAwaitingApprovalUsesAuthorizationStatus() {
+    @Test(arguments: [SMAppService.Status.requiresApproval, .notRegistered])
+    func registrationErrorFollowsSystemStatusAndClearsAfterAuthorization(statusAfterError: SMAppService.Status) {
         var status: SMAppService.Status = .notRegistered
         let settings = LoginItemSettings(
             readStatus: { status },
             register: {
-                status = .requiresApproval
+                status = statusAfterError
                 throw NSError(domain: SMAppServiceErrorDomain, code: 1)
             },
             unregister: { status = .notRegistered }
@@ -65,30 +66,13 @@ struct LoginItemSettingsTests {
 
         settings.setEnabled(true)
         #expect(!settings.isEnabled)
-        #expect(settings.requiresApproval)
-        #expect(settings.errorMessage == nil)
+        #expect(settings.requiresApproval == (statusAfterError == .requiresApproval))
+        #expect((settings.errorMessage != nil) == (statusAfterError == .notRegistered))
 
         status = .enabled
         settings.refresh()
         #expect(settings.isEnabled)
         #expect(!settings.requiresApproval)
-        #expect(settings.errorMessage == nil)
-    }
-
-    @Test func externalAuthorizationClearsPreviousRegistrationFailure() {
-        var status: SMAppService.Status = .notRegistered
-        let settings = LoginItemSettings(
-            readStatus: { status },
-            register: { throw NSError(domain: SMAppServiceErrorDomain, code: 1) },
-            unregister: { status = .notRegistered }
-        )
-
-        settings.setEnabled(true)
-        #expect(settings.errorMessage != nil)
-
-        status = .enabled
-        settings.refresh()
-        #expect(settings.isEnabled)
         #expect(settings.errorMessage == nil)
     }
 }

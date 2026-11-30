@@ -15,10 +15,15 @@ struct BridgeRuntimeTests {
         let token = try await runtime.createConfigurationToken(name: "writer", writable: true)
         let configurationID = try runtime.configurationID(forToken: token)
         let otherConfigurationID = try await runtime.createConfiguration(name: "other", permissions: .init(sandbox: .workspaceWrite)).id
-        let args: BridgeJSON = ["project": .string(path), "prompt": "review", "operationId": "start-1"]
+        let args: BridgeJSON = ["workspace": .string(path), "prompt": "review", "operationId": "start-1"]
         let start = try await runtime.execute(.start, args: args, configurationID: configurationID)
         let replay = try await runtime.execute(.start, args: args, configurationID: configurationID)
         #expect(start == replay)
+        let changedWorkspace: BridgeJSON = ["workspace": .string(path + "/."), "prompt": "review", "operationId": "start-1"]
+        let conflict = await #expect(throws: BridgeFailure.self) {
+            try await runtime.execute(.start, args: changedWorkspace, configurationID: configurationID)
+        }
+        #expect(conflict?.code == "operation_conflict")
         #expect(upstream.starts == 1)
         let task = start["taskId"]
         let turn = start["turnId"]
@@ -121,11 +126,11 @@ struct BridgeRuntimeTests {
         let runtime = try preferences.makeBridgeRuntime(in: directory, connect: { upstream })
         try await runtime.setEnabled(true)
         let configurationID = try await runtime.createConfiguration(name: "reader", permissions: .init(approval: .deny)).id
-        let project = BridgeJSON.string(CodexPaths.canonicalPath(directory.path))
-        let start = try await runtime.execute(.start, args: ["project": project, "prompt": "review", "operationId": "start"], configurationID: configurationID)
+        let workspace = BridgeJSON.string(CodexPaths.canonicalPath(directory.path))
+        let start = try await runtime.execute(.start, args: ["workspace": workspace, "prompt": "review", "operationId": "start"], configurationID: configurationID)
         let task = start["taskId"]
         try await runtime.receive(["method": "item/fileChange/requestApproval", "id": .integer(45), "params": [
-            "threadId": task, "turnId": start["turnId"], "grantRoot": project
+            "threadId": task, "turnId": start["turnId"], "grantRoot": workspace
         ]])
         #expect(upstream.answer == ["id": .integer(45), "result": ["decision": "decline"]])
         let snapshot = try await runtime.execute(.wait, args: ["taskId": task, "after": start["cursor"], "timeoutSeconds": .integer(0)], configurationID: configurationID)
@@ -133,6 +138,8 @@ struct BridgeRuntimeTests {
         #expect(snapshot["pendingRequests"] == [])
         #expect(snapshot["nextAction"] == .null)
     }
+
+    // MARK: - 客户端配置与调用计数
 
     @Test(.tags(.integration))
     func disablingBridgePersistsWithoutRemovingTasksOrCredentials() async throws {
@@ -151,7 +158,7 @@ struct BridgeRuntimeTests {
         try await runtime.setEnabled(true)
         #expect(preferences.defaults.bool(forKey: "Bridge.isEnabled"))
         let configurationID = try runtime.configurationID(forToken: token)
-        let receipt = try await runtime.execute(.start, args: ["project": .string(directory.path), "prompt": "review", "operationId": "one"], configurationID: configurationID)
+        let receipt = try await runtime.execute(.start, args: ["workspace": .string(directory.path), "prompt": "review", "operationId": "one"], configurationID: configurationID)
         try await runtime.setEnabled(false)
         let reopened = try preferences.makeBridgeRuntime(in: directory, connect: { BridgeFixture() })
         try await reopened.load()
@@ -196,6 +203,49 @@ struct BridgeRuntimeTests {
         let reopened = try preferences.makeBridgeRuntime(in: directory, connect: { BridgeFixture() })
         try await reopened.load()
         #expect(await reopened.configurations.map(\.usageCount) == [2, 0])
+    }
+
+    @Test(.tags(.integration))
+    func shutdownPersistsToolUsageWhenTheWriteLockClears() async throws {
+        let preferences = try TestPreferences()
+        defer { preferences.remove() }
+        let directory = try TestDirectory()
+        defer { try? directory.remove() }
+        let runtime = try preferences.makeBridgeRuntime(in: directory.url) { BridgeFixture() }
+        let host = BridgeHost(runtime: runtime)
+        try await host.setEnabled(true)
+        let configuration = try await runtime.createConfiguration(name: "busy")
+        let writer = try BridgeSQLite(url: BridgeStore.databaseURL(in: directory.url))
+        try writer.run("BEGIN IMMEDIATE")
+        try await runtime.recordToolUse(for: configuration.id, amount: 3)
+        let unlock = Task {
+            try await Task.sleep(for: .milliseconds(150))
+            try writer.run("COMMIT")
+        }
+        await host.stop()
+        #expect(try writer.number("SELECT uses FROM configurations") == 3)
+        try await unlock.value
+        #expect(preferences.defaults.bool(forKey: BridgeRuntime.enabledKey))
+    }
+
+    @Test(.tags(.integration))
+    func shutdownBoundsToolUsageRetriesWhileTheWriteLockPersists() async throws {
+        let preferences = try TestPreferences()
+        defer { preferences.remove() }
+        let directory = try TestDirectory()
+        defer { try? directory.remove() }
+        let runtime = try preferences.makeBridgeRuntime(in: directory.url) { BridgeFixture() }
+        let host = BridgeHost(runtime: runtime)
+        try await host.setEnabled(true)
+        let configuration = try await runtime.createConfiguration(name: "busy")
+        let writer = try BridgeSQLite(url: BridgeStore.databaseURL(in: directory.url))
+        try writer.run("BEGIN IMMEDIATE")
+        try await runtime.recordToolUse(for: configuration.id)
+        let elapsed = await ContinuousClock().measure { await host.stop() }
+        #expect(elapsed < .seconds(3))
+        try writer.run("COMMIT")
+        try await Task.sleep(for: .milliseconds(1200))
+        #expect(try writer.number("SELECT uses FROM configurations") == 0)
     }
 
     @Test(.tags(.integration))
@@ -276,7 +326,8 @@ struct BridgeRuntimeTests {
         defer { preferences.remove() }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let runtime = try preferences.makeBridgeRuntime(in: directory, connect: { BridgeFixture() })
+        let bridge = directory.appendingPathComponent("Bridge")
+        let runtime = try preferences.makeBridgeRuntime(in: bridge, connect: { BridgeFixture() })
         try await runtime.setEnabled(true)
         let first = try await runtime.createConfiguration(name: "Same name")
         let permissions = BridgePermissions(sandbox: .workspaceWrite, network: .allow, approval: .deny, approvalsReviewer: .autoReview, writableRoots: [CodexPaths.canonicalPath(directory.path)])
@@ -303,7 +354,7 @@ struct BridgeRuntimeTests {
         let openCode = try JSONDecoder().decode(BridgeJSON.self, from: Data(alternate.utf8))
         #expect(openCode["mcp"]["servers"]["codex"]["environment"]["CODEXBAR_BRIDGE_TOKEN"] == .string(token))
         try await runtime.setEnabled(false)
-        let reopened = try preferences.makeBridgeRuntime(in: directory, connect: { BridgeFixture() })
+        let reopened = try preferences.makeBridgeRuntime(in: bridge, connect: { BridgeFixture() })
         try await reopened.load()
         #expect(await reopened.configurations.map(\.permissions) == [BridgePermissions(), permissions])
         #expect(await reopened.configurations.map(\.usageCount) == [2, 0])
@@ -325,7 +376,7 @@ struct BridgeRuntimeTests {
         let token = try await runtime.createConfigurationToken(name: "first", writable: true)
         let configurationID = try runtime.configurationID(forToken: token)
         let otherConfigurationID = try await runtime.createConfiguration(name: "second").id
-        let args: BridgeJSON = ["operationId": "same", "prompt": "work", "project": .string(directory.path)]
+        let args: BridgeJSON = ["operationId": "same", "prompt": "work", "workspace": .string(directory.path)]
         let first = try await runtime.execute(.start, args: args, configurationID: configurationID)
         let second = try await runtime.execute(.start, args: args, configurationID: otherConfigurationID)
         try await runtime.receive(["method": "item/commandExecution/requestApproval", "id": .integer(44), "params": [
@@ -374,6 +425,8 @@ struct BridgeRuntimeTests {
         #expect(try store.db.number("SELECT count(*) FROM operations") == 1)
     }
 
+    // MARK: - 任务执行与重试
+
     @Test(.tags(.integration))
     func simultaneousReadersReceiveEachEvent() async throws {
         let preferences = try TestPreferences()
@@ -383,7 +436,7 @@ struct BridgeRuntimeTests {
         let runtime = try preferences.makeBridgeRuntime(in: directory, connect: { BridgeFixture() })
         try await runtime.setEnabled(true)
         let configurationID = try await runtime.createConfiguration(name: "reader", permissions: .init(sandbox: .workspaceWrite)).id
-        let start = try await runtime.execute(.start, args: ["operationId": "readers", "prompt": "progress", "project": .string(directory.path)], configurationID: configurationID)
+        let start = try await runtime.execute(.start, args: ["operationId": "readers", "prompt": "progress", "workspace": .string(directory.path)], configurationID: configurationID)
         var cursor = start["cursor"]
         var latencies: [Duration] = []
         for index in 0 ..< 101 {
@@ -413,30 +466,42 @@ struct BridgeRuntimeTests {
         await runtime.shutdown()
     }
 
-    @Test(.tags(.integration))
-    func lostTurnResponseSurvivesRestartWithoutResubmission() async throws {
+    @Test(.tags(.integration), arguments: [false, true])
+    func failedTurnSubmissionSurvivesRestartWithoutResubmission(rejected: Bool) async throws {
         let preferences = try TestPreferences()
         defer { preferences.remove() }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let upstream = BridgeFixture(losesTurnResponse: true)
-        let original = try preferences.makeBridgeRuntime(in: directory, connect: { upstream })
+        let upstream = BridgeFixture(lostTurnResponseNumber: rejected ? nil : 1) { method, _ in
+            if rejected, method == "turn/start" {
+                throw AppServerError.serverError(.init(code: -32602, message: "Invalid input", data: nil))
+            }
+        }
+        let original = try preferences.makeBridgeRuntime(in: directory) { purpose in
+            #expect(purpose == .live)
+            return upstream
+        }
         try await original.setEnabled(true)
         let configurationID = try await original.createConfiguration(name: "retry", permissions: .init(sandbox: .workspaceWrite)).id
-        let args: BridgeJSON = ["operationId": "retry", "prompt": "run once", "project": .string(directory.path)]
-        let lost = await #expect(throws: BridgeFailure.self) { try await original.execute(.start, args: args, configurationID: configurationID) }
-        #expect(lost?.code == "outcome_unknown")
+        let args: BridgeJSON = ["operationId": "retry", "prompt": "run once", "workspace": .string(directory.path)]
+        let failure = await #expect(throws: BridgeFailure.self) { try await original.execute(.start, args: args, configurationID: configurationID) }
+        let first = try #require(failure)
+        #expect(first.code == (rejected ? "codex_rejected" : "outcome_unknown"))
+        #expect(first.detail == (rejected ? "Invalid input" : "thread-1"))
         await original.shutdown()
-        let restored = try preferences.makeBridgeRuntime(in: directory, connect: { upstream })
+        let restored = try preferences.makeBridgeRuntime(in: directory) {
+            Issue.record("Replaying a failed submission opened an upstream connection")
+            throw AppServerError.serverConnectionClosed
+        }
         try await restored.load()
         let retry = await #expect(throws: BridgeFailure.self) { try await restored.execute(.start, args: args, configurationID: configurationID) }
-        #expect(retry?.code == "outcome_unknown")
-        #expect(retry?.detail == "thread-1")
+        #expect(retry?.code == first.code)
+        #expect(retry?.detail == first.detail)
         #expect(upstream.starts == 1)
     }
 
     @Test(.tags(.integration))
-    func clientChoosesAnAbsoluteProjectForEachTask() async throws {
+    func clientChoosesAnAbsoluteWorkspaceForEachTask() async throws {
         let preferences = try TestPreferences()
         defer { preferences.remove() }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -454,19 +519,19 @@ struct BridgeRuntimeTests {
         let configurationID = try runtime.configurationID(forToken: token)
         #expect(token.range(of: "^[A-Za-z0-9]{22}$", options: .regularExpression) != nil)
         for folder in [first, second] {
-            _ = try await runtime.execute(.start, args: ["project": .string(folder.path), "prompt": "review", "operationId": .string(folder.lastPathComponent)], configurationID: configurationID)
+            _ = try await runtime.execute(.start, args: ["workspace": .string(folder.path), "prompt": "review", "operationId": .string(folder.lastPathComponent)], configurationID: configurationID)
         }
         let file = directory.appendingPathComponent("file")
         try Data().write(to: file)
         for invalid in ["first", first.path + "\0", file.path, directory.appendingPathComponent("missing").path] {
             let failure = await #expect(throws: BridgeFailure.self) {
-                try await runtime.execute(.start, args: ["project": .string(invalid), "prompt": "review", "operationId": "invalid"], configurationID: configurationID)
+                try await runtime.execute(.start, args: ["workspace": .string(invalid), "prompt": "review", "operationId": "invalid"], configurationID: configurationID)
             }
-            #expect(failure?.code == "project_required")
+            #expect(failure?.code == "workspace_required")
         }
         #expect(upstream.starts == 2)
-        let filtered = try await runtime.execute(.list, args: ["project": .string(second.path)], configurationID: configurationID)
-        #expect(filtered["tasks"].elements.map { $0["project"] } == [.string(CodexPaths.canonicalPath(second.path))])
+        let filtered = try await runtime.execute(.list, args: ["workspace": .string(second.path)], configurationID: configurationID)
+        #expect(filtered["tasks"].elements.map { $0["workspace"] } == [.string(CodexPaths.canonicalPath(second.path))])
         let reloaded = try preferences.makeBridgeRuntime(in: directory, connect: { upstream })
         try await reloaded.load()
         #expect(try reloaded.configurationID(forToken: token) == configurationID)
@@ -488,7 +553,7 @@ struct BridgeRuntimeTests {
         try await runtime.setEnabled(true)
         let configurationID = try await runtime.createConfiguration(name: "reader").id
         let otherConfigurationID = try await runtime.createConfiguration(name: "other").id
-        let start = try await runtime.execute(.start, args: ["project": .string(directory.path), "prompt": "ask", "operationId": "create"], configurationID: configurationID)
+        let start = try await runtime.execute(.start, args: ["workspace": .string(directory.path), "prompt": "ask", "operationId": "create"], configurationID: configurationID)
         let task = start["taskId"]
         let turn = start["turnId"]
         let item: BridgeJSON = [
@@ -514,10 +579,18 @@ struct BridgeRuntimeTests {
         await #expect(throws: BridgeFailure.self) { try await runtime.respond(args, configurationID: configurationID, response: ["action": "accept", "content": [:]]) }
         let result = try await runtime.execute(BridgeTool.respond.parse(args), configurationID: configurationID) { form in
             let fields = form["requestedSchema"]["properties"]
+            if form["message"] == "Pick one" {
+                #expect(afterCompletion && form["requestedSchema"]["required"] == ["q1"])
+                return ["action": "accept", "content": ["q1": "  我自己的选择  "]]
+            }
             #expect(form["message"] == "")
-            #expect(fields["q1"]["title"] == "Pick one" && fields["q1"]["enum"] == ["A", "B"])
-            #expect(fields["q1_other"] == ["type": "string", "title": ""])
-            #expect(fields["q2"]["title"] == "Why?")
+            let choices = fields["q1"]["oneOf"].elements
+            #expect(fields["q1"]["title"] == "Pick one" && choices.prefix(2).map { $0["const"] } == ["A", "B"])
+            #expect(form["requestedSchema"]["required"] == ["q1", "q2"] && fields["q2"]["title"] == "Why?")
+            if afterCompletion {
+                let other = try #require(choices.last)["const"]
+                return ["action": "accept", "content": ["q1": other, "q2": "my reason"]]
+            }
             return answer
         }
         #expect(result["status"] == "submitted")
@@ -527,7 +600,7 @@ struct BridgeRuntimeTests {
         let input = try #require(upstream.answer?["params"]["input"].elements.first?["text"].text)
         let body = try #require(input.split(separator: "\n").dropFirst().first)
         let answers = try JSONDecoder().decode(BridgeJSON.self, from: Data(body.utf8)).elements
-        #expect(answers.map { $0["answer"] } == ["B", "my reason"])
+        #expect(answers.map { $0["answer"] } == [afterCompletion ? "  我自己的选择  " : "B", "my reason"])
         #expect(answers.first?["questionItemId"].text == #"["request_user_input_async","call_test",0]"#)
         await #expect(throws: BridgeFailure.self) { try await runtime.respond(args, configurationID: configurationID, response: answer) }
         if afterCompletion {
@@ -536,7 +609,7 @@ struct BridgeRuntimeTests {
             #expect(try stored.task(taskID)?.latestTurnID == result["turnId"].text)
             let next = try await runtime.execute(.wait, args: ["taskId": task, "after": result["cursor"]], configurationID: configurationID)
             #expect(next["pendingRequests"].elements.map { $0["summary"] } == ["Another?"])
-            let dismissed = try await runtime.respond(next["nextAction"]["arguments"], configurationID: configurationID, response: ["action": "cancel"])
+            let dismissed = try await runtime.respond(next["nextAction"]["arguments"], configurationID: configurationID, response: ["action": "decline"])
             #expect(dismissed["status"] == "dismissed")
         }
         try await runtime.receive(completed)
@@ -555,7 +628,7 @@ struct BridgeRuntimeTests {
         try await runtime.setEnabled(true)
         let configurationID = try await runtime.createConfiguration(name: "reader").id
         func start(_ number: Int) async throws -> BridgeJSON {
-            try await runtime.execute(.start, args: ["project": .string(directory.path), "prompt": "work", "operationId": .string(String(number))], configurationID: configurationID)
+            try await runtime.execute(.start, args: ["workspace": .string(directory.path), "prompt": "work", "operationId": .string(String(number))], configurationID: configurationID)
         }
         let first = try await start(1)
         let question: BridgeJSON = ["method": "item/completed", "params": [
@@ -580,20 +653,16 @@ struct BridgeRuntimeTests {
         #expect(try await runtime.execute(.wait, args: args, configurationID: configurationID)["pendingRequests"] == [])
     }
 
-    @Test func operationIDLimitIsCheckedAtTheToolEntry() throws {
-        func args(_ count: Int) -> BridgeJSON {
-            ["operationId": .string(String(repeating: "é", count: count)), "prompt": "test", "project": "/tmp"]
-        }
-        _ = try BridgeTool.start.parse(args(256))
-        #expect(throws: BridgeFailure.self) { try BridgeTool.start.parse(args(257)) }
-    }
+    // MARK: - 工具参数与等待结果
 
-    @Test(arguments: [BridgeTool.start, .reply])
-    func submissionTextLimitUsesUTF8Bytes(tool: BridgeTool) throws {
-        let field = tool == .start ? "prompt" : "message"
-        var arguments: [String: BridgeJSON] = tool == .start ? ["project": "/tmp"] : ["taskId": "task"]
+    @Test(arguments: [
+        (BridgeTool.start, "operationId", 512),
+        (.start, "prompt", 256 * 1024),
+        (.reply, "message", 256 * 1024)
+    ])
+    func submissionFieldLimitsUseUTF8Bytes(tool: BridgeTool, field: String, limit: Int) throws {
+        var arguments: [String: BridgeJSON] = tool == .start ? ["workspace": "/tmp", "prompt": "test"] : ["taskId": "task"]
         arguments["operationId"] = "submit"
-        let limit = 256 * 1024
         let text = String(repeating: "é", count: limit / 2)
         let description = try #require(tool.definition["inputSchema"]["properties"][field]["description"].text)
         #expect(description.contains("\(limit) UTF-8 bytes"))
@@ -656,7 +725,7 @@ struct BridgeRuntimeTests {
         try await runtime.setEnabled(true)
         let token = try await runtime.createConfigurationToken(name: "reader")
         let start = try await runtime.execute(.start, args: [
-            "project": .string(directory.url.path), "prompt": "review", "operationId": "start"
+            "workspace": .string(directory.url.path), "prompt": "review", "operationId": "start"
         ], configurationID: runtime.configurationID(forToken: token))
         let task = start["taskId"]
         let turn = start["turnId"]
@@ -699,19 +768,19 @@ struct BridgeRuntimeTests {
         let form = try #require(BridgePendingRequest(id: "r", source: .message(group, origin: "u"), task: "t", turn: "u").form())
         #expect(form["message"] == "Pick")
         #expect(form["requestedSchema"]["properties"]["q1"]["title"] == "")
-        #expect(try group.reply(["action": "cancel"]) == nil)
-        #expect(try group.reply(["action": "decline"]) == nil)
-        #expect(throws: BridgeFailure.self) { try group.reply(["action": "accept", "content": ["q1": "unknown"]]) }
-        #expect(try group.reply(["action": "accept", "content": ["q1": "One", "q1_other": "Custom"]])?.contains(#""answer":"Custom""#) == true)
+        #expect(throws: BridgeFailure.self) { try group.reply(to: ["q1": "unknown"], excluding: []) }
+        let other = try #require(form["requestedSchema"]["properties"]["q1"]["oneOf"].elements.last)["const"]
+        #expect(throws: BridgeFailure.self) { try group.reply(to: ["q1": other], excluding: []) }
+        #expect(try group.reply(to: ["q1": other], customText: ["q1": "Custom"], excluding: []).contains(#""answer":"Custom""#))
     }
 
     @Test func interactiveRequestsPresentOnlyOriginalContent() throws {
-        func pending(_ method: BridgeRPCRequest.Method, _ params: BridgeJSON) -> BridgePendingRequest {
-            let rpc = BridgeRPCRequest(id: .integer(1), method: method, params: params, permissions: .init(sandbox: .workspaceWrite), changedPaths: nil)
+        func pending(_ method: BridgeRPCRequest.Method, _ params: BridgeJSON) throws -> BridgePendingRequest {
+            let rpc = try #require(BridgeRPCRequest(id: .integer(1), method: method, params: params, permissions: .init(sandbox: .workspaceWrite), changedPaths: nil))
             return BridgePendingRequest(id: "r", source: .rpc(rpc), task: "t", turn: "u")
         }
         let schema: BridgeJSON = ["type": "object", "properties": ["answer": ["type": "string", "title": "Answer"]]]
-        for (request, text) in [
+        for (request, text) in try [
             (pending(.command, ["cwd": "/fixture", "command": "pwd", "reason": "  "]), "pwd"),
             (pending(.fileChange, ["grantRoot": "/fixture", "reason": "Apply this change?"]), "Apply this change?"),
             (pending(.fileChange, ["grantRoot": "/fixture"]), "/fixture"),
@@ -743,11 +812,11 @@ struct BridgeRuntimeTests {
         try await runtime.setEnabled(true)
         let token = try await runtime.createConfigurationToken(name: "writer", writable: true)
         let configurationID = try runtime.configurationID(forToken: token)
-        let project = BridgeJSON.string(CodexPaths.canonicalPath(directory.path))
-        let started = try await runtime.execute(.start, args: ["project": project, "prompt": "edit", "operationId": "one"], configurationID: configurationID)
+        let workspace = BridgeJSON.string(CodexPaths.canonicalPath(directory.path))
+        let started = try await runtime.execute(.start, args: ["workspace": workspace, "prompt": "edit", "operationId": "one"], configurationID: configurationID)
         let task = started["taskId"]
         try await runtime.receive(["method": "item/commandExecution/requestApproval", "id": .integer(91), "params": [
-            "threadId": task, "turnId": started["turnId"], "itemId": "cmd", "command": "pwd", "cwd": project
+            "threadId": task, "turnId": started["turnId"], "itemId": "cmd", "command": "pwd", "cwd": workspace
         ]])
         let waiting = try await runtime.execute(.wait, args: ["taskId": task], configurationID: configurationID)
         let pending = try #require(waiting["pendingRequests"].elements.first)
@@ -776,6 +845,8 @@ struct BridgeRuntimeTests {
         let edited = try #require(await reopened.configurations.first)
         #expect(edited.id == configurationID && edited.name == "offline" && edited.permissions == restricted)
     }
+
+    // MARK: - 事件分页与历史恢复
 
     @Test func boundedEventPagesAndUnicodeResult() throws {
         var buffer = BridgeTurnEvents(task: "t")
@@ -807,7 +878,7 @@ struct BridgeRuntimeTests {
         let runtime = try preferences.makeBridgeRuntime(in: directory, connect: { upstream })
         try await runtime.setEnabled(true)
         let configurationID = try await runtime.createConfiguration(name: "reader").id
-        let args: BridgeJSON = ["project": .string(directory.path), "prompt": "first", "operationId": "start"]
+        let args: BridgeJSON = ["workspace": .string(directory.path), "prompt": "first", "operationId": "start"]
         let first = try await runtime.execute(.start, args: args, configurationID: configurationID)
         let task = first["taskId"]
         let firstTurnID = try #require(first["turnId"].text)
@@ -843,13 +914,13 @@ struct BridgeRuntimeTests {
         let runtime = try preferences.makeBridgeRuntime(in: directory, connect: { upstream })
         try await runtime.setEnabled(true)
         let configurationID = try await runtime.createConfiguration(name: "review").id
-        let started = try await runtime.execute(.start, args: ["project": .string(directory.path), "prompt": "ask", "operationId": "one"], configurationID: configurationID)
+        let started = try await runtime.execute(.start, args: ["workspace": .string(directory.path), "prompt": "ask", "operationId": "one"], configurationID: configurationID)
         let task = started["taskId"], turn = started["turnId"]
         let turnID = try #require(turn.text)
         let question: BridgeJSON = ["type": "agentMessage", "id": "m1", "delivery": "async", "questions": [["title": "First?"]]]
         let carried: BridgeJSON = ["type": "agentMessage", "id": "m2", "delivery": "async", "questions": [["title": "Second?"]]]
         let handled: BridgeJSON = ["type": "agentMessage", "id": "m3", "delivery": "async", "questions": [["title": "Already answered?"]]]
-        let answered = try #require(try BridgeAsyncQuestions(handled)?.reply(["action": "accept", "content": ["q1": "yes"]]))
+        let answered = try #require(try BridgeAsyncQuestions(handled)?.reply(to: ["q1": "yes"], excluding: []))
         let reply: BridgeJSON = ["type": "userMessage", "id": "reply", "content": [["type": "text", "text": .string(answered)]]]
         let result: BridgeJSON = ["type": "agentMessage", "id": "answer", "text": "Done"]
         let commentary: BridgeJSON = ["type": "agentMessage", "phase": "commentary", "text": "Working"]
@@ -901,7 +972,7 @@ struct BridgeRuntimeTests {
         let runtime = try preferences.makeBridgeRuntime(in: directory, connect: { upstream })
         try await runtime.setEnabled(true)
         let configurationID = try await runtime.createConfiguration(name: "check").id
-        let started = try await runtime.execute(.start, args: ["project": .string(directory.path), "prompt": "test", "operationId": "one"], configurationID: configurationID)
+        let started = try await runtime.execute(.start, args: ["workspace": .string(directory.path), "prompt": "test", "operationId": "one"], configurationID: configurationID)
         let task = started["taskId"], turn = started["turnId"]
         let args: BridgeJSON = ["taskId": task, "turnId": turn]
         try upstream.setHistory(#require(turn.text), items: [], failure: "Model rejected the request")
@@ -933,7 +1004,7 @@ struct BridgeRuntimeTests {
         let runtime = try preferences.makeBridgeRuntime(in: directory, connect: { upstream })
         try await runtime.setEnabled(true)
         let configurationID = try await runtime.createConfiguration(name: "reader").id
-        let started = try await runtime.execute(.start, args: ["project": .string(directory.path), "prompt": "check", "operationId": "start"], configurationID: configurationID)
+        let started = try await runtime.execute(.start, args: ["workspace": .string(directory.path), "prompt": "check", "operationId": "start"], configurationID: configurationID)
         let task = started["taskId"], turn = started["turnId"]
         let turnID = try #require(turn.text)
         let fallback: BridgeJSON = ["type": "agentMessage", "text": "fallback"]
@@ -977,19 +1048,28 @@ struct BridgeRuntimeTests {
     }
 
     @Test func structuredQuestionRetainsChoicesAndAllowsCustomText() throws {
-        let question: BridgeJSON = ["id": "file", "question": "Which file?", "isOther": .bool(true), "options": [["label": "README"], ["label": "CHANGELOG"]]]
-        let other: BridgeJSON = ["id": "file_other", "question": "Why?"]
-        let rpc = BridgeRPCRequest(id: .integer(1), method: .userInput, params: ["questions": [question, other]], permissions: .init(), changedPaths: nil)
-        guard case let .input(schema) = rpc.form else { Issue.record("missing form")
-            return
-        }
-        #expect(schema["properties"]["file"]["enum"] == ["README", "CHANGELOG"])
-        #expect(schema["required"] == ["file_other"])
-        for (key, answer) in [("file", "CHANGELOG"), ("file_other_other", "LICENSE")] {
-            let values: BridgeJSON = .object([key: .string(answer), "file_other": "reason"])
-            #expect(try rpc.answer(["action": "accept", "content": values])["answers"]["file"] == ["answers": [.string(answer)]])
-        }
+        let question: BridgeJSON = [
+            "id": "file", "question": "Which file?", "isOther": .bool(true),
+            "options": [["label": "README", "description": "Project overview"], ["label": "__codexbar_other__"]]
+        ]
+        let reason: BridgeJSON = ["id": "why", "question": "Why?"]
+        let rpc = try #require(BridgeRPCRequest(id: .integer(1), method: .userInput, params: ["questions": [question, reason]], permissions: .init(), changedPaths: nil))
+        let pending = BridgePendingRequest(id: "r", source: .rpc(rpc), task: "t", turn: "u")
+        let schema = try #require(pending.form(approvalOptions: .init(locale: "zh-CN")))["requestedSchema"]
+        let choices = schema["properties"]["file"]["oneOf"].elements
+        #expect(choices.first == ["const": "README", "title": "README — Project overview"])
+        #expect(choices.count == 3 && choices[1]["const"] == "__codexbar_other__")
+        let custom = try #require(choices.last)
+        #expect(custom["title"] == "其他（填写自己的答案）" && custom["const"] != choices[1]["const"])
+        #expect(schema["required"] == ["file", "why"])
+        let values: BridgeJSON = ["action": "accept", "content": ["file": custom["const"], "why": "reason"]]
+        #expect(throws: BridgeFailure.self) { try rpc.answer(values, customText: ["file": ""]) }
+        #expect(try rpc.answer(values, customText: ["file": "LICENSE"])["answers"] == ["file": ["answers": ["LICENSE"]], "why": ["answers": ["reason"]]])
+        let supplied: BridgeJSON = ["action": "accept", "content": ["file": "__codexbar_other__", "why": "reason"]]
+        #expect(try rpc.answer(supplied)["answers"]["file"] == ["answers": ["__codexbar_other__"]])
     }
+
+    // MARK: - 日志隐私
 
     @Test func loggingProtectsNestedSubagentsDuringAndAfterStartup() {
         let privacy = BridgeLogPrivacy()

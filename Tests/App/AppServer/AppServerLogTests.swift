@@ -228,6 +228,8 @@ struct AppServerLogTests {
         #expect(publications == 1)
     }
 
+    // MARK: - 保留期内的翻页与刷新
+
     @Test(arguments: [false, true])
     func retentionKeepsBrowsedEntriesUntilReturningToLatest(loadNextPage: Bool) async throws {
         let directory = try TestDirectory()
@@ -595,6 +597,8 @@ struct AppServerLogTests {
     }
 }
 
+// MARK: - 日志容量与回到最新页
+
 extension AppServerLogTests {
     @Test(arguments: [131072, 131073])
     func defaultBodyLimitPreservesLargePayloadsAndTruncatesOverflow(bodyBytes: Int) async throws {
@@ -821,6 +825,8 @@ extension AppServerLogTests {
         #expect(model.entries.contains { $0.detail == "latest" })
     }
 }
+
+// MARK: - 消息来源与状态
 
 extension AppServerLogTests {
     @Test func requestSourceSurvivesBothSuccessfulAndFailedCompletion() async throws {

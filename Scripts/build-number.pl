@@ -14,7 +14,7 @@ exit 0 if ( $ENV{CODEXBAR_AUTO_INCREMENT_BUILD_NUMBER} // 'YES' ) eq 'NO';
   or die "error: Usage: build-number.pl BuildNumber.xcconfig\n";
 my ($config_path) = @ARGV;
 
-# Lock a separate file so concurrent builds share the same lock when the config file is replaced
+# Replacing the config changes its inode, so concurrent builds lock a separate file
 open my $lock, '>>', "$config_path.lock"
   or die "error: Cannot open build number lock: $!\n";
 flock $lock, LOCK_EX

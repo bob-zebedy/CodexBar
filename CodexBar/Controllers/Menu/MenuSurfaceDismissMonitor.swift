@@ -240,8 +240,7 @@ final class MenuSurfaceDismissMonitor {
     }
 
     private func suppressNextActivationDismiss() {
-        // Command-Space 会切换系统搜索焦点
-        // 需要短暂抑制失活关闭避免误关面板
+        // Command-Space 会把焦点交给系统搜索, 短暂忽略这次焦点变化以免误关面板
         suppressActivationDismissTask?.cancel()
         suppressActivationDismissTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(Metrics.activationDismissSuppressionMilliseconds))

@@ -1,7 +1,7 @@
 import Foundation
 import os
 
-/// 合并工作流维护刷新中的同步请求, 避免频繁开关产生重复同步
+/// 维护或刷新期间收到的同步请求先入队, 多次请求合并执行
 @MainActor
 final class SyncScheduler {
     typealias RebuildCompletion = (Result<HistoryDataRebuildSummary, Error>) -> Void
@@ -265,8 +265,7 @@ final class SyncScheduler {
         return max(0, Self.syncCooldown - elapsed)
     }
 
-    /// 冷却延后仅在入队时记录, 避免多个入口调用 drain 产生重复日志
-    /// 请求会在冷却结束后执行, 日志标题需与 requestSync 的 已跳过 区分
+    /// 请求在冷却期结束后仍会执行, 延后原因只在入队时记一次
     private func scheduleCooldownDrain(after delay: TimeInterval) {
         guard cooldownTask == nil else {
             return

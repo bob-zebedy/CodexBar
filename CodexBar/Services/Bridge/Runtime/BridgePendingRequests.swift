@@ -12,6 +12,7 @@ nonisolated struct BridgePendingRequest {
     var turn: String
     var submissionUncertain = false
     var answered = Set<Int>()
+    var presentations: [UUID: Task<BridgeJSON, Error>] = [:]
 
     var messageID: String? {
         guard case let .message(questions, _) = source else { return nil }
@@ -24,7 +25,19 @@ nonisolated struct BridgePendingRequest {
 
     func disallowsApproval(under permissions: BridgePermissions) -> Bool {
         guard case let .rpc(rpc) = source, rpc.method.isApproval else { return false }
-        return rpc.permissions != permissions
+        return !rpc.permissions.hasSamePolicy(as: permissions)
+    }
+
+    var questions: BridgeQuestionForm? {
+        switch source {
+        case let .message(group, _): group.form
+        case let .rpc(request):
+            if case let .questions(form) = request.form {
+                form
+            } else {
+                nil
+            }
+        }
     }
 
     var blocking: Bool {
@@ -37,7 +50,7 @@ nonisolated struct BridgePendingRequest {
     private var content: String {
         switch source {
         case let .rpc(request): request.summary
-        case let .message(questions, _): questions.summary
+        case let .message(questions, _): questions.form.summary(excluding: answered)
         }
     }
 
@@ -54,24 +67,18 @@ nonisolated struct BridgePendingRequest {
     }
 
     func form(approvalOptions: BridgeApprovalOptions = .init()) -> BridgeJSON? {
-        let schema: BridgeJSON
-        let multipleQuestions: Bool
         switch source {
         case let .rpc(request):
-            guard let form = request.form else { return nil }
-            switch form {
-            case let .approval(scopes):
-                let message = scopes.contains(.session) ? request.approvalDetails + "\n\n" + approvalOptions.sessionDescription(for: request) : request.approvalDetails
+            switch request.form {
+            case let .approval(scopes, details):
+                let message = scopes.contains(.session) ? details + "\n\n" + approvalOptions.sessionDescription(for: request) : details
                 return ["message": .string(message), "requestedSchema": approvalOptions.schema(for: scopes)]
-            case let .input(fields): schema = fields
+            case let .input(schema): return ["message": .string(content), "requestedSchema": schema]
+            case let .questions(form): return form.presentation(options: approvalOptions)
             }
-            multipleQuestions = request.method == .userInput && request.params["questions"].elements.count > 1
         case let .message(questions, _):
-            schema = questions.schema
-            multipleQuestions = questions.questions.count > 1
+            return questions.form.presentation(excluding: answered, options: approvalOptions)
         }
-        // 多题表单的题目已分别显示在对应的输入框上方
-        return ["message": .string(multipleQuestions ? "" : content), "requestedSchema": schema]
     }
 }
 
@@ -106,6 +113,7 @@ nonisolated struct BridgePendingRequests {
     }
 
     mutating func insert(_ request: BridgePendingRequest) -> Bool {
+        // 异步提问可能留到轮次结束后再答, 与需要即时响应的 RPC 分开计数
         let sameKind = open.values.filter { $0.isMessageQuestion == request.isMessageQuestion }
         guard sameKind.count < Self.limit else { return false }
         open[request.id] = request
@@ -121,8 +129,17 @@ nonisolated struct BridgePendingRequests {
         open[id]?.submissionUncertain = true
     }
 
-    mutating func close(_ id: String) {
-        open[id] = nil
+    mutating func setPresentation(_ presentation: Task<BridgeJSON, Error>?, id: UUID, for requestID: String) {
+        open[requestID]?.presentations[id] = presentation
+    }
+
+    @discardableResult
+    mutating func close(_ id: String) -> BridgePendingRequest? {
+        guard let request = open.removeValue(forKey: id) else { return nil }
+        for presentation in request.presentations.values {
+            presentation.cancel()
+        }
+        return request
     }
 
     func question(task: String, item: String) -> BridgePendingRequest? {
@@ -134,7 +151,7 @@ nonisolated struct BridgePendingRequests {
             guard case let .rpc(rpc) = $0.source else { return false }
             return $0.task == task && rpc.id == id
         }) else { return nil }
-        return open.removeValue(forKey: match.id)
+        return close(match.id)
     }
 
     mutating func moveQuestions(task: String, from: String, to: String) {
@@ -143,19 +160,27 @@ nonisolated struct BridgePendingRequests {
         }
     }
 
-    mutating func discardQuestionsOutsideLatestTurn(task: String, turn: String?) {
-        open = open.filter { _, request in request.task != task || request.turn == turn || !request.isMessageQuestion }
-    }
-
-    mutating func endTurn(_ key: BridgeTurnKey, status: BridgeTurnStatus) {
-        files[key] = nil
-        open = open.filter { _, request in
-            request.task != key.task || request.turn != key.turn || (request.isMessageQuestion && status == .completed)
+    mutating func closeFinishedRequests(for task: BridgeTaskRecord) -> [BridgePendingRequest] {
+        files = files.filter { key, _ in
+            key.task != task.id || (key.turn == task.latestTurnID && task.status.isActive)
         }
+        let closed = open.values.filter { request in
+            guard request.task == task.id else { return false }
+            if request.turn != task.latestTurnID {
+                return true
+            }
+            return task.status.isTerminal && !(request.isMessageQuestion && task.status == .completed)
+        }
+        for request in closed {
+            close(request.id)
+        }
+        return closed
     }
 
     mutating func disconnect() {
-        open.removeAll()
+        for id in open.keys {
+            close(id)
+        }
         files.removeAll()
     }
 
@@ -165,7 +190,9 @@ nonisolated struct BridgePendingRequests {
 
     mutating func removeRequests(for tasks: Set<String>) -> [BridgePendingRequest] {
         let declined = open.values.filter { tasks.contains($0.task) && !$0.isMessageQuestion }
-        open = open.filter { !tasks.contains($0.value.task) }
+        for request in open.values where tasks.contains(request.task) {
+            close(request.id)
+        }
         files = files.filter { !tasks.contains($0.key.task) }
         return declined
     }
@@ -185,5 +212,32 @@ nonisolated struct BridgePendingRequests {
 
     func changedPaths(item: String?, in key: BridgeTurnKey) -> [String]? {
         item.flatMap { files[key]?[$0] }
+    }
+}
+
+extension BridgeRuntime {
+    func presentWhilePending(
+        _ form: BridgeJSON, task: String, requestID: String, configurationID: UUID,
+        using presentForm: @escaping @Sendable (BridgeJSON) async throws -> BridgeJSON
+    ) async throws -> BridgeJSON {
+        try Task.checkCancellation()
+        _ = try requests.pending(task: task, id: requestID)
+        let id = UUID()
+        let presentation = Task {
+            try Task.checkCancellation()
+            return try await presentForm(form)
+        }
+        requests.setPresentation(presentation, id: id, for: requestID)
+        defer { requests.setPresentation(nil, id: id, for: requestID) }
+        let result = await withTaskCancellationHandler {
+            await presentation.result
+        } onCancel: { presentation.cancel() }
+        // 工具取消时保持静默, 其他客户端完成请求时向仍在等待的调用报告关闭
+        try Task.checkCancellation()
+        if presentation.isCancelled {
+            _ = try requireTask(task, configurationID: configurationID)
+            throw BridgeFailure("request_closed")
+        }
+        return try result.get()
     }
 }

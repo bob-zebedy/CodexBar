@@ -142,8 +142,7 @@ final class ScreenFrameReportingView: NSView {
     }
 
     func scheduleReport() {
-        // updateNSView 每次 SwiftUI 重渲染都会调到这里
-        // 合并掉重复的待执行 report, 至多保留一个
+        // SwiftUI 可能连续调用 updateNSView, 同一轮只安排一次坐标上报
         guard !reportScheduled else {
             return
         }

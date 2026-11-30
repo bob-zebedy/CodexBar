@@ -1,6 +1,6 @@
 import Foundation
 
-/// 将协议事件映射为既有业务阶段, 快照核对与实时统计分别处理
+/// 实时通知更新任务状态, 线程快照补齐缺失信息, 历史执行项用于统计
 nonisolated struct AppServerActivityReducer {
     var threads: [String: ActivityThread] = [:]
     var states: [ActivityTurnReference: TurnLifecycleState] = [:]
@@ -157,6 +157,8 @@ nonisolated struct AppServerActivityReducer {
         state.parentThreadID = state.parentThreadID ?? threads[threadID]?.parentThreadID
         states[key] = state
     }
+
+    // MARK: - 实时事件
 
     mutating func consume(_ notification: ActivityInput, now: Date) -> [ActivityDataRecord] {
         let category = notification.kind.category
@@ -343,6 +345,8 @@ nonisolated struct AppServerActivityReducer {
         return [notification.kind.rawValue, item, callback].joined(separator: ":")
     }
 
+    // MARK: - 执行项与历史事件
+
     private mutating func itemEvents(_ item: ActivityItem, method: ActivityInput.Kind, threadID: String, turnID: String, at date: Date) -> [ActivityDataRecord] {
         recordSubagentContext(item, threadID: threadID, turnID: turnID)
         progress(threadID, turnID, at: date)
@@ -429,6 +433,8 @@ nonisolated struct AppServerActivityReducer {
             return nil
         }
     }
+
+    // MARK: - 轮次状态与归属
 
     private mutating func updateTurn(_ turn: ActivityTurn, threadID: String, now: Date, historical: Bool) {
         let start = turn.startedAt

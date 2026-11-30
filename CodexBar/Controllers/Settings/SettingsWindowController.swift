@@ -181,6 +181,8 @@ final class SettingsWindowController: HostingWindowController {
         keepAliveController.refresh()
     }
 
+    // MARK: - 子选项面板的创建
+
     private func optionsPanelController(
         _ panel: SettingsOptionsPanel
     ) -> SettingsOptionsPanelController {
@@ -284,6 +286,8 @@ final class SettingsWindowController: HostingWindowController {
         )
     }
 
+    // MARK: - 窗口组焦点与收起
+
     private func isInSettingsWindowGroup(_ window: NSWindow?) -> Bool {
         guard let window else {
             return false
@@ -379,6 +383,8 @@ final class SettingsWindowController: HostingWindowController {
             }
         }
     }
+
+    // MARK: - 设置窗口尺寸
 
     private func resizeContentHeight(_ height: CGFloat) {
         guard height.isFinite, height > 0 else {

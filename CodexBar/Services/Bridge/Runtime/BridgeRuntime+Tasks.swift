@@ -1,39 +1,47 @@
 import Foundation
 
 extension BridgeRuntime {
-    func resolveProject(_ input: String) throws -> String {
-        guard input.hasPrefix("/"), !input.utf8.contains(0) else { throw BridgeFailure("project_required", "Pass the absolute path to the project directory.") }
+    func resolveWorkspace(_ input: String) throws -> String {
+        guard input.hasPrefix("/"), !input.utf8.contains(0) else { throw BridgeFailure("workspace_required", "Pass the absolute path to the workspace directory.") }
         let path = CodexPaths.canonicalPath(input)
         guard (try? URL(fileURLWithPath: path).resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else {
-            throw BridgeFailure("project_required", "Pass an existing project directory.")
+            throw BridgeFailure("workspace_required", "Pass an existing workspace directory.")
         }
         return path
     }
 
     func attach(_ record: BridgeTaskRecord) throws {
+        guard !deletedThreads.contains(record.id) else { throw BridgeFailure("task_not_found") }
         if connection == nil || subscriptions[record.id]?.isTrackingTask != true {
             try restore(record)
         }
     }
 
     func restoreForObservation(_ record: BridgeTaskRecord) throws {
+        guard !deletedThreads.contains(record.id) else { return }
+        var current = record
+        if record.status == .unknown {
+            try refreshLatestTurnStatus(for: record.id)
+            guard let active = activeTasks[record.id] else { return }
+            current = active
+        }
         do {
-            try attach(record)
-        } catch let failure as BridgeFailure where ["project_changed", "project_required"].contains(failure.code) {
+            try attach(current)
+        } catch let failure as BridgeFailure where ["workspace_changed", "workspace_required"].contains(failure.code) {
             try refreshLatestTurnStatus(for: record.id)
         }
     }
 
     func restore(_ record: BridgeTaskRecord) throws {
         let configuration = try requireConfiguration(record.configurationID)
-        guard try resolveProject(record.project) == record.project else { throw BridgeFailure("project_changed") }
-        var params = try configuration.permissions.threadOptions(project: record.project, bridgeDirectory: directory)
+        guard try resolveWorkspace(record.workspace) == record.workspace else { throw BridgeFailure("workspace_changed") }
+        var params = try configuration.permissions.threadOptions(workspace: record.workspace, bridgeDirectory: directory)
         params["threadId"] = .string(record.id)
         params["excludeTurns"] = .bool(true)
         let result = try call("thread/resume", .object(params))
         guard result["thread"]["id"].text == record.id else { throw BridgeFailure("invalid_thread") }
-        // 已加载线程可能忽略恢复参数, 在下一轮开始前重新加载并验证
-        let policyMatches = (try? configuration.permissions.validate(result, project: record.project)) != nil
+        // 已加载的线程可能沿用旧权限, 下一轮开始前需要核对实际生效的权限
+        let policyMatches = (try? configuration.permissions.validate(result, workspace: record.workspace)) != nil
         try refreshLatestTurnStatus(for: record.id)
         try applyActiveFlags(result["thread"]["status"], to: record.id)
         subscriptions[record.id] = policyMatches ? .verified(configuration.permissions) : .unverified
@@ -41,25 +49,35 @@ extension BridgeRuntime {
 
     private func prepareNextTurn(_ task: BridgeTaskRecord) throws {
         let permissions = try requireConfiguration(task.configurationID).permissions
-        guard subscriptions[task.id] != .verified(permissions) else { return }
+        guard subscriptions[task.id]?.hasVerifiedPolicy(permissions) != true else { return }
         _ = try call("thread/unsubscribe", ["threadId": .string(task.id)])
         subscriptions[task.id] = nil
         try restore(task)
-        guard subscriptions[task.id] == .verified(permissions) else {
+        guard subscriptions[task.id]?.hasVerifiedPolicy(permissions) == true else {
             throw BridgeFailure("policy_mismatch", "Codex has not applied the updated permissions to this thread. Start a new task to use them.")
         }
         guard try taskRecord(for: task.id)?.status.isActive != true else { throw BridgeFailure("turn_active") }
     }
 
-    func refreshLatestTurnStatus(for taskID: String) throws {
-        if let turn = try readTurn(in: taskID), let latestTurnID = turn["id"].text {
-            if let previous = try taskRecord(for: taskID), let old = previous.latestTurnID, old != latestTurnID,
-               previous.status == .completed, try store.hasUnconfirmedQuestionReply(for: previous) {
-                try ensureQuestionsRecovered(previous, turn: old)
-                guard try taskRecord(for: taskID)?.latestTurnID == latestTurnID else { throw BridgeFailure("outcome_unknown", taskID) }
+    // MARK: - 轮次核对
+
+    func refreshLatestTurnStatus(for taskID: String, startedTurn: String? = nil) throws {
+        guard let turn = try readTurn(in: taskID), let latest = turn["id"].text, startedTurn == nil || startedTurn == latest else { return }
+        if let previous = try taskRecord(for: taskID), let old = previous.latestTurnID, old != latest,
+           previous.status == .completed, try store.hasUnconfirmedQuestionReply(for: previous) {
+            try ensureQuestionsRecovered(previous, turn: old)
+            let reconciled = try taskRecord(for: taskID)?.latestTurnID
+            guard reconciled != old else {
+                if startedTurn != nil {
+                    return
+                }
+                throw BridgeFailure("outcome_unknown", taskID)
             }
-            try setStatus(BridgeTurnStatus(upstream: turn["status"]), taskID: taskID, turnID: latestTurnID)
+            if startedTurn == reconciled {
+                return
+            }
         }
+        try setStatus(startedTurn == nil ? BridgeTurnStatus(upstream: turn["status"]) : .running, taskID: taskID, turnID: latest)
     }
 
     func turnDetails(for turn: String, in record: BridgeTaskRecord) throws -> (status: BridgeTurnStatus, entry: BridgeJSON?) {
@@ -74,40 +92,65 @@ extension BridgeRuntime {
         case latest, matching(String), following(String)
     }
 
-    func readTurn(in thread: String, _ lookup: TurnLookup = .latest) throws -> BridgeJSON? {
+    struct TurnHistoryReadError: LocalizedError {
+        let underlying: any Error
+        var errorDescription: String? {
+            underlying.localizedDescription
+        }
+    }
+
+    static var historyReadBudget: AppServerRequestBudget {
         let deadline = Date().addingTimeInterval(5)
-        let budget = AppServerRequestBudget.current?.constrained(to: deadline) ?? AppServerRequestBudget(deadline: deadline)
-        return try AppServerRequestBudget.$current.withValue(budget) {
-            let limit = if case .latest = lookup {
-                1
-            } else {
-                100
-            }
-            var newer: BridgeJSON?
-            var params: [String: BridgeJSON] = ["threadId": .string(thread), "limit": .integer(limit), "sortDirection": "desc", "itemsView": "notLoaded"]
-            var visited = Set<String>()
-            repeat {
+        return AppServerRequestBudget.current?.constrained(to: deadline) ?? AppServerRequestBudget(deadline: deadline)
+    }
+
+    func readTurn(in thread: String, _ lookup: TurnLookup = .latest) throws -> BridgeJSON? {
+        let budget = Self.historyReadBudget
+        do {
+            return try AppServerRequestBudget.$current.withValue(budget) {
                 try budget.check()
-                let page = try call("thread/turns/list", .object(params))
-                let turns = page["data"].elements
-                switch lookup {
-                case .latest: return turns.first
-                case let .matching(id):
-                    if let match = turns.first(where: { $0["id"].text == id }) {
-                        return match
-                    }
-                case let .following(id):
-                    for entry in turns {
-                        if entry["id"].text == id {
-                            return newer
-                        }
-                        newer = entry
-                    }
+                let reader = try connect(.history)
+                defer { reader.close() }
+                let limit = if case .latest = lookup {
+                    1
+                } else {
+                    100
                 }
-                guard let next = page["nextCursor"].text else { return nil }
-                guard visited.insert(next).inserted else { throw BridgeFailure("invalid_history_cursor") }
-                params["cursor"] = .string(next)
-            } while true
+                var newer: BridgeJSON?
+                var params: [String: BridgeJSON] = ["threadId": .string(thread), "limit": .integer(limit), "sortDirection": "desc", "itemsView": "notLoaded"]
+                var visited = Set<String>()
+                repeat {
+                    try budget.check()
+                    let page = try reader.call("thread/turns/list", .object(params))
+                    try budget.check()
+                    let turns = page["data"].elements
+                    switch lookup {
+                    case .latest: return turns.first
+                    case let .matching(id):
+                        if let match = turns.first(where: { $0["id"].text == id }) {
+                            return match
+                        }
+                    case let .following(id):
+                        for entry in turns {
+                            if entry["id"].text == id {
+                                return newer
+                            }
+                            newer = entry
+                        }
+                    }
+                    guard let next = page["nextCursor"].text else { return nil }
+                    guard visited.insert(next).inserted else { throw BridgeFailure("invalid_history_cursor") }
+                    params["cursor"] = .string(next)
+                } while true
+            }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let AppServerError.serverError(error) {
+            throw BridgeFailure(upstreamError: error, method: "thread/turns/list")
+        } catch let failure as BridgeFailure {
+            throw failure
+        } catch {
+            throw TurnHistoryReadError(underlying: error)
         }
     }
 
@@ -118,19 +161,34 @@ extension BridgeRuntime {
         try setStatus(waiting ? .waiting : .running, taskID: id, turnID: turn)
     }
 
-    func setStatus(_ status: BridgeTurnStatus, taskID: String, turnID: String) throws {
+    func setStatus(_ status: BridgeTurnStatus, taskID: String, turnID: String, beforeUpdatingTurn: () throws -> Void = {}) throws {
         guard var task = try taskRecord(for: taskID), task.latestTurnID != turnID || task.status != status else { return }
-        task.latestTurnID = turnID
-        task.status = status
-        task.updated = Date()
-        try store.updateTask(task)
+        let advanced = task.latestTurnID != turnID || (task.status.isActive && status.isTerminal)
+        task.updateTurn(turnID, status: status)
+        let store = try store
+        try store.db.transaction {
+            try beforeUpdatingTurn()
+            try store.updateTask(task)
+            if advanced {
+                try store.finishUnconfirmedClientReplies(for: task)
+            }
+        }
         rememberStatus(task)
     }
 
-    private func rememberStatus(_ task: BridgeTaskRecord) {
+    func rememberStatus(_ task: BridgeTaskRecord) {
         activeTasks[task.id] = task.status.isActive ? task : nil
-        requests.discardQuestionsOutsideLatestTurn(task: task.id, turn: task.latestTurnID)
+        for request in requests.closeFinishedRequests(for: task) {
+            append(task: task.id, turn: request.turn, event: ["type": "request_closed", "requestId": .string(request.id)])
+        }
+        if task.status.isTerminal {
+            for (id, waiter) in waiters where waiter.task == task.id && waiter.turn == task.latestTurnID {
+                wake(id)
+            }
+        }
     }
+
+    // MARK: - 输入投递与回执
 
     private enum InputMode {
         case first
@@ -163,11 +221,11 @@ extension BridgeRuntime {
 
     func submit(_ submission: BridgeSubmission, configuration: BridgeConfiguration) throws -> BridgeJSON {
         let tool: BridgeTool = switch submission.target {
-        case .project: .start
+        case .workspace: .start
         case .task: .reply
         }
         let key = BridgeOperationKey(configurationID: configuration.id, tool: tool, id: "client/" + submission.operationID)
-        let fingerprint = BridgeStore.digest(submission.arguments)
+        let fingerprint = submission.argumentsDigest
         try pruneIfNeeded()
         let previous = try store.replay(key, digest: fingerprint)
         if case let .receipt(value) = previous {
@@ -177,16 +235,16 @@ extension BridgeRuntime {
         let id: String
         let mode: InputMode
         switch submission.target {
-        case let .project(path):
-            let project = try resolveProject(path)
+        case let .workspace(path):
+            let workspace = try resolveWorkspace(path)
             mode = .first
             if case let .firstTurnPending(createdThread) = previous {
                 let original = try requireTask(createdThread, configurationID: configuration.id)
-                guard original.project == project else { throw BridgeFailure("project_changed") }
+                guard original.workspace == workspace else { throw BridgeFailure("workspace_changed") }
                 try attach(original)
                 id = createdThread
             } else {
-                var options = try configuration.permissions.threadOptions(project: project, bridgeDirectory: directory)
+                var options = try configuration.permissions.threadOptions(workspace: workspace, bridgeDirectory: directory)
                 options["threadSource"] = "codexbar_bridge"
                 try open()
                 try Task.checkCancellation()
@@ -197,19 +255,19 @@ extension BridgeRuntime {
                 guard let created = response["thread"]["id"].text, !created.isEmpty else { throw BridgeFailure("outcome_unknown") }
                 id = created
                 BridgeLogPrivacy.shared.register(id)
-                let task = BridgeTaskRecord(id: id, configurationID: configuration.id, project: project, title: String(submission.message.prefix(64)))
+                let task = BridgeTaskRecord(id: id, configurationID: configuration.id, workspace: workspace, title: String(submission.message.prefix(64)))
                 do { try store.recordThread(task, for: key) } catch { throw BridgeFailure("outcome_unknown", id) }
-                try configuration.permissions.validate(response, project: project)
+                try configuration.permissions.validate(response, workspace: workspace)
                 subscriptions[id] = .verified(configuration.permissions)
             }
         case let .task(taskID, turn):
             let record = try requireTask(taskID, configurationID: configuration.id)
-            guard try resolveProject(record.project) == record.project else { throw BridgeFailure("project_changed") }
+            guard try resolveWorkspace(record.workspace) == record.workspace else { throw BridgeFailure("workspace_changed") }
             try attach(record)
             id = taskID
             mode = turn.map(InputMode.steer) ?? .followUp
         }
-        return try sendInput(id, message: submission.message, mode: mode, operation: key, digest: fingerprint)
+        return try sendInput(id, mode: mode, operation: key) { (submission.message, fingerprint) }
     }
 
     private func deliver(_ method: String, _ params: BridgeJSON, key: BridgeOperationKey, task: String?, question: Bool = false) throws -> BridgeJSON {
@@ -237,7 +295,7 @@ extension BridgeRuntime {
         if let target = mode.target {
             guard current.latestTurnID == target, current.status.isActive else { throw BridgeFailure("turn_changed") }
             let permissions = try requireConfiguration(current.configurationID).permissions
-            guard subscriptions[id] == .verified(permissions) else { throw BridgeFailure("policy_mismatch") }
+            guard subscriptions[id]?.hasVerifiedPolicy(permissions) == true else { throw BridgeFailure("policy_mismatch") }
         } else {
             if case .first = mode, current.latestTurnID != nil {
                 throw BridgeFailure("turn_changed")
@@ -250,21 +308,21 @@ extension BridgeRuntime {
             try prepareNextTurn(current)
             if let question = mode.question {
                 guard try taskRecord(for: id)?.latestTurnID == question.turn else { throw BridgeFailure("turn_changed") }
-                _ = try pending(task: id, id: question.id, configurationID: current.configurationID)
             }
         }
         return current
     }
 
-    private func sendInput(_ id: String, message: String, mode: InputMode, operation: BridgeOperationKey, digest: Data) throws -> BridgeJSON {
+    private func sendInput(_ id: String, mode: InputMode, operation: BridgeOperationKey, input: () throws -> (message: String, digest: Data)) throws -> BridgeJSON {
         var current = try prepareInput(id, mode: mode)
+        let (message, digest) = try input()
         var params: [String: BridgeJSON] = ["threadId": .string(id), "input": [["type": "text", "text": .string(message), "text_elements": []]]]
         let target = mode.target
         if let target {
             params["expectedTurnId"] = .string(target)
         }
         let question = mode.question
-        // 只读检查通过后才预留投递标识, 一旦预留就要等这次请求返回
+        // 发送前先处理取消, 预留操作标识后要等上游回执, 否则重试时无法判断是否已经送达
         try open()
         try Task.checkCancellation()
         if case .first = mode {
@@ -284,9 +342,7 @@ extension BridgeRuntime {
             guard let started = response["turn"]["id"].text, !started.isEmpty else { throw BridgeFailure("outcome_unknown", id) }
             turn = started
             cursorPosition = 0
-            current.latestTurnID = turn
-            current.status = BridgeTurnStatus(upstream: response["turn"]["status"])
-            current.updated = Date()
+            current.updateTurn(turn, status: BridgeTurnStatus(upstream: response["turn"]["status"]))
             updatedTask = current
         }
         let buffer = ensureBuffer(turn, task: id)
@@ -324,6 +380,8 @@ extension BridgeRuntime {
         }
     }
 
+    // MARK: - 表单答复
+
     private func pending(task taskID: String, id: String, configurationID: UUID) throws -> BridgePendingRequest {
         _ = try requireTask(taskID, configurationID: configurationID)
         let request = try requests.pending(task: taskID, id: id)
@@ -349,49 +407,71 @@ extension BridgeRuntime {
         guard let presentForm, let form = first.form(approvalOptions: approvalOptions) else {
             throw try BridgeFailure("client_form_required", Self.formRequiredMessage(canInterrupt: taskRecord(for: task)?.status.isActive == true))
         }
-        let response = try await presentForm(form)
+        var response = try await presentWhilePending(form, task: task, requestID: id, configurationID: configurationID, using: presentForm)
         try Task.checkCancellation()
-        // 表单打开期间任务可能已经换轮或被撤权, 回写前重新确认归属和请求
-        let request = try pending(task: task, id: id, configurationID: configurationID)
+        // 每次填表期间, 客户端可能被撤权, 请求也可能已关闭或被其他客户端回答
+        var request = try pending(task: task, id: id, configurationID: configurationID)
+        var customText = BridgeJSON.null
+        if response["action"] == "accept", let questions = request.questions,
+           let textForm = try questions.customTextForm(for: response["content"], excluding: request.answered, options: approvalOptions) {
+            let followUp = try await presentWhilePending(textForm, task: task, requestID: id, configurationID: configurationID, using: presentForm)
+            try Task.checkCancellation()
+            request = try pending(task: task, id: id, configurationID: configurationID)
+            if followUp["action"] == "accept" {
+                customText = followUp["content"]
+            } else {
+                response = followUp
+            }
+        }
         let requestID = BridgeJSON.string(request.id)
         guard case let .message(questions, origin) = request.source else {
             if try request.disallowsApproval(under: requireConfiguration(configurationID).permissions) {
                 try resolve(request, response: ["action": "decline"])
                 throw BridgeFailure("request_closed")
             }
-            try resolve(request, response: response)
+            try resolve(request, response: response, customText: customText)
             return ["status": "submitted", "requestId": requestID]
         }
-        guard let message = try questions.reply(response) else {
+        switch response["action"] {
+        case "decline", "cancel":
             try store.markQuestionClosed(task: task, item: questions.itemID, turn: request.turn)
             requests.close(request.id)
             append(task: request.task, turn: request.turn, event: ["type": "request_closed", "requestId": requestID])
             return ["status": "dismissed", "requestId": requestID]
+        case "accept": break
+        default: throw BridgeFailure("invalid_form_response")
         }
         let key = try BridgeOperationKey.question(configurationID, task: task, origin: origin, item: questions.itemID)
-        let receipt = try submitQuestionReply(message, request: request, key: key)
+        let receipt = try submitQuestionReply(response["content"], customText: customText, questions: questions, request: request, key: key)
         requests.close(request.id)
         append(task: task, turn: request.turn, event: ["type": "response_submitted", "requestId": requestID])
         return ["status": "submitted", "requestId": requestID, "taskId": receipt["taskId"], "turnId": receipt["turnId"], "cursor": receipt["cursor"]]
     }
 
-    private func submitQuestionReply(_ message: String, request: BridgePendingRequest, key: BridgeOperationKey) throws -> BridgeJSON {
+    private func submitQuestionReply(_ content: BridgeJSON, customText: BridgeJSON, questions: BridgeAsyncQuestions, request: BridgePendingRequest, key: BridgeOperationKey) throws -> BridgeJSON {
         let task = request.task
         guard let original = try taskRecord(for: task), original.latestTurnID == request.turn else { throw BridgeFailure("turn_changed") }
-        guard try resolveProject(original.project) == original.project else { throw BridgeFailure("project_changed") }
+        guard try resolveWorkspace(original.workspace) == original.workspace else { throw BridgeFailure("workspace_changed") }
         try attach(original)
         guard let current = try taskRecord(for: task), current.latestTurnID == request.turn else { throw BridgeFailure("turn_changed") }
 
-        let digest = BridgeStore.digest(Data(message.utf8))
+        func send(startsTurn: Bool) throws -> BridgeJSON {
+            try sendInput(task, mode: .answer(request, startsTurn: startsTurn), operation: key) {
+                // 发送前的历史补读可能发现其他客户端刚刚答过的题
+                let latest = try pending(task: task, id: request.id, configurationID: key.configurationID)
+                let message = try questions.reply(to: content, customText: customText, excluding: latest.answered)
+                return (message, BridgeStore.digest(Data(message.utf8)))
+            }
+        }
         do {
             if current.status.isActive {
                 do {
-                    return try sendInput(task, message: message, mode: .answer(request, startsTurn: false), operation: key, digest: digest)
+                    return try send(startsTurn: false)
                 } catch let failure as BridgeFailure where failure.code == "codex_rejected" {
                     // 上游明确拒绝后才检查原轮次是否结束
                 }
             }
-            return try sendInput(task, message: message, mode: .answer(request, startsTurn: true), operation: key, digest: digest)
+            return try send(startsTurn: true)
         } catch let failure as BridgeFailure where failure.code == "outcome_unknown" {
             _ = ensureBuffer(request.turn, task: task)
             requests.markSubmissionUncertain(request.id)
@@ -400,18 +480,18 @@ extension BridgeRuntime {
         }
     }
 
-    func resolve(_ request: BridgePendingRequest, response: BridgeJSON) throws {
+    func resolve(_ request: BridgePendingRequest, response: BridgeJSON, customText: BridgeJSON = .null) throws {
         guard case let .rpc(rpc) = request.source else { throw BridgeFailure("request_closed") }
-        try sendRPCResponse(rpc.answer(response), to: rpc)
+        try sendRPCResponse(rpc.answer(response, customText: customText), to: rpc.method, id: rpc.id)
         requests.close(request.id)
         append(task: request.task, turn: request.turn, event: ["type": "response_submitted", "requestId": .string(request.id)])
     }
 
-    func sendRPCResponse(_ result: BridgeJSON, to rpc: BridgeRPCRequest) throws {
+    func sendRPCResponse(_ result: BridgeJSON, to method: BridgeRPCRequest.Method, id: BridgeJSON) throws {
         guard let connection else { throw BridgeFailure("request_closed") }
         do {
             try AppServerRequestBudget.$finishesCurrentExchange.withValue(true) {
-                try connection.answer(rpc.method, id: rpc.id, result: result)
+                try connection.answer(method, id: id, result: result)
             }
         } catch {
             disconnect()

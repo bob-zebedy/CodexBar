@@ -24,7 +24,6 @@ final nonisolated class AppServerSession {
     private let logStorage: AppServerLogStore?
     private let socketPath: String
     private let connectionName: String
-    private var bridgeLogStream = BridgeLogPayload.Stream()
     private var isBridgeConnection: Bool {
         connectionName == BridgeControlConnection.connectionName
     }
@@ -110,8 +109,8 @@ final nonisolated class AppServerSession {
         }
     }
 
-    /// 按服务端 userAgent 校验当前连接的实际版本, 安装版本不能代替运行中的服务版本
-    /// 版本缺失或无法解析时也拒绝完成握手, 防止绕过最低版本要求
+    /// 最低版本以握手返回的 userAgent 为准, 本机安装的 CLI 可能是另一个版本
+    /// 服务端未提供可解析的版本号时, 握手失败
     @discardableResult
     func initialize(clientName: String, minimumVersion: String, timeout: TimeInterval = 10, title: String? = nil) throws -> String {
         var clientInfo = ["name": clientName, "version": Bundle.main.shortVersionString.flatMap { $0.isEmpty ? nil : $0 } ?? "1.0.0"]
@@ -140,6 +139,8 @@ final nonisolated class AppServerSession {
         try notify("initialized")
         return version
     }
+
+    // MARK: - RPC 请求与推送
 
     func request<Response: Decodable>(_ method: String, params: [String: Any]? = nil, timeout: TimeInterval = 10) throws -> Response {
         try AppServerRequestBudget.checkCurrent()
@@ -213,7 +214,7 @@ final nonisolated class AppServerSession {
         }
     }
 
-    /// 账户和活动连接共用帧协议与请求日志, 业务解码由调用方负责
+    /// 等待响应时可能先收到推送, 需要保留通知的连接会按到达顺序将它们入队
     private func exchange(_ payload: Data, id: Int, method: String, threadID: String?, timeout: TimeInterval) throws -> [String: Any] {
         try AppServerRequestBudget.checkCurrent()
         let deadline = ContinuousClock.now.advanced(by: .seconds(timeout))
@@ -274,6 +275,8 @@ final nonisolated class AppServerSession {
             throw error
         }
     }
+
+    // MARK: - WebSocket 握手与帧
 
     private func handshake(path: StaticString) throws {
         let key = Data((0 ..< 16).map { _ in UInt8.random(in: .min ... .max) }).base64EncodedString()
@@ -385,14 +388,21 @@ final nonisolated class AppServerSession {
                     accountChange = change.merging(accountChange)
                 }
                 recordIncoming(&incoming, matchingResponseID: matchingResponseID)
+                // 畸形响应也不能进入通知队列, 活动读取器只消费带方法名的事件
+                if let object = try? incoming.parsedObject.get(), object["method"] == nil,
+                   object["result"] != nil || object["error"] != nil, AppServerRPC.isBoolean(object["id"]) {
+                    return nil
+                }
                 return incoming
             }
             fragmented = true
         }
     }
 
+    // MARK: - 消息识别与日志
+
     private static func isResponse(_ object: [String: Any]?, to id: Int) -> Bool {
-        object?["id"] as? Int == id && (object?["result"] != nil || object?["error"] != nil)
+        AppServerRPC.integer(object?["id"]) == id && (object?["result"] != nil || object?["error"] != nil)
     }
 
     /// 在完整消息首次读取时记录, 队列取出和业务消费不重复写日志
@@ -402,25 +412,26 @@ final nonisolated class AppServerSession {
         if let matchingResponseID, Self.isResponse(object, to: matchingResponseID) {
             return
         }
-        let method = object?["method"] as? String ?? "app-server/message"
-        let text: String
-        if isBridgeConnection {
-            text = bridgeLogStream.text(message.data, method: method, params: object?["params"] as? [String: Any])
-        } else {
-            guard !BridgeLogPrivacy.shared.trackThreadsAndCheckRedaction(object), Self.shouldRecordIncoming(object) else { return }
-            text = framePayload(message.data)
+        if !isBridgeConnection, BridgeLogPrivacy.shared.trackThreadsAndCheckRedaction(object) {
+            return
         }
-        logStorage.recordReceived(method: method, payload: text, connection: connectionName)
+        guard shouldRecordIncoming(object) else { return }
+        let method = object?["method"] as? String ?? "app-server/message"
+        logStorage.recordReceived(method: method, payload: logPayload(message.data, method: method), connection: connectionName)
     }
 
-    /// 推送只记录已使用的账户和活动事件, 跳过高频 delta, 保留错误和异常协议消息
-    /// 此判断不参与消息路由, 被过滤的消息仍交给业务消费
-    private static func shouldRecordIncoming(_ object: [String: Any]?) -> Bool {
+    /// Bridge 日志略过回答的文本分片, 其他连接按方法筛选活动和诊断消息
+    /// 这里仅决定是否写日志, 消息是否入队由连接用途决定
+    private func shouldRecordIncoming(_ object: [String: Any]?) -> Bool {
         guard let object, let method = object["method"] as? String else { return true }
+        let kind = AppServerActivityProtocol.kind(for: method)
+        if isBridgeConnection {
+            return object["id"] != nil || kind != .replyProgress
+        }
         if method == "error" || method == "warning" || method == "thread/tokenUsage/updated" || AccountChange(method: method) != nil {
             return true
         }
-        switch AppServerActivityProtocol.kind(for: method).category {
+        switch kind.category {
         case .progress, .ignored: return false
         case .state, .presentation: break
         }
@@ -462,6 +473,8 @@ final nonisolated class AppServerSession {
     private func framePayload(_ data: Data) -> String {
         String(data: data, encoding: .utf8) ?? "base64:" + data.base64EncodedString()
     }
+
+    // MARK: - 套接字读写
 
     private func ready(_ events: Int16, before deadline: ContinuousClock.Instant) throws -> Bool {
         try AppServerRequestBudget.checkCurrent()
