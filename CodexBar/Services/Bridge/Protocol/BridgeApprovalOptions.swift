@@ -15,7 +15,7 @@ nonisolated struct BridgeApprovalOptions {
     }
 
     var otherAnswerTitle: String {
-        usesChinese ? "其他（填写自己的答案）" : "Other (enter your own answer)"
+        usesChinese ? "其他" : "Other"
     }
 
     func schema(for scopes: [Scope]) -> BridgeJSON {

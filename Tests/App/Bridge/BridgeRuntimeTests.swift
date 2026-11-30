@@ -1047,7 +1047,8 @@ struct BridgeRuntimeTests {
         }
     }
 
-    @Test func structuredQuestionRetainsChoicesAndAllowsCustomText() throws {
+    @Test(arguments: [("zh-CN", "其他"), ("en-US", "Other")])
+    func structuredQuestionRetainsChoicesAndAllowsCustomText(locale: String, otherTitle: String) throws {
         let question: BridgeJSON = [
             "id": "file", "question": "Which file?", "isOther": .bool(true),
             "options": [["label": "README", "description": "Project overview"], ["label": "__codexbar_other__"]]
@@ -1055,12 +1056,13 @@ struct BridgeRuntimeTests {
         let reason: BridgeJSON = ["id": "why", "question": "Why?"]
         let rpc = try #require(BridgeRPCRequest(id: .integer(1), method: .userInput, params: ["questions": [question, reason]], permissions: .init(), changedPaths: nil))
         let pending = BridgePendingRequest(id: "r", source: .rpc(rpc), task: "t", turn: "u")
-        let schema = try #require(pending.form(approvalOptions: .init(locale: "zh-CN")))["requestedSchema"]
+        let schema = try #require(pending.form(approvalOptions: .init(locale: locale)))["requestedSchema"]
         let choices = schema["properties"]["file"]["oneOf"].elements
         #expect(choices.first == ["const": "README", "title": "README — Project overview"])
         #expect(choices.count == 3 && choices[1]["const"] == "__codexbar_other__")
         let custom = try #require(choices.last)
-        #expect(custom["title"] == "其他（填写自己的答案）" && custom["const"] != choices[1]["const"])
+        #expect(custom["title"] == .string(otherTitle))
+        #expect(custom["const"] != choices[1]["const"])
         #expect(schema["required"] == ["file", "why"])
         let values: BridgeJSON = ["action": "accept", "content": ["file": custom["const"], "why": "reason"]]
         #expect(throws: BridgeFailure.self) { try rpc.answer(values, customText: ["file": ""]) }
