@@ -3,11 +3,13 @@ import Testing
 
 final nonisolated class BridgeFixture: BridgeUpstream, @unchecked Sendable {
     private let lostTurnResponseNumber: Int?
+    private let resumedStatus: BridgeJSON?
     private let beforeCall: @Sendable (String, BridgeJSON) throws -> Void
 
-    init(lostTurnResponseNumber: Int? = nil, beforeCall: @escaping @Sendable (String, BridgeJSON) throws -> Void = { _, _ in }) {
+    init(lostTurnResponseNumber: Int? = nil, resumedStatus: BridgeJSON? = nil, beforeCall: @escaping @Sendable (String, BridgeJSON) throws -> Void = { _, _ in }) {
         self.beforeCall = beforeCall
         self.lostTurnResponseNumber = lostTurnResponseNumber
+        self.resumedStatus = resumedStatus
     }
 
     private let lock = NSLock()
@@ -22,6 +24,7 @@ final nonisolated class BridgeFixture: BridgeUpstream, @unchecked Sendable {
     private var failures: [String: String] = [:]
     private var runningTurns: Set<String> = []
     private var unsubscribed: [String] = []
+    private var events: [BridgeJSON] = []
     var subscriptionsRemoved: [String] {
         lock.withLock { unsubscribed }
     }
@@ -38,6 +41,12 @@ final nonisolated class BridgeFixture: BridgeUpstream, @unchecked Sendable {
     }
 
     private var captured: BridgeJSON?
+    private var replyIDs: [BridgeJSON] = []
+
+    var answeredRPCIDs: [BridgeJSON] {
+        lock.withLock { replyIDs }
+    }
+
     var starts: Int {
         lock.withLock { count }
     }
@@ -57,14 +66,22 @@ final nonisolated class BridgeFixture: BridgeUpstream, @unchecked Sendable {
                 count += 1
                 return BridgeJSON.string("thread-\(count)")
             }
+            var thread = ["id": id]
+            if method == "thread/resume" {
+                thread["status"] = resumedStatus
+            }
             let profile = params["config"]["permissions.codexbar-bridge"]
             if params["sandbox"] == "danger-full-access" {
-                return ["thread": ["id": id], "approvalPolicy": params["approvalPolicy"], "approvalsReviewer": params["approvalsReviewer"], "cwd": params["cwd"], "sandbox": ["type": "dangerFullAccess"]]
+                thread["threadSource"] = params["threadSource"]
+                return [
+                    "thread": .object(thread), "approvalPolicy": params["approvalPolicy"],
+                    "approvalsReviewer": params["approvalsReviewer"], "cwd": params["cwd"], "sandbox": ["type": "dangerFullAccess"]
+                ]
             }
             let roots = profile["filesystem"].fields?.compactMap { key, value in key.hasPrefix("/") && value == "write" ? BridgeJSON.string(key) : nil } ?? []
             let sandbox: BridgeJSON = profile["filesystem"][":project_roots"] == "write" ? "workspaceWrite" : "readOnly"
             return [
-                "thread": ["id": id],
+                "thread": .object(thread),
                 "approvalPolicy": params["approvalPolicy"],
                 "approvalsReviewer": params["approvalsReviewer"],
                 "cwd": params["cwd"],
@@ -119,19 +136,27 @@ final nonisolated class BridgeFixture: BridgeUpstream, @unchecked Sendable {
         }
     }
 
-    func next() throws -> BridgeJSON? {
-        nil
+    func enqueue(_ event: BridgeJSON) {
+        lock.withLock { events.append(event) }
+    }
+
+    func pollEvent() throws -> BridgeJSON? {
+        lock.withLock { events.isEmpty ? nil : events.removeFirst() }
     }
 
     func answer(_: BridgeRPCRequest.Method, id: BridgeJSON, result: BridgeJSON) throws {
-        lock.withLock { captured = ["id": id, "result": result] }
+        lock.withLock {
+            replyIDs.append(id)
+            captured = ["id": id, "result": result]
+        }
     }
 
     func reject(_: String, id _: BridgeJSON) throws {
         throw BridgeFailure("unexpected_request")
     }
 
-    func close() {}
+    func close(waitForPeer _: Bool) {}
+    func closeImmediately() {}
 }
 
 extension TestPreferences {
@@ -141,7 +166,8 @@ extension TestPreferences {
 
     func makeBridgeRuntime(in directory: URL, connect: @escaping BridgeRuntime.Connector) throws -> BridgeRuntime {
         guard let defaults = UserDefaults(suiteName: suite) else { throw CocoaError(.fileReadUnknown) }
-        return BridgeRuntime(directory: directory, defaults: defaults, connect: connect)
+        let registry = BridgeInteractiveThreads(directory: directory.appendingPathComponent("InteractiveThreads"))
+        return BridgeRuntime(directory: directory, defaults: defaults, privacy: BridgeLogPrivacy(interactive: registry), connect: connect)
     }
 }
 
@@ -152,11 +178,11 @@ extension BridgeRuntime {
         return try #require(config["mcpServers"]["codex"]["env"]["CODEXBAR_BRIDGE_TOKEN"].text)
     }
 
-    func execute(_ tool: BridgeTool, args: BridgeJSON, configurationID: UUID) async throws -> BridgeJSON {
-        try await execute(tool.parse(args), configurationID: configurationID) { _ in throw BridgeFailure("unexpected_form") }
+    func execute(_ tool: BridgeTool, args: BridgeJSON, configurationID: UUID, modes: Set<BridgeElicitationMode> = [.form]) async throws -> BridgeJSON {
+        try await execute(tool.parse(args), configurationID: configurationID, modes: modes) { _ in throw BridgeFailure("unexpected_form") }
     }
 
     func respond(_ args: BridgeJSON, configurationID: UUID, response: BridgeJSON) async throws -> BridgeJSON {
-        try await execute(BridgeTool.respond.parse(args), configurationID: configurationID) { _ in response }
+        try await execute(BridgeTool.respond.parse(args), configurationID: configurationID, modes: [.form]) { _ in response }
     }
 }

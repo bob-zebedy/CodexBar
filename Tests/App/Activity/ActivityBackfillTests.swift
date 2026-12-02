@@ -184,6 +184,59 @@ struct ActivityBackfillTests {
         #expect(try await logs.page().entries.contains { $0.method == "activity/backfill" && $0.status == .failure })
     }
 
+    @Test(arguments: [false, true])
+    func backfillFailureUsesTheSameThreadPrivacyAsTheRPCResponse(privateThread: Bool) async throws {
+        let directory = try TestDirectory()
+        defer { try? directory.remove() }
+        let registry = BridgeInteractiveThreads(directory: directory.url.appendingPathComponent("markers"))
+        try registry.prepare()
+        if privateThread {
+            try registry.record("main")
+        }
+        let logs = AppServerLogStore(directoryURL: directory.url.appendingPathComponent("Logs"), privacy: BridgeLogPrivacy(interactive: registry))
+        defer { await #expect(throws: Never.self) { try await logs.close() } }
+        let diagnostic = "Fixture detail for this thread"
+        let startedAt = Date().addingTimeInterval(-60).timeIntervalSince1970
+        let server = try SharedServerFixture(connections: 2, concurrentConnections: true) { peer in
+            if try Self.initialize(peer) == "codex_bar_activity_backfill" {
+                let request = try peer.readMessage()
+                #expect(request["method"] as? String == "thread/items/list")
+                try peer.send(["id": #require(request["id"]), "error": ["code": -32602, "message": diagnostic]])
+                return
+            }
+            while let request = try? peer.readMessage() {
+                switch request["method"] as? String {
+                case "thread/loaded/list": try peer.reply(to: request, result: ["data": ["main"]])
+                case "thread/read", "thread/resume":
+                    try peer.reply(to: request, result: ["thread": [
+                        "id": "main", "threadSource": "user", "source": "cli", "preview": "Conversation", "status": ["type": "active"]
+                    ]])
+                case "thread/turns/list":
+                    try peer.reply(to: request, result: ["data": [["id": "turn", "rootTurnId": "turn", "status": "inProgress", "startedAt": startedAt]]])
+                default: Issue.record("Unexpected request")
+                }
+            }
+        }
+        defer { server.close() }
+        let reader = AppServerActivityReader(
+            socketURL: server.url, logStorage: logs, tokenUsageHistory: TokenUsageHistoryStore(directoryURL: directory.url),
+            activityDataRecorder: ActivityDataRecorder(directoryURL: directory.url)
+        ) { _ in }
+        await reader.start()
+        defer { await reader.stop() }
+        try await Self.waitForBackfillFailure(logs)
+        let failures = try await logs.page().entries.filter { $0.status == .failure }
+        let rpc = try #require(failures.first { $0.method == "thread/items/list" }?.detail)
+        let summary = try #require(failures.first { $0.method == "activity/backfill" }?.detail)
+        if privateThread {
+            #expect(rpc == "{}")
+            #expect(summary == "JSON-RPC error -32602")
+        } else {
+            #expect(rpc.contains(diagnostic))
+            #expect(summary == diagnostic)
+        }
+    }
+
     private nonisolated static func serveLiveDuringBackfill(
         _ peer: SharedServerFixture.Peer, itemsStarted: DispatchSemaphore, releaseItems: DispatchSemaphore, timestamp: Double, outcome: BackfillOutcome
     ) throws {

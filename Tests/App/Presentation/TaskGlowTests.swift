@@ -60,6 +60,7 @@ struct TaskGlowTests {
         let settings = TaskGlowSettings(defaults: preferences.defaults)
         #expect(settings.isEnabled)
         #expect(settings.appearance == TaskGlowAppearance())
+        #expect(settings.appearance.position == .top)
         #expect(settings.appearance.color(for: .running) == .systemCyan)
         #expect(settings.appearance.color(for: .waiting) == .systemOrange)
         #expect(settings.appearance.color(for: .completed) == .systemGreen)
@@ -75,6 +76,8 @@ struct TaskGlowTests {
             settings.setColorHex(hex, for: role)
             #expect(settings.appearance.colors[role] == hex)
         }
+        settings.setPosition(.bottom)
+        #expect(settings.appearance.position == .bottom)
         settings.setAnimationSpeed(.slow)
         settings.setTerminalDuration(15)
         settings.setBrightness(0.45)
@@ -83,6 +86,9 @@ struct TaskGlowTests {
         #expect(TaskGlowSettings(defaults: preferences.defaults).appearance == settings.appearance)
         #expect(!observer.isEnabled)
         #expect(preferences.defaults.object(forKey: "TaskGlow.isEnabled") == nil)
+        settings.setPosition(.top)
+        observer.refresh()
+        #expect(observer.appearance.position == .top)
     }
 
     @Test func hexInputNormalizesValidColorsAndPreservesSavedColorWhileEditing() throws {
@@ -143,6 +149,7 @@ struct TaskGlowTests {
         defer { preferences.remove() }
         preferences.defaults.set("invalid", forKey: "TaskGlow.color.running")
         preferences.defaults.set("FFFFFFF", forKey: "TaskGlow.color.waiting")
+        preferences.defaults.set("future", forKey: "TaskGlow.position")
         preferences.defaults.set("future", forKey: "TaskGlow.animationSpeed")
         preferences.defaults.set(-2, forKey: "TaskGlow.terminalDurationSeconds")
         preferences.defaults.set(4, forKey: "TaskGlow.brightness")
@@ -158,6 +165,27 @@ struct TaskGlowTests {
         #expect(settings.appearance.brightness == 1)
         #expect(TaskGlowAppearance.decodeColor("-12345") == nil)
         #expect(TaskGlowAppearance.decodeColor("GGGGGG") == nil)
+    }
+
+    @Test(arguments: TaskGlowPosition.allCases)
+    func glowStrokeTouchesSelectedScreenEdge(_ position: TaskGlowPosition) {
+        let screen = NSRect(x: -1920, y: -270, width: 1920, height: 1080)
+        let geometry = TaskGlowGeometry(screenFrame: screen, position: position)
+        let path = geometry.path.boundingBoxOfPath
+        #expect(geometry.frame.minX == screen.minX)
+        #expect(geometry.frame.width == screen.width)
+        #expect(path.minX == 0)
+        #expect(path.maxX == screen.width)
+        #expect(path.height == 0)
+        let centerY = geometry.frame.minY + path.midY
+        switch position {
+        case .top:
+            #expect(geometry.frame.maxY == screen.maxY)
+            #expect(centerY + TaskGlowGeometry.lineWidth / 2 == screen.maxY)
+        case .bottom:
+            #expect(geometry.frame.minY == screen.minY)
+            #expect(centerY - TaskGlowGeometry.lineWidth / 2 == screen.minY)
+        }
     }
 
     @Test(arguments: TaskGlowSettings.terminalDurationOptions)

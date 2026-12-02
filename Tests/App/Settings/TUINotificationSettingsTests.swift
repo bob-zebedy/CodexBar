@@ -3,24 +3,6 @@ import Foundation
 import Testing
 
 struct TUINotificationSettingsTests {
-    @Test func unavailableConnectionDoesNotReadOrWriteConfiguration() {
-        let connection = CurrentValueSubject<Bool, Never>(false)
-        let settings = TUINotificationSettings(
-            connectionAvailability: connection.eraseToAnyPublisher(),
-            read: { Issue.record("Unavailable connection must not read configuration")
-                return true
-            },
-            write: { _ in Issue.record("Unavailable connection must not write configuration") }
-        )
-        settings.refresh()
-        settings.setEnabled(false)
-        settings.setEnabled(true)
-        #expect(!settings.isAvailable)
-        #expect(settings.isEnabled == nil)
-        #expect(!settings.isUpdating)
-        #expect(settings.errorMessage == nil)
-    }
-
     @Test(arguments: [false, true])
     func reconnectReadsActualSettingWithoutWritingPlaceholder(_ initialValue: Bool) async throws {
         let connection = CurrentValueSubject<Bool, Never>(false)
@@ -32,8 +14,17 @@ struct TUINotificationSettingsTests {
             read: { reads += 1
                 return configuration.isEnabled
             },
-            write: { _ in Issue.record("Connection changes must not write configuration") }
+            write: { _ in Issue.record("Unexpected configuration write") }
         )
+        settings.refresh()
+        settings.setEnabled(false)
+        settings.setEnabled(true)
+        #expect(reads == 0)
+        #expect(!settings.isAvailable)
+        #expect(settings.isEnabled == nil)
+        #expect(!settings.isUpdating)
+        #expect(settings.errorMessage == nil)
+
         connection.send(true)
         #expect(!settings.isAvailable)
         #expect(settings.isUpdating)

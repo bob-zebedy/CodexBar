@@ -37,7 +37,7 @@ actor AppServerStartup {
         self.readinessAttempts = max(1, readinessAttempts)
         self.probeConnection = probeConnection ?? {
             let connection = try AppServerSession(socketURL: socketURL, logStorage: nil, connectionName: "startup")
-            connection.close()
+            connection.close(waitForPeer: false)
         }
     }
 

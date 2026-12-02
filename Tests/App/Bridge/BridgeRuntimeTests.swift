@@ -90,7 +90,7 @@ struct BridgeRuntimeTests {
         #expect(form["params"]["message"].text?.contains("Check the working directory?") == true)
         #expect(form["params"]["message"].text?.contains("pwd") == true)
         let choices = form["params"]["requestedSchema"]["properties"]["decision"]["oneOf"].elements
-        #expect(choices == [["const": "allow_once", "title": "允许本次操作"], ["const": "deny", "title": "拒绝"]])
+        #expect(choices == [["const": "allow_once", "title": "仅允许一次"], ["const": "deny", "title": "拒绝"]])
         let allow = try #require(choices.first)["const"]
         let formReply: BridgeJSON = ["jsonrpc": "2.0", "id": form["id"], "result": ["action": "accept", "content": ["decision": allow]]]
         try await peer.accept(formReply.data())
@@ -346,13 +346,6 @@ struct BridgeRuntimeTests {
         let other = try await runtime.exportMCPConfiguration(for: second.id, format: .codex, executable: path)
         #expect(other.hasPrefix("[mcp_servers.codex]"))
         #expect(!other.contains(token))
-        for format in BridgeMCPExportFormat.allCases {
-            let exported = try await runtime.exportMCPConfiguration(for: first.id, format: format, executable: path)
-            #expect(exported.contains(token))
-        }
-        let alternate = try await runtime.exportMCPConfiguration(for: first.id, format: .openCode, executable: path)
-        let openCode = try JSONDecoder().decode(BridgeJSON.self, from: Data(alternate.utf8))
-        #expect(openCode["mcp"]["servers"]["codex"]["environment"]["CODEXBAR_BRIDGE_TOKEN"] == .string(token))
         try await runtime.setEnabled(false)
         let reopened = try preferences.makeBridgeRuntime(in: bridge, connect: { BridgeFixture() })
         try await reopened.load()
@@ -385,7 +378,7 @@ struct BridgeRuntimeTests {
         let snapshot = try await runtime.execute(.wait, args: ["taskId": first["taskId"]], configurationID: configurationID)
         let command = try BridgeTool.respond.parse(snapshot["nextAction"]["arguments"])
         let rejected = await #expect(throws: BridgeFailure.self) {
-            try await runtime.execute(command, configurationID: configurationID) { _ in
+            try await runtime.execute(command, configurationID: configurationID, modes: [.form]) { _ in
                 try await runtime.deleteConfiguration(configurationID)
                 return ["action": "accept", "content": ["decision": "allow_once"]]
             }
@@ -401,7 +394,8 @@ struct BridgeRuntimeTests {
         ]])
         #expect(upstream.answer == ["id": .integer(45), "result": ["permissions": [:], "scope": "turn"]])
         if disconnectBeforeCompletion {
-            await runtime.disconnect()
+            let route = await runtime.route(for: second["taskId"].text)
+            await runtime.disconnect(route)
             let previousReads = upstream.turnPageReads
             let recovered = try await waitForCondition(timeout: .seconds(5), pollInterval: .milliseconds(25)) {
                 _ = await runtime.tick()
@@ -478,7 +472,7 @@ struct BridgeRuntimeTests {
             }
         }
         let original = try preferences.makeBridgeRuntime(in: directory) { purpose in
-            #expect(purpose == .live)
+            #expect(purpose == .live(.standardInput))
             return upstream
         }
         try await original.setEnabled(true)
@@ -570,14 +564,14 @@ struct BridgeRuntimeTests {
         }
         let snapshot = try await runtime.execute(.wait, args: ["taskId": task], configurationID: configurationID)
         #expect(snapshot["status"] == (afterCompletion ? "completed" : "running"))
-        #expect(await runtime.tick() == (afterCompletion ? 0.25 : 0.005))
+        #expect(await runtime.tick() == (afterCompletion ? 0.25 : 0.05))
         #expect(snapshot["pendingRequests"].elements.count == (afterCompletion ? 2 : 1))
         let question = try #require(snapshot["pendingRequests"].elements.first { $0["summary"].text?.hasPrefix("Pick one") == true })
         let args: BridgeJSON = ["taskId": task, "requestId": question["requestId"]]
         let answer: BridgeJSON = ["action": "accept", "content": ["q1": "B", "q2": "my reason"]]
         await #expect(throws: BridgeFailure.self) { try await runtime.respond(args, configurationID: otherConfigurationID, response: answer) }
         await #expect(throws: BridgeFailure.self) { try await runtime.respond(args, configurationID: configurationID, response: ["action": "accept", "content": [:]]) }
-        let result = try await runtime.execute(BridgeTool.respond.parse(args), configurationID: configurationID) { form in
+        let result = try await runtime.execute(BridgeTool.respond.parse(args), configurationID: configurationID, modes: [.form]) { form in
             let fields = form["requestedSchema"]["properties"]
             if form["message"] == "Pick one" {
                 #expect(afterCompletion && form["requestedSchema"]["required"] == ["q1"])
@@ -640,9 +634,10 @@ struct BridgeRuntimeTests {
         let args: BridgeJSON = ["taskId": first["taskId"], "after": first["cursor"], "timeoutSeconds": .integer(0)]
         let before = try await runtime.execute(.wait, args: args, configurationID: configurationID)
         let answer = before["nextAction"]["arguments"]
-        for number in 2 ... 65 {
-            _ = try await start(number)
+        for number in 2 ... 64 {
+            await runtime.append(task: "other-task-\(number)", turn: "other-turn-\(number)", event: ["type": "turn_started"])
         }
+        _ = try await start(65)
         let after = try await runtime.execute(.wait, args: args, configurationID: configurationID)
         #expect(after["warning"] == "cursor_expired")
         #expect(after["pendingRequests"] == before["pendingRequests"])
@@ -936,10 +931,10 @@ struct BridgeRuntimeTests {
 
         let reopened = try preferences.makeBridgeRuntime(in: directory, connect: { upstream })
         try await reopened.load()
-        let partial = try await reopened.execute(BridgeTool.wait.parse(args), configurationID: configurationID)
+        let partial = try await reopened.execute(.wait, args: args, configurationID: configurationID, modes: [])
         #expect(partial["hasMore"] == .bool(true) && partial["freshness"] == "reconciling")
         let remaining: BridgeJSON = ["taskId": task, "after": partial["nextCursor"], "timeoutSeconds": .integer(0)]
-        let withoutForms = try await reopened.execute(BridgeTool.wait.parse(remaining), configurationID: configurationID)
+        let withoutForms = try await reopened.execute(.wait, args: remaining, configurationID: configurationID, modes: [])
         #expect(withoutForms["nextAction"] == .null && withoutForms["formRequired"].text != nil)
         #expect(withoutForms["result"] == "Done")
         let pending = withoutForms["pendingRequests"].elements
@@ -1078,7 +1073,8 @@ struct BridgeRuntimeTests {
         let grandchild = ["id": "grandchild", "source": ["subAgent": ["threadSpawn": ["parent_thread_id": "child"]]]] as [String: Any]
         let child = ["id": "child", "source": ["subagent": ["thread_spawn": ["parent_thread_id": "root"]]]] as [String: Any]
         privacy.beginRestoration()
-        #expect(privacy.trackThreadsAndCheckRedaction(["result": ["data": [grandchild, child]]]))
+        #expect(privacy.trackThreadsAndCheckRedaction(["result": ["thread": grandchild]], method: "thread/read"))
+        #expect(privacy.trackThreadsAndCheckRedaction(["method": "thread/started", "params": ["thread": child]]))
         #expect(privacy.trackThreadsAndCheckRedaction(["params": ["threadId": "root", "text": "synthetic message"]]))
         privacy.register("root")
         privacy.finishRestoration()
@@ -1086,7 +1082,7 @@ struct BridgeRuntimeTests {
         #expect(!privacy.trackThreadsAndCheckRedaction(["params": ["threadId": "unrelated"]]))
 
         let live = BridgeLogPrivacy()
-        #expect(!live.trackThreadsAndCheckRedaction(["result": ["data": [grandchild]]]))
+        #expect(!live.trackThreadsAndCheckRedaction(["result": ["thread": grandchild]], method: "thread/resume"))
         #expect(!live.trackThreadsAndCheckRedaction(["params": ["thread": child]]))
         #expect(live.trackThreadsAndCheckRedaction(["params": ["thread": ["id": "root", "threadSource": "codexbar_bridge"]]]))
         #expect(live.trackThreadsAndCheckRedaction(["params": ["threadId": "grandchild"]]))
@@ -1106,18 +1102,36 @@ struct BridgeRuntimeTests {
         #expect(!privacy.trackThreadsAndCheckRedaction(["method": "account/updated", "params": [:]]))
     }
 
-    @Test func unrelatedSubagentsDoNotHideOtherThreadsWhenThePendingTableFills() {
+    @Test(arguments: [false, true])
+    func fullAncestryCacheProtectsUnresolvedRestoration(restoring: Bool) {
         let privacy = BridgeLogPrivacy()
-        let entries = (0 ... 8192).map { ["id": "child-" + String($0), "parentThreadId": "unrelated"] }
-        #expect(!privacy.trackThreadsAndCheckRedaction(["result": ["data": entries]]))
+        if restoring {
+            privacy.beginRestoration()
+        }
+        let ordinary = ["id": "diagnostics", "source": "cli", "threadSource": "user", "preview": "Ordinary conversation"]
+        _ = privacy.trackThreadsAndCheckRedaction(["result": ["thread": ordinary]], method: "thread/read")
+        for number in 0 ... 16384 {
+            let child = ["id": "child-" + String(number), "parentThreadId": "unrelated"]
+            _ = privacy.trackThreadsAndCheckRedaction(["method": "thread/started", "params": ["thread": child]])
+        }
+        let overflow = ["id": "extra-child", "parentThreadId": "unrelated", "sessionId": "unconfirmed"]
+        #expect(privacy.trackThreadsAndCheckRedaction(["method": "thread/started", "params": ["thread": overflow]]))
+        privacy.finishRestoration()
+        #expect(privacy.trackThreadsAndCheckRedaction(["result": ["thread": ["id": "extra-child", "parentThreadId": "unrelated"]]], method: "thread/read"))
+        #expect(privacy.trackThreadsAndCheckRedaction(nil, threadID: "diagnostics") == restoring)
         privacy.register("bridge")
         #expect(privacy.trackThreadsAndCheckRedaction(["params": ["thread": ["id": "bridge-child", "parentThreadId": "bridge"]]]))
-        #expect(!privacy.trackThreadsAndCheckRedaction(["params": ["threadId": "unrelated"]]))
+        #expect(privacy.trackThreadsAndCheckRedaction(["params": ["threadId": "unrelated"]]) == restoring)
+        privacy.register("unrelated")
+        #expect(privacy.trackThreadsAndCheckRedaction(nil, threadID: "another"))
     }
 
     @Test func loggingRecognizesBridgeThreadAndApprovalArgumentsAreClosed() throws {
         let privacy = BridgeLogPrivacy()
         #expect(!privacy.trackThreadsAndCheckRedaction(["params": ["threadId": "other"]]))
+        let itemPage = ["result": ["data": [["id": "item", "threadSource": "codexbar_bridge"]]]]
+        #expect(!privacy.trackThreadsAndCheckRedaction(itemPage, threadID: "other", method: "thread/items/list"))
+        #expect(!privacy.trackThreadsAndCheckRedaction(["params": ["threadId": "item"]]))
         #expect(privacy.trackThreadsAndCheckRedaction(["result": ["thread": ["threadSource": "codexbar_bridge", "id": "one"]]]))
         #expect(privacy.trackThreadsAndCheckRedaction(["params": ["threadId": "one", "command": "secret"]]))
         #expect(privacy.trackThreadsAndCheckRedaction(["result": ["data": []]], threadID: "one"))

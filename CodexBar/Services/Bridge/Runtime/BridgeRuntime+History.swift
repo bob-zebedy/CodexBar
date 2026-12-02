@@ -45,9 +45,9 @@ nonisolated struct BridgeHistoryRetry {
     private let attempt: Int
     let deadline: ContinuousClock.Instant
 
-    init(after previous: Self?, minimumDelay: TimeInterval) {
+    init(after previous: Self?) {
         attempt = (previous?.attempt ?? 0) % Self.limit + 1
-        deadline = ContinuousClock.now.advanced(by: .seconds(max(minimumDelay, Double(1 << (attempt - 1)))))
+        deadline = .now + .seconds(1 << (attempt - 1))
     }
 
     var status: BridgeHistoryStatus {
@@ -92,7 +92,7 @@ extension BridgeRuntime {
             }
             return .unavailable
         } catch {
-            let retry = BridgeHistoryRetry(after: buffer.historyRetry, minimumDelay: retrySeconds)
+            let retry = BridgeHistoryRetry(after: buffer.historyRetry)
             buffers[turn]?.historyRetry = retry
             return retry.status
         }
@@ -123,7 +123,7 @@ extension BridgeRuntime {
             let saved = questions ? try store.questionState(task: record.id, turn: turn) : nil
             var scan = try buffer.historyScan ?? beginHistoryScan(record: record, turn: turn, originByItem: saved?.originByItem, state: state)
             var reader: (any BridgeUpstream)?
-            defer { reader?.close() }
+            defer { reader?.closeImmediately() }
             for _ in 0 ..< 16 {
                 guard let origin = scan.turns.last else { break }
                 let page = try historyPage(task: record.id, turn: turn, origin: origin, scan: &scan, reader: &reader, budget: budget)
@@ -142,6 +142,7 @@ extension BridgeRuntime {
                 try scan.advance(to: page["nextCursor"].text)
                 buffers[turn]?.historyScan = scan
             }
+            reader?.close(waitForPeer: false)
             guard scan.turns.isEmpty else { return .more }
             try reconcileQuestionReply(scan, record: record, turn: turn)
             buffers[turn]?.finishHistoryAnswer(scan.answer, since: scan.answerRevision)
@@ -189,7 +190,7 @@ extension BridgeRuntime {
         }
         do {
             return try budget.readPage(limit: &scan.pageSize) {
-                reader?.close()
+                reader?.closeImmediately()
                 reader = nil
             } read: { limit in
                 params["limit"] = .integer(limit)

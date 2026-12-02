@@ -18,7 +18,7 @@ nonisolated enum AccountChange: Sendable {
     }
 }
 
-/// 账户连接负责业务解码与重试, 传输和请求日志复用共享 WebSocket
+/// 账户会话处理响应和重试, 通过 AppServerSession 收发消息并记录日志
 final nonisolated class AccountSession {
     private let transport: AppServerSession
     private let timeout: TimeInterval
@@ -35,7 +35,7 @@ final nonisolated class AccountSession {
 
     func initializeAccount() throws -> (version: String, account: AccountReadResponse) {
         let version = try transport.initialize(
-            clientName: "codex_bar_account", minimumVersion: CodexVersionReader.minimumAppServerVersion, timeout: timeout, title: "Codex Bar"
+            clientName: "codex_bar_account", minimumVersion: CodexVersionReader.minimumAppServerVersion, timeout: timeout, title: "CodexBar"
         )
         let account = try perform(AccountRequests.account(refreshToken: false))
         return (version, account)
@@ -54,12 +54,16 @@ final nonisolated class AccountSession {
         transport.close()
     }
 
+    func closeImmediately() {
+        transport.closeImmediately()
+    }
+
     func perform<Response>(_ request: AppServerRequest<Response>) throws -> Response {
         guard !unsupportedMethods.contains(request.method) else {
             throw AppServerError.unsupportedMethod
         }
 
-        // app-server 偶发业务错误可重试一次; 传输错误由上层重建连接
+        // 允许重试的请求遇到临时服务端错误时再试一次, 传输错误交给上层重连
         do {
             return try performRequestRememberingUnsupported(request)
         } catch let error as AppServerError where error.isRetriableServerError && AppServerRPC.permitsRetry(request.method) {

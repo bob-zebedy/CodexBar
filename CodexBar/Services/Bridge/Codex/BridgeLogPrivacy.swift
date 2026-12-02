@@ -2,17 +2,32 @@ import Foundation
 
 /// 识别 Bridge 线程, 供其他连接隐藏日志中的消息内容, 业务仍处理原始消息
 final nonisolated class BridgeLogPrivacy: @unchecked Sendable {
-    static let shared = BridgeLogPrivacy()
+    static let shared = BridgeLogPrivacy(interactive: .shared)
+    let interactive: BridgeInteractiveThreads?
     private static let limit = 8192
     private let lock = NSLock()
-    private var threads = Set<String>()
+    private var privateThreads = Set<String>()
+    private var publicRoots = Set<String>()
+    private var lineages: [String: Lineage] = [:]
+    private var children: [String: Set<String>] = [:]
+    private var linkCount = 0
+    private var rootsAtLineageLimit: Set<String>?
+    private var registryRevision: BridgeInteractiveThreads.Revision?
+    private var cachedRedactions: [String: Bool] = [:]
     private var saturated = false
     private var restoring = false
-    private var pendingChildren: [String: Set<String>] = [:]
-    private var pendingCount = 0
+
+    init(interactive: BridgeInteractiveThreads? = nil) {
+        self.interactive = interactive
+    }
 
     func beginRestoration() {
-        lock.withLock { restoring = true }
+        lock.withLock {
+            restoring = true
+            if rootsAtLineageLimit != nil {
+                protectAllThreads()
+            }
+        }
     }
 
     func finishRestoration() {
@@ -20,94 +35,234 @@ final nonisolated class BridgeLogPrivacy: @unchecked Sendable {
     }
 
     func register(_ id: String) {
-        lock.withLock { registerSubtree(id) }
+        lock.withLock { registerPrivate(id) }
     }
 
-    private func registerSubtree(_ id: String) {
+    private func registerPrivate(_ id: String) {
+        guard !saturated, !privateThreads.contains(id) else { return }
+        cachedRedactions.removeAll(keepingCapacity: true)
         var pending = [id]
         while let next = pending.popLast(), !saturated {
-            guard threads.insert(next).inserted else { continue }
-            guard threads.count <= Self.limit else {
+            guard privateThreads.insert(next).inserted else { continue }
+            guard privateThreads.count <= Self.limit else {
                 protectAllThreads()
                 return
             }
-            if let children = pendingChildren.removeValue(forKey: next) {
-                pendingCount -= children.count
-                pending.append(contentsOf: children)
+            publicRoots.remove(next)
+            if let descendants = children.removeValue(forKey: next) {
+                pending.append(contentsOf: descendants)
             }
+            removeLineage(next)
         }
     }
 
-    private func link(_ child: String, to parent: String) {
-        guard !saturated, !threads.contains(child) else { return }
-        if threads.contains(parent) {
-            registerSubtree(child)
-            return
-        }
-        if pendingChildren[parent, default: []].insert(child).inserted {
-            pendingCount += 1
-        }
-    }
-
-    private func trimPendingChildren() {
-        guard pendingCount > Self.limit else { return }
-        if restoring {
-            protectAllThreads()
-            return
-        }
-        // 先处理本页所有父子关系, 待确认关系太多时只丢弃超出的部分, 无需隐藏所有线程的日志正文
-        while pendingCount > Self.limit, let parent = pendingChildren.keys.first {
-            pendingChildren[parent]?.removeFirst()
-            pendingCount -= 1
-            if pendingChildren[parent]?.isEmpty == true {
-                pendingChildren[parent] = nil
+    private func removeLineage(_ id: String) {
+        if let removed = lineages.removeValue(forKey: id) {
+            linkCount -= removed.ancestors.count
+            for ancestor in removed.ancestors {
+                children[ancestor]?.remove(id)
+                if children[ancestor]?.isEmpty == true {
+                    children[ancestor] = nil
+                }
             }
         }
     }
 
     private func protectAllThreads() {
         saturated = true
-        threads.removeAll()
-        pendingChildren.removeAll()
-        pendingCount = 0
+        privateThreads.removeAll()
+        publicRoots.removeAll()
+        lineages.removeAll()
+        children.removeAll()
+        rootsAtLineageLimit = nil
+        cachedRedactions.removeAll()
+        linkCount = 0
+    }
+
+    private struct Lineage {
+        var ancestors: Set<String>
+        var hasParent: Bool
+    }
+
+    private struct ThreadEntry {
+        let id: String
+        let lineage: Lineage
+        let bridgeSource: Bool
+        let ordinaryRoot: Bool?
+
+        init?(_ entry: [String: Any]) {
+            guard let id = entry["id"] as? String else { return nil }
+            self.id = id
+            let source: WireActivityThreadSource? = if let name = entry["source"] as? String {
+                WireActivityThreadSource(.string(name))
+            } else if let object = entry["source"] as? [String: Any], let data = try? JSONSerialization.data(withJSONObject: object) {
+                try? JSONDecoder().decode(WireActivityThreadSource.self, from: data)
+            } else {
+                nil
+            }
+            var ancestors = Set([entry["parentThreadId"] as? String, entry["forkedFromId"] as? String, source?.parentThreadID].compactMap(\.self))
+            let hasParent = !ancestors.isEmpty
+            if let session = entry["sessionId"] as? String, session != id {
+                ancestors.insert(session)
+            }
+            lineage = Lineage(ancestors: ancestors, hasParent: hasParent)
+            let threadSource = entry["threadSource"] as? String
+            bridgeSource = threadSource == "codexbar_bridge"
+            if entry["source"] != nil, source?.origin != .main {
+                ordinaryRoot = false
+            } else if source?.origin == .main, let threadSource, threadSource != "user" || entry["preview"] != nil {
+                // 预览为空的 user 线程可能还在等 Bridge 登记, 此时不能把它当作普通线程
+                ordinaryRoot = threadSource != "user" || (entry["preview"] as? String)?.isEmpty == false
+            } else {
+                ordinaryRoot = nil
+            }
+        }
+    }
+
+    private func remember(_ entry: ThreadEntry) {
+        guard !saturated, !privateThreads.contains(entry.id) else { return }
+        if entry.bridgeSource || !entry.lineage.ancestors.isDisjoint(with: privateThreads) {
+            registerPrivate(entry.id)
+            return
+        }
+        if let rootsAtLineageLimit, lineages[entry.id] == nil, !rootsAtLineageLimit.contains(entry.id), !publicRoots.contains(entry.id) {
+            return
+        }
+        if !entry.lineage.ancestors.isEmpty {
+            var lineage = lineages[entry.id] ?? Lineage(ancestors: [], hasParent: false)
+            let additional = entry.lineage.ancestors.subtracting(lineage.ancestors)
+            guard !additional.isEmpty || entry.lineage.hasParent && !lineage.hasParent else { return }
+            publicRoots.remove(entry.id)
+            if !additional.isEmpty, rootsAtLineageLimit != nil || linkCount + additional.count > Self.limit {
+                if restoring {
+                    protectAllThreads()
+                    return
+                }
+                // 缓存满后仍可沿已记录的祖先关系判断线程来源
+                // 如果漏记过祖先, 后来只查到一个普通父线程也要继续隐藏正文
+                if rootsAtLineageLimit == nil {
+                    rootsAtLineageLimit = Set(children.keys).subtracting(lineages.keys)
+                }
+                rootsAtLineageLimit?.remove(entry.id)
+                removeLineage(entry.id)
+            } else {
+                lineage.ancestors.formUnion(additional)
+                for ancestor in additional {
+                    children[ancestor, default: []].insert(entry.id)
+                }
+                linkCount += additional.count
+                lineage.hasParent = lineage.hasParent || entry.lineage.hasParent
+                lineages[entry.id] = lineage
+            }
+        } else if let ordinary = entry.ordinaryRoot, lineages[entry.id] == nil {
+            if ordinary {
+                guard publicRoots.insert(entry.id).inserted else { return }
+                if publicRoots.count > Self.limit {
+                    publicRoots.removeAll()
+                }
+            } else if publicRoots.remove(entry.id) == nil {
+                return
+            }
+        } else {
+            return
+        }
+        cachedRedactions.removeAll(keepingCapacity: true)
+    }
+
+    private func shouldRedact(_ id: String, registry: BridgeInteractiveThreads?) -> Bool {
+        if let cached = cachedRedactions[id] {
+            return cached
+        }
+        let redacts = checkMarkersAndLineage(id, registry: registry)
+        if cachedRedactions.count >= Self.limit {
+            cachedRedactions.removeAll(keepingCapacity: true)
+        }
+        cachedRedactions[id] = redacts
+        return redacts
+    }
+
+    private func checkMarkersAndLineage(_ id: String, registry: BridgeInteractiveThreads?) -> Bool {
+        var visiting = Set<String>()
+        var checked = Set<String>()
+        var pending = [(id: id, leaving: false)]
+        var ordinary = true
+        while let node = pending.popLast() {
+            if node.leaving {
+                visiting.remove(node.id)
+                checked.insert(node.id)
+                continue
+            }
+            guard !checked.contains(node.id) else { continue }
+            if privateThreads.contains(node.id) || registry?.contains(node.id) == true {
+                registerPrivate(node.id)
+                return true
+            }
+            guard let lineage = lineages[node.id] else {
+                checked.insert(node.id)
+                if !publicRoots.contains(node.id), registry != nil || rootsAtLineageLimit?.contains(node.id) != true {
+                    ordinary = false
+                }
+                continue
+            }
+            guard visiting.insert(node.id).inserted else {
+                ordinary = false
+                continue
+            }
+            if !lineage.hasParent {
+                ordinary = false
+            }
+            pending.append((node.id, true))
+            pending.append(contentsOf: lineage.ancestors.map { ($0, false) })
+        }
+        return !ordinary
     }
 
     func trackThreadsAndCheckRedaction(_ object: [String: Any]?, threadID: String? = nil, method: String? = nil) -> Bool {
         let params = object?["params"] as? [String: Any]
         let result = object?["result"] as? [String: Any]
-        let thread = (params?["thread"] ?? result?["thread"]) as? [String: Any]
-        let id = thread?["id"] as? String ?? params?["threadId"] as? String ?? threadID
-        let page = result?["data"] as? [[String: Any]] ?? []
-        var ids: [String] = []
-        var roots: [String] = []
-        var parents: [String: String] = [:]
-        let method = method ?? object?["method"] as? String
-        let threadPage = method == "thread/list"
-        for entry in page + (thread.map { [$0] } ?? []) {
-            guard let id = entry["id"] as? String else { continue }
-            if threadPage || entry["source"] != nil || entry["threadSource"] != nil || entry["parentThreadId"] != nil {
-                ids.append(id)
-            }
-            if entry["threadSource"] as? String == "codexbar_bridge" {
-                roots.append(id)
-            }
-            if let parent = entry["parentThreadId"] as? String {
-                parents[id] = parent
-            } else if let source = entry["source"] as? [String: Any],
-                      let data = try? JSONSerialization.data(withJSONObject: source) {
-                parents[id] = (try? JSONDecoder().decode(WireActivityThreadSource.self, from: data))?.parentThreadID
-            }
-        }
+        let thread = ((params?["thread"] ?? result?["thread"]) as? [String: Any]).flatMap(ThreadEntry.init)
+        let requestThread = params?["threadId"] as? String ?? threadID
+        let id = thread?.id ?? requestThread
         return lock.withLock {
-            roots.forEach(registerSubtree)
-            for (child, parent) in parents {
-                link(child, to: parent)
+            if let thread {
+                remember(thread)
             }
-            trimPendingChildren()
             if restoring {
-                return method?.hasPrefix("account/") != true || id != nil || !ids.isEmpty
+                let method = method ?? object?["method"] as? String
+                return method?.hasPrefix("account/") != true || id != nil
             }
-            return (id != nil || !ids.isEmpty) && (saturated || id.map(threads.contains) == true || ids.contains(where: threads.contains))
+            guard let id else { return false }
+            if saturated || privateThreads.contains(id) {
+                return true
+            }
+            if let requestThread, requestThread != id, privateThreads.contains(requestThread) {
+                return true
+            }
+            var registry: BridgeInteractiveThreads?
+            if let interactive {
+                switch interactive.availability {
+                case .absent:
+                    if registryRevision != nil {
+                        cachedRedactions.removeAll(keepingCapacity: true)
+                        return true
+                    }
+                case .unavailable:
+                    cachedRedactions.removeAll(keepingCapacity: true)
+                    return true
+                case let .ready(revision):
+                    // 另一个进程也能在这个目录登记线程, 目录变化后要重新检查线程及其祖先的标记
+                    if registryRevision != revision {
+                        cachedRedactions.removeAll(keepingCapacity: true)
+                        registryRevision = revision
+                    }
+                    registry = interactive
+                }
+            }
+            guard registry != nil || rootsAtLineageLimit != nil else { return false }
+            if let requestThread, requestThread != id, shouldRedact(requestThread, registry: registry) {
+                return true
+            }
+            return shouldRedact(id, registry: registry)
         }
     }
 }

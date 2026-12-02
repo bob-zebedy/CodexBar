@@ -200,24 +200,16 @@ actor AppServerActivityReader {
         let previous = loop
         previous?.cancel()
         loop = nil
-        session?.close()
+        session?.closeImmediately()
         session = nil
         subscribed.removeAll()
         await previous?.value
-        ignoredThreads.removeAll()
-        pendingAccountChange = nil
         pendingPublication.removeAll()
-        deferredNotifications.removeAll()
-        verifiedTurns.removeAll()
-        turnScans.removeAll()
-        turnRevisions.removeAll()
-        cancelBackfill()
-        threadChecks.removeAll()
-        invalidThreads.removeAll()
+        clearConnectionTracking()
         if storageTask == nil, !pendingEvents.isEmpty || !pendingSamples.isEmpty {
             startStorageWorker()
         }
-        // 退出只给已接收记录有限的排空时间, 慢文件操作不能卡住 App 退出
+        // App 退出时给已收到的记录留出写盘时间, 超时就结束等待
         let deadline = ContinuousClock.now.advanced(by: .seconds(2))
         while storageTask != nil, ContinuousClock.now < deadline, !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(10))
@@ -299,7 +291,7 @@ actor AppServerActivityReader {
     }
 
     private func connect(generation current: Int) async throws {
-        // 首批通知到达前确认采集租约, 避免连接和存储任务的启动顺序决定是否记账
+        // 连接前先尝试取得用量写入租约, 这样首批通知到达时就知道是否该由本进程记账
         try acquireTokenUsageWriter(generation: current)
         isReconciliationComplete = false
         recoveryID = UUID()
@@ -307,12 +299,7 @@ actor AppServerActivityReader {
         reducer.setTokenUsageRecordingEnabled(isTokenUsageWriter && !isHistoryRecordingPaused)
         try checkGeneration(current)
         let connection = try AppServerSession(socketURL: socketURL, logStorage: logStorage, recordsConnectionAttempts: false)
-        do {
-            try connection.initialize(clientName: "codex_bar_activity", minimumVersion: CodexVersionReader.minimumAppServerVersion)
-        } catch {
-            connection.close()
-            throw error
-        }
+        try connection.initialize(clientName: "codex_bar_activity", minimumVersion: CodexVersionReader.minimumAppServerVersion)
         session = connection
         // 连接探测失败时保留不可用状态, 只有握手和版本校验成功后才进入恢复展示
         await publish(.bootstrapStart)
@@ -365,9 +352,16 @@ actor AppServerActivityReader {
 
     private func disconnected() async {
         completeDrains(.sourceUnavailable)
-        session?.close()
+        session?.closeImmediately()
         session = nil
         subscribed.removeAll()
+        clearConnectionTracking()
+        if latestUpdate?.phase != .sourceUnavailable {
+            await publish(.sourceUnavailable)
+        }
+    }
+
+    private func clearConnectionTracking() {
         ignoredThreads.removeAll()
         deferredNotifications.removeAll()
         pendingAccountChange = nil
@@ -377,9 +371,6 @@ actor AppServerActivityReader {
         cancelBackfill()
         invalidThreads.removeAll()
         threadChecks.removeAll()
-        if latestUpdate?.phase != .sourceUnavailable {
-            await publish(.sourceUnavailable)
-        }
     }
 
     // MARK: - 已加载线程与轮次核对
@@ -883,7 +874,18 @@ actor AppServerActivityReader {
             }
             scan.completed = scan.failures >= 3 || status?.isProtocolOrParameterFailure == true || oversized
             backfillScans[reference] = scan.completed ? BackfillScan(completed: true) : scan
-            logStorage?.recordFailure(method: "activity/backfill", message: error.localizedDescription, connection: "activity/backfill")
+            if let logStorage {
+                let message: String = if logStorage.privacy.trackThreadsAndCheckRedaction(nil, threadID: reference.threadID) {
+                    if case let .serverError(rpc) = status {
+                        rpc.code.map { "JSON-RPC error \($0)" } ?? "JSON-RPC error"
+                    } else {
+                        "\(type(of: error)) (\((error as NSError).code))"
+                    }
+                } else {
+                    error.localizedDescription
+                }
+                logStorage.recordFailure(method: "activity/backfill", message: message, connection: "activity/backfill")
+            }
         }
     }
 

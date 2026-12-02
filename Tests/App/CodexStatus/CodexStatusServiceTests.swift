@@ -7,9 +7,7 @@ struct CodexStatusServiceTests {
     @Test(arguments: ["business", "unsupported", "invalidPayload"], [false, true])
     func supplementalFailurePreservesCacheAndUnsupportedMethodPolicy(failure: String, hasCache: Bool) async throws {
         let server = try SharedServerFixture { peer in
-            let initialize = try peer.readMessage()
-            try peer.reply(to: initialize, result: ["userAgent": "codex/0.162.0"])
-            _ = try peer.readMessage()
+            try peer.completeInitialization()
             let rounds = hasCache ? 2 : 1
             for round in 0 ..< rounds {
                 let account = try peer.readMessage()
@@ -159,9 +157,7 @@ struct CodexStatusServiceTests {
     @Test(arguments: [false, true])
     func quotaReadsShareOneAuthenticationRefreshBudget(repeatsOnSameMethod: Bool) async throws {
         let server = try SharedServerFixture { peer in
-            let initialize = try peer.readMessage()
-            try peer.reply(to: initialize, result: ["userAgent": "codex/0.162.0"])
-            _ = try peer.readMessage()
+            try peer.completeInitialization()
             let account = try peer.readMessage()
             try peer.reply(to: account, result: ["account": ["type": "apiKey"]])
             let limits = try peer.readMessage()
@@ -202,9 +198,7 @@ struct CodexStatusServiceTests {
     ])
     func authenticationRefreshFailurePreservesOutcomeAndRejectsCache(failure: String, hasCache: Bool) async throws {
         let server = try SharedServerFixture { peer in
-            let initialize = try peer.readMessage()
-            try peer.reply(to: initialize, result: ["userAgent": "codex/0.162.0"])
-            _ = try peer.readMessage()
+            try peer.completeInitialization()
             let rounds = hasCache ? 2 : 1
             for round in 0 ..< rounds {
                 let account = try peer.readMessage()
@@ -305,9 +299,7 @@ struct CodexStatusServiceTests {
 
     @Test func autoResetAuthenticationRetryKeepsCreditIdentityAndFreshAccountCheck() async throws {
         let server = try SharedServerFixture { peer in
-            let initialize = try peer.readMessage()
-            try peer.reply(to: initialize, result: ["userAgent": "codex/0.162.0"])
-            #expect(try peer.readMessage()["method"] as? String == "initialized")
+            try peer.completeInitialization()
             for refreshToken in [false, false] {
                 let account = try peer.readMessage()
                 #expect(account["method"] as? String == "account/read")

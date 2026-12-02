@@ -1,6 +1,15 @@
 import Foundation
 
 nonisolated struct BridgePendingRequest {
+    enum Stage: Equatable {
+        case initial, completion, input(BridgeApprovalOptions.Scope)
+    }
+
+    struct Presentation {
+        let form: BridgeJSON
+        var mcpStep: BridgeMCPElicitation.Step?
+    }
+
     enum Source {
         case rpc(BridgeRPCRequest)
         case message(BridgeAsyncQuestions, origin: String)
@@ -10,6 +19,7 @@ nonisolated struct BridgePendingRequest {
     let source: Source
     let task: String
     var turn: String
+    var stage = Stage.initial
     var submissionUncertain = false
     var answered = Set<Int>()
     var presentations: [UUID: Task<BridgeJSON, Error>] = [:]
@@ -23,9 +33,12 @@ nonisolated struct BridgePendingRequest {
         messageID != nil
     }
 
-    func disallowsApproval(under permissions: BridgePermissions) -> Bool {
-        guard case let .rpc(rpc) = source, rpc.method.isApproval else { return false }
-        return !rpc.permissions.hasSamePolicy(as: permissions)
+    func invalidated(by permissions: BridgePermissions) -> Bool {
+        guard case let .rpc(rpc) = source else { return false }
+        if rpc.needsUserThread(under: permissions) || rpc.needsUserThread(under: rpc.permissions) {
+            return !permissions.usesInteractiveInput || !rpc.permissions.usesInteractiveInput || !rpc.permissions.hasSamePolicy(as: permissions)
+        }
+        return rpc.isApproval && !rpc.permissions.hasSamePolicy(as: permissions)
     }
 
     var questions: BridgeQuestionForm? {
@@ -42,7 +55,7 @@ nonisolated struct BridgePendingRequest {
 
     var blocking: Bool {
         if case let .rpc(request) = source {
-            return request.params["isBlocking"] != .bool(false)
+            return request.isBlocking
         }
         return false
     }
@@ -56,7 +69,7 @@ nonisolated struct BridgePendingRequest {
 
     var info: BridgeJSON {
         let kind: BridgeJSON = switch source {
-        case let .rpc(request) where request.method.isApproval: "approval"
+        case let .rpc(request) where request.isApproval: "approval"
         default: "input"
         }
         var fields: [String: BridgeJSON] = ["requestId": .string(id), "kind": kind, "summary": .string(String(content.prefix(2048)))]
@@ -66,24 +79,68 @@ nonisolated struct BridgePendingRequest {
         return .object(fields)
     }
 
-    func form(approvalOptions: BridgeApprovalOptions = .init()) -> BridgeJSON? {
+    var elicitation: BridgeMCPElicitation? {
+        guard case let .rpc(request) = source, case let .mcp(elicitation) = request.form else { return nil }
+        return elicitation
+    }
+
+    private var requiredModes: Set<BridgeElicitationMode>? {
+        if stage == .completion {
+            return [.form]
+        }
+        if let elicitation {
+            return elicitation.requiredModes
+        }
+        return [.form]
+    }
+
+    func canPresent(in modes: Set<BridgeElicitationMode>) -> Bool {
+        requiredModes?.isSubset(of: modes) == true
+    }
+
+    func isReady(state: BridgeTurnStatus, history: BridgeHistoryStatus) -> Bool {
+        !submissionUncertain && (!isMessageQuestion || state != .completed || history == .ready)
+    }
+
+    func requiredClient(canInterrupt: Bool) -> String {
+        let instruction: String
+        if let requiredModes {
+            let names = BridgeElicitationMode.allCases.filter { requiredModes.contains($0) }.map { mode in
+                switch mode {
+                case .form: "MCP forms"
+                case .url: "MCP URL elicitation"
+                case .legacyOpenAIForm: "openai/form"
+                case .openAIForm: "openai/elicitation form mode"
+                }
+            }
+            instruction = "This request requires " + names.joined(separator: " and ") + "."
+        } else {
+            let thread = UUID(uuidString: task) == nil ? "thread \(task)" : "codex://threads/\(task)"
+            let handoff = "Open \(thread) in Codex Desktop connected to the same app-server and finish signing in there. If Desktop uses a separate service, enable the shared background service in CodexBar and relaunch Desktop. Bridge will wait for Codex to resolve the request."
+            return handoff + (canInterrupt ? " You can also interrupt this turn." : "")
+        }
+        return instruction + (canInterrupt ? " You can interrupt this turn." : "")
+    }
+
+    func presentation(modes: Set<BridgeElicitationMode>, approvalOptions: BridgeApprovalOptions) -> Presentation? {
+        guard canPresent(in: modes) else { return nil }
         switch source {
         case let .rpc(request):
             switch request.form {
-            case let .approval(scopes, details):
-                let message = scopes.contains(.session) ? details + "\n\n" + approvalOptions.sessionDescription(for: request) : details
-                return ["message": .string(message), "requestedSchema": approvalOptions.schema(for: scopes)]
-            case let .input(schema): return ["message": .string(content), "requestedSchema": schema]
-            case let .questions(form): return form.presentation(options: approvalOptions)
+            case let .approval(_, scopes, details):
+                return .init(form: ["message": .string(details), "requestedSchema": approvalOptions.schema(for: scopes)])
+            case let .mcp(elicitation): return elicitation.presentation(modes: modes, options: approvalOptions, stage: stage)
+            case let .questions(form): return form.presentation(options: approvalOptions).map { .init(form: $0) }
             }
         case let .message(questions, _):
-            return questions.form.presentation(excluding: answered, options: approvalOptions)
+            return questions.form.presentation(excluding: answered, options: approvalOptions).map { .init(form: $0) }
         }
     }
 }
 
 nonisolated struct BridgePendingRequests {
     private static let limit = 64
+    static let maximumRPCBytes = 8 * 1024 * 1024
     private var open: [String: BridgePendingRequest] = [:]
     private var files: [BridgeTurnKey: [String: [String]]] = [:]
 
@@ -116,6 +173,13 @@ nonisolated struct BridgePendingRequests {
         // 异步提问可能留到轮次结束后再答, 与需要即时响应的 RPC 分开计数
         let sameKind = open.values.filter { $0.isMessageQuestion == request.isMessageQuestion }
         guard sameKind.count < Self.limit else { return false }
+        if case let .rpc(rpc) = request.source {
+            let used = sameKind.reduce(0) { sum, pending in
+                guard case let .rpc(other) = pending.source else { return sum }
+                return sum + other.encodedBytes
+            }
+            guard rpc.encodedBytes <= Self.maximumRPCBytes - used else { return false }
+        }
         open[request.id] = request
         return true
     }
@@ -131,6 +195,13 @@ nonisolated struct BridgePendingRequests {
 
     mutating func setPresentation(_ presentation: Task<BridgeJSON, Error>?, id: UUID, for requestID: String) {
         open[requestID]?.presentations[id] = presentation
+    }
+
+    mutating func advance(_ id: String, to stage: BridgePendingRequest.Stage) {
+        open[id]?.stage = stage
+        for presentation in open[id]?.presentations.values ?? [:].values {
+            presentation.cancel()
+        }
     }
 
     @discardableResult
@@ -184,17 +255,20 @@ nonisolated struct BridgePendingRequests {
         files.removeAll()
     }
 
-    func disallowedApprovals(in tasks: Set<String>, permissions: BridgePermissions) -> [BridgePendingRequest] {
-        open.values.filter { tasks.contains($0.task) && $0.disallowsApproval(under: permissions) }
+    func invalidatedRequests(in tasks: Set<String>, permissions: BridgePermissions) -> [BridgePendingRequest] {
+        open.values.filter { tasks.contains($0.task) && $0.invalidated(by: permissions) }
     }
 
-    mutating func removeRequests(for tasks: Set<String>) -> [BridgePendingRequest] {
-        let declined = open.values.filter { tasks.contains($0.task) && !$0.isMessageQuestion }
+    mutating func removeRequests(for tasks: Set<String>) -> [String: [BridgeRPCRequest]] {
+        var rpcsByTask: [String: [BridgeRPCRequest]] = [:]
         for request in open.values where tasks.contains(request.task) {
             close(request.id)
+            if case let .rpc(rpc) = request.source {
+                rpcsByTask[request.task, default: []].append(rpc)
+            }
         }
         files = files.filter { !tasks.contains($0.key.task) }
-        return declined
+        return rpcsByTask
     }
 
     mutating func recordFiles(_ paths: [String]?, item: String, in key: BridgeTurnKey) {
@@ -221,7 +295,7 @@ extension BridgeRuntime {
         using presentForm: @escaping @Sendable (BridgeJSON) async throws -> BridgeJSON
     ) async throws -> BridgeJSON {
         try Task.checkCancellation()
-        _ = try requests.pending(task: task, id: requestID)
+        let stage = try requests.pending(task: task, id: requestID).stage
         let id = UUID()
         let presentation = Task {
             try Task.checkCancellation()
@@ -232,11 +306,9 @@ extension BridgeRuntime {
         let result = await withTaskCancellationHandler {
             await presentation.result
         } onCancel: { presentation.cancel() }
-        // 工具取消时保持静默, 其他客户端完成请求时向仍在等待的调用报告关闭
-        try Task.checkCancellation()
-        if presentation.isCancelled {
-            _ = try requireTask(task, configurationID: configurationID)
-            throw BridgeFailure("request_closed")
+        _ = try requireTask(task, configurationID: configurationID)
+        guard try requests.pending(task: task, id: requestID).stage == stage else {
+            throw BridgeFailure("request_phase_changed", "Retry codex_respond to continue the current step.")
         }
         return try result.get()
     }

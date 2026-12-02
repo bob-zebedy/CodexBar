@@ -28,10 +28,11 @@ actor AppServerActivityBackfill {
                     socketURL: socketURL, retainsNotifications: false, logStorage: logStorage,
                     connectionName: "activity/backfill", maximumMessageSize: maximumMessageSize
                 )
-                defer { connection.close() }
                 try connection.initialize(clientName: "codex_bar_activity_backfill", minimumVersion: CodexVersionReader.minimumAppServerVersion)
                 let request = ActivityRequests.items(reference, limit: limit, cursor: cursor)
-                return try connection.request(request.method, params: request.params)
+                let result: ActivityItemsPage = try connection.request(request.method, params: request.params)
+                connection.close(waitForPeer: false)
+                return result
             }
             guard page.nextCursor == nil || page.nextCursor != cursor, page.data.allSatisfy({ $0.turnId == reference.turnID }) else { throw AppServerError.invalidServerResponse }
             return Page(items: page.data, nextCursor: page.nextCursor, limit: pageLimit)

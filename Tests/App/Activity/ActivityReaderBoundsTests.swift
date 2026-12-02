@@ -8,7 +8,7 @@ struct ActivityReaderBoundsTests {
         defer { try? directory.remove() }
         let threads = (0 ..< 12).map { "thread-\($0)" }
         let server = try SharedServerFixture { peer in
-            try Self.initialize(peer)
+            try peer.completeInitialization()
             var inspected = Set<String>()
             while let request = try? peer.readMessage() {
                 let id = (request["params"] as? [String: Any])?["threadId"] as? String
@@ -65,7 +65,7 @@ struct ActivityReaderBoundsTests {
         let release = DispatchSemaphore(value: 0)
         defer { release.signal() }
         let server = try SharedServerFixture { peer in
-            try Self.initialize(peer)
+            try peer.completeInitialization()
             for cursor in cursors {
                 let request = try peer.readMessage()
                 #expect(request["method"] as? String == "thread/loaded/list")
@@ -106,7 +106,7 @@ struct ActivityReaderBoundsTests {
         let release = DispatchSemaphore(value: 0)
         defer { release.signal() }
         let server = try SharedServerFixture { peer in
-            try Self.initialize(peer)
+            try peer.completeInitialization()
             let first = try peer.readMessage()
             try peer.reply(to: first, result: ["data": [], "nextCursor": "last"])
             let last = try peer.readMessage()
@@ -150,7 +150,7 @@ struct ActivityReaderBoundsTests {
         defer { try? directory.remove() }
         let now = Date().addingTimeInterval(-60)
         let server = try SharedServerFixture(connections: 3, concurrentConnections: true) { peer in
-            try Self.initialize(peer)
+            try peer.completeInitialization()
             while let request = try? peer.readMessage() {
                 let params = request["params"] as? [String: Any] ?? [:]
                 let id = params["threadId"] as? String ?? ""
@@ -227,12 +227,6 @@ struct ActivityReaderBoundsTests {
         await reader.stop()
         try server.finish()
     }
-
-    private nonisolated static func initialize(_ peer: SharedServerFixture.Peer) throws {
-        let request = try peer.readMessage()
-        try peer.reply(to: request, result: ["userAgent": "codex/0.162.0"])
-        _ = try peer.readMessage()
-    }
 }
 
 extension ActivityReaderBoundsTests {
@@ -242,9 +236,7 @@ extension ActivityReaderBoundsTests {
         defer { try? directory.remove() }
         let now = Date().addingTimeInterval(-60)
         let server = try SharedServerFixture { peer in
-            let request = try peer.readMessage()
-            try peer.reply(to: request, result: ["userAgent": "codex/0.162.0"])
-            _ = try peer.readMessage()
+            try peer.completeInitialization()
             while let request = try? peer.readMessage() {
                 let params = request["params"] as? [String: Any] ?? [:]
                 let id = params["threadId"] as? String ?? ""

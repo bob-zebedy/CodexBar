@@ -11,7 +11,7 @@ final nonisolated class SharedServerFixture: @unchecked Sendable {
     private let lock = NSLock()
     private var failure: (any Error)?
 
-    init(connections: Int = 1, concurrentConnections: Bool = false, handshakePath: String = "/", handler: @escaping @Sendable (Peer) throws -> Void) throws {
+    init(connections: Int = 1, concurrentConnections: Bool = false, handshakePath: String = "/", handshakeResponse: (@Sendable (String) -> Data)? = nil, handler: @escaping @Sendable (Peer) throws -> Void) throws {
         descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
         guard descriptor >= 0 else { throw FixtureError.io }
         var address = sockaddr_un()
@@ -49,7 +49,7 @@ final nonisolated class SharedServerFixture: @unchecked Sendable {
                         defer { Darwin.close(client) }
                         do {
                             let peer = Peer(descriptor: client)
-                            try peer.handshake(path: handshakePath)
+                            try peer.handshake(path: handshakePath, response: handshakeResponse)
                             try handler(peer)
                         } catch {
                             lock.withLock { failure = error }
@@ -86,7 +86,7 @@ final nonisolated class SharedServerFixture: @unchecked Sendable {
     struct Peer {
         let descriptor: Int32
 
-        func handshake(path: String) throws {
+        func handshake(path: String, response: (@Sendable (String) -> Data)?) throws {
             var header = Data()
             while !header.suffix(4).elementsEqual([13, 10, 13, 10]), header.count < 16384 {
                 try header.append(read(1))
@@ -95,25 +95,43 @@ final nonisolated class SharedServerFixture: @unchecked Sendable {
             try #require(text.hasPrefix("GET \(path) HTTP/1.1\r\n"))
             let key = try #require(text.components(separatedBy: "\r\n").first { $0.hasPrefix("Sec-WebSocket-Key: ") }?.dropFirst(19))
             let accept = Data(Insecure.SHA1.hash(data: Data((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").utf8))).base64EncodedString()
-            try write(Data("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: \(accept)\r\n\r\n".utf8))
+            try write(response?(accept) ?? Data("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: \(accept)\r\n\r\n".utf8))
+        }
+
+        func completeInitialization() throws {
+            let request = try readMessage()
+            try #require(request["method"] as? String == "initialize")
+            try reply(to: request, result: ["userAgent": "codex/0.162.0"])
+            let notification = try readMessage()
+            try #require(notification["method"] as? String == "initialized")
         }
 
         func readMessage() throws -> [String: Any] {
-            let data = try readPayload(opcode: 1)
-            return try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            let frame = try readClientFrame()
+            if frame.firstByte == 0x88 {
+                throw FixtureError.closed
+            }
+            try #require(frame.firstByte == 0x81)
+            return try #require(JSONSerialization.jsonObject(with: frame.payload) as? [String: Any])
         }
 
         func readPayload(opcode: UInt8) throws -> Data {
+            let frame = try readClientFrame()
+            try #require(frame.firstByte == 0x80 | opcode)
+            return frame.payload
+        }
+
+        private func readClientFrame() throws -> (firstByte: UInt8, payload: Data) {
             let header = try [UInt8](read(2))
-            #expect(header[0] == 0x80 | opcode)
-            #expect(header[1] & 0x80 != 0)
+            try #require(header[1] & 0x80 != 0)
             var length = Int(header[1] & 127)
             if length == 126 || length == 127 {
                 length = try read(length == 126 ? 2 : 8).reduce(0) { ($0 << 8) | Int($1) }
             }
             guard length < 65536 else { throw FixtureError.io }
             let mask = try [UInt8](read(4))
-            return try Data(read(length).enumerated().map { $0.element ^ mask[$0.offset % 4] })
+            let payload = try Data(read(length).enumerated().map { $0.element ^ mask[$0.offset % 4] })
+            return (header[0], payload)
         }
 
         func reply(to request: [String: Any], result: [String: Any]) throws {
@@ -146,6 +164,15 @@ final nonisolated class SharedServerFixture: @unchecked Sendable {
             try write(data)
         }
 
+        func expectEOF() throws {
+            var byte: UInt8 = 0
+            switch Darwin.read(descriptor, &byte, 1) {
+            case 0: return
+            case 1: throw FixtureError.unexpectedByteBeforeEOF(byte)
+            default: throw FixtureError.io
+            }
+        }
+
         private func read(_ count: Int) throws -> Data {
             var data = Data()
             while data.count < count {
@@ -169,5 +196,5 @@ final nonisolated class SharedServerFixture: @unchecked Sendable {
         }
     }
 
-    private enum FixtureError: Error { case io }
+    private enum FixtureError: Error { case io, closed, unexpectedByteBeforeEOF(UInt8) }
 }

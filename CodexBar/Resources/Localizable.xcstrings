@@ -3041,6 +3041,70 @@
         }
       }
     },
+    "bridge.permissions.interactive.allow" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow questions"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允许提问"
+          }
+        }
+      }
+    },
+    "bridge.permissions.interactive.deny" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Disallow questions"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "禁止提问"
+          }
+        }
+      }
+    },
+    "bridge.permissions.interactive.description" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "With “Allow”, you can still receive interactive questions. With “Deny”, you won’t receive these questions"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「允许」时仍可收到交互式提问，「禁止」时不会收到这类提问"
+          }
+        }
+      }
+    },
+    "bridge.permissions.interactive.title" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Interactive questions"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "交互式提问"
+          }
+        }
+      }
+    },
     "bridge.permissions.network.allow" : {
       "localizations" : {
         "en" : {
@@ -3126,13 +3190,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The user handles manual reviews. In automatic review, Codex approves or denies eligible requests"
+            "value" : "With “Manual review”, the user approves or denies requests. With “Automatic review”, Codex makes that decision for eligible requests"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "人工审批由用户负责。自动审批仅适用于符合条件的请求，由 Codex 决定是否批准"
+            "value" : "「人工审批」由用户决定是否批准请求，「自动审批」由 Codex 审核符合条件的请求"
           }
         }
       }
@@ -7862,13 +7926,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Show Codex task status with a glow at the top of the screen"
+            "value" : "Show Codex task status with a glow along the screen edge"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在屏幕顶部用流光显示 Codex 任务状态"
+            "value" : "在屏幕边缘用流光显示 Codex 任务状态"
           }
         }
       }
@@ -8205,6 +8269,70 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "设置任务完成或终止后，流光继续显示的时长"
+          }
+        }
+      }
+    },
+    "task-glow.position.bottom" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bottom"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "底部"
+          }
+        }
+      }
+    },
+    "task-glow.position.title" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Display Position"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "展示位置"
+          }
+        }
+      }
+    },
+    "task-glow.position.title.help" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose whether the glow appears at the top or bottom of each screen"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择在屏幕顶部或底部显示流光"
+          }
+        }
+      }
+    },
+    "task-glow.position.top" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Top"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顶部"
           }
         }
       }

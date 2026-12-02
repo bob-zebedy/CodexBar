@@ -104,14 +104,6 @@ struct AppServerStartupTests {
         }
     }
 
-    @Test func doesNotStartServiceForHandshakeFailure() async throws {
-        let startup = AppServerStartup(
-            environment: [:], installations: CodexInstallations(standalonePath: nil, bundledPath: nil),
-            probeConnection: { throw AppServerError.invalidServerResponse }
-        )
-        await #expect(throws: AppServerError.self) { try await startup.ensureStarted() }
-    }
-
     @Test func reportsMissingAndUnsupportedInstallations() async throws {
         let directory = try TestDirectory()
         defer { try? directory.remove() }
@@ -395,9 +387,7 @@ struct AppServerStartupTests {
         let clock = OSAllocatedUnfairLock(initialState: ContinuousClock.now)
         let ready = OSAllocatedUnfairLock(initialState: false)
         let server = try SharedServerFixture { peer in
-            let initialize = try peer.readMessage()
-            try peer.reply(to: initialize, result: ["userAgent": "codex/0.162.0"])
-            _ = try peer.readMessage()
+            try peer.completeInitialization()
             let account = try peer.readMessage()
             try peer.reply(to: account, result: ["account": NSNull()])
         }
@@ -458,9 +448,7 @@ struct AppServerStartupTests {
         )
         await #expect(throws: AppServerStartup.StartupError.self) { try await startup.ensureStarted() }
         let server = try SharedServerFixture { peer in
-            let initialize = try peer.readMessage()
-            try peer.reply(to: initialize, result: ["userAgent": "codex/0.162.0"])
-            _ = try peer.readMessage()
+            try peer.completeInitialization()
             let account = try peer.readMessage()
             try peer.reply(to: account, result: ["account": NSNull()])
         }

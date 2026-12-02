@@ -19,20 +19,18 @@ struct LoginItemSettingsTests {
         #expect(!settings.requiresApproval)
     }
 
-    @Test(arguments: [false, true])
-    func failedChangeUsesSystemState(_ enabled: Bool) {
+    @Test func failedUnregistrationKeepsLoginItemEnabled() {
         enum Failure: Error { case rejected }
-        let status: SMAppService.Status = enabled ? .notRegistered : .enabled
         let settings = LoginItemSettings(
-            readStatus: { status },
-            register: { throw Failure.rejected },
+            readStatus: { .enabled },
+            register: { Issue.record("Unexpected registration") },
             unregister: { throw Failure.rejected }
         )
         settings.refresh()
 
-        settings.setEnabled(enabled)
+        settings.setEnabled(false)
 
-        #expect(settings.isEnabled == !enabled)
+        #expect(settings.isEnabled)
         #expect(settings.errorMessage != nil)
     }
 

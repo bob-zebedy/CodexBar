@@ -43,11 +43,7 @@ struct BridgeConfigurationForm: View {
                                 }
                             }
                             if permissions.sandbox == .workspaceWrite {
-                                VStack(spacing: 0) {
-                                    Divider()
-                                    directories
-                                }
-                                .padding(.leading, 14)
+                                nestedPermission { directories }
                             }
                             Divider()
                             permission("bridge.permissions.network.title", hint: "bridge.permissions.network.description", selection: networkSelection) {
@@ -60,6 +56,14 @@ struct BridgeConfigurationForm: View {
                             permission("bridge.permissions.approval.title", hint: "bridge.permissions.approval.description", selection: $permissions.approval) {
                                 ForEach(BridgePermissions.Approval.allCases, id: \.self) { approval in
                                     Text(approval.title).tag(approval)
+                                }
+                            }
+                            if permissions.supportsInputException {
+                                nestedPermission {
+                                    permission("bridge.permissions.interactive.title", hint: "bridge.permissions.interactive.description", selection: interactiveInputSelection) {
+                                        Text("bridge.permissions.interactive.deny").tag(false)
+                                        Text("bridge.permissions.interactive.allow").tag(true)
+                                    }
                                 }
                             }
                             Divider()
@@ -116,6 +120,18 @@ struct BridgeConfigurationForm: View {
 
     private var networkSelection: Binding<BridgePermissions.Network> {
         Binding(get: { permissions.effectiveNetwork }, set: { permissions.network = $0 })
+    }
+
+    private var interactiveInputSelection: Binding<Bool> {
+        Binding(get: { permissions.allowsInteractiveInput == true }, set: { permissions.allowsInteractiveInput = $0 ? true : nil })
+    }
+
+    private func nestedPermission(@ViewBuilder content: () -> some View) -> some View {
+        VStack(spacing: 0) {
+            Divider()
+            content()
+        }
+        .padding(.leading, 14)
     }
 
     private var directories: some View {

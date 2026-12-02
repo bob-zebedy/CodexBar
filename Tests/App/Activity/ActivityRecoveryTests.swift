@@ -44,9 +44,7 @@ struct ActivityRecoveryTests {
         let release = DispatchSemaphore(value: 0)
         defer { release.signal() }
         let server = try SharedServerFixture { peer in
-            let initialize = try peer.readMessage()
-            try peer.reply(to: initialize, result: ["userAgent": "codex/0.162.0"])
-            _ = try peer.readMessage()
+            try peer.completeInitialization()
             let loaded = try peer.readMessage()
             try peer.reply(to: loaded, result: ["data": []])
             _ = release.wait(timeout: .now() + 5)
@@ -90,9 +88,7 @@ struct ActivityRecoveryTests {
         defer { release.signal() }
         let timestamp = Date().timeIntervalSince1970
         let server = try SharedServerFixture { peer in
-            let initialize = try peer.readMessage()
-            try peer.reply(to: initialize, result: ["userAgent": "codex/0.162.0"])
-            _ = try peer.readMessage()
+            try peer.completeInitialization()
             let loaded = try peer.readMessage()
             try peer.reply(to: loaded, result: ["data": ["thread"]])
             let thread: [String: Any] = ["id": "thread", "source": "cli", "createdAt": timestamp, "cwd": "/tmp", "status": ["type": "active", "activeFlags": []]]
@@ -149,9 +145,7 @@ struct ActivityRecoveryTests {
         defer { release.signal() }
         let timestamp = Date().timeIntervalSince1970
         let server = try SharedServerFixture { peer in
-            let initialize = try peer.readMessage()
-            try peer.reply(to: initialize, result: ["userAgent": "codex/0.162.0"])
-            _ = try peer.readMessage()
+            try peer.completeInitialization()
             let loaded = try peer.readMessage()
             try peer.reply(to: loaded, result: ["data": ["thread"]])
             let thread: [String: Any] = ["id": "thread", "source": "cli", "createdAt": timestamp, "cwd": "/tmp", "status": ["type": "active", "activeFlags": []]]

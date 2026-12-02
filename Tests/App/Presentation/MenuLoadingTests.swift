@@ -246,9 +246,7 @@ struct MenuLoadingTests {
 
     private func makeServer(signedIn: Bool) throws -> SharedServerFixture {
         try SharedServerFixture { peer in
-            let initialize = try peer.readMessage()
-            try peer.reply(to: initialize, result: ["userAgent": "codex/0.162.0"])
-            _ = try peer.readMessage()
+            try peer.completeInitialization()
             let account = try peer.readMessage()
             if signedIn {
                 try peer.reply(to: account, result: ["account": ["type": "chatgpt", "email": "a@example.test", "planType": "pro"]])

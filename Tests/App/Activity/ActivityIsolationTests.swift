@@ -69,9 +69,7 @@ struct ActivityIsolationTests {
         defer { release.signal() }
         let now = Date().addingTimeInterval(-60)
         let server = try SharedServerFixture { peer in
-            let initialize = try peer.readMessage()
-            try peer.reply(to: initialize, result: ["userAgent": "codex/0.162.0"])
-            _ = try peer.readMessage()
+            try peer.completeInitialization()
             var emitted = false
             while let request = try? peer.readMessage() {
                 let method = request["method"] as? String
@@ -141,9 +139,7 @@ struct ActivityIsolationTests {
         let blocker = try directory.write("blocked", to: "event.db")
         let now = Date().addingTimeInterval(-60)
         let server = try SharedServerFixture { peer in
-            let initialize = try peer.readMessage()
-            try peer.reply(to: initialize, result: ["userAgent": "codex/0.162.0"])
-            _ = try peer.readMessage()
+            try peer.completeInitialization()
             try peer.reply(to: peer.readMessage(), result: ["data": ["healthy"]])
             for _ in 0 ..< 2 {
                 try peer.reply(to: peer.readMessage(), result: ["thread": Self.thread("healthy", now: now)])
@@ -358,9 +354,7 @@ extension ActivityIsolationTests {
 
     private nonisolated static func tokenServer(now: Date, phase: @escaping @Sendable () -> Int) throws -> SharedServerFixture {
         try SharedServerFixture { peer in
-            let initialize = try peer.readMessage()
-            try peer.reply(to: initialize, result: ["userAgent": "codex/0.162.0"])
-            _ = try peer.readMessage()
+            try peer.completeInitialization()
             var emitted = false
             var emittedPhase = 0
             while let request = try? peer.readMessage() {

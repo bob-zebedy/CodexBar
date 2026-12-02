@@ -25,6 +25,17 @@ enum TaskGlowColorRole: String, CaseIterable {
     }
 }
 
+enum TaskGlowPosition: String, CaseIterable {
+    case top, bottom
+
+    var title: String {
+        switch self {
+        case .top: String(localized: "task-glow.position.top")
+        case .bottom: String(localized: "task-glow.position.bottom")
+        }
+    }
+}
+
 enum TaskGlowAnimationSpeed: String, CaseIterable {
     case slow, standard, fast
 
@@ -47,6 +58,7 @@ enum TaskGlowAnimationSpeed: String, CaseIterable {
 
 struct TaskGlowAppearance: Equatable {
     var colors: [TaskGlowColorRole: String] = [:]
+    var position = TaskGlowPosition.top
     var animationSpeed = TaskGlowAnimationSpeed.standard
     var terminalDuration: TimeInterval = 10
     var brightness = 1.0
@@ -97,6 +109,7 @@ final class TaskGlowSettings: ObservableObject {
     private let defaults: UserDefaults
     private let previewSubject = PassthroughSubject<TaskGlowPreviewRequest, Never>()
     private static let enabledKey = "TaskGlow.isEnabled"
+    private static let positionKey = "TaskGlow.position"
     private static let speedKey = "TaskGlow.animationSpeed"
     private static let durationKey = "TaskGlow.terminalDurationSeconds"
     private static let brightnessKey = "TaskGlow.brightness"
@@ -152,6 +165,12 @@ final class TaskGlowSettings: ObservableObject {
         appearance.colors[role] = hex
     }
 
+    func setPosition(_ position: TaskGlowPosition) {
+        guard appearance.position != position else { return }
+        defaults.set(position.rawValue, forKey: Self.positionKey)
+        appearance.position = position
+    }
+
     func setAnimationSpeed(_ speed: TaskGlowAnimationSpeed) {
         guard appearance.animationSpeed != speed else { return }
         defaults.set(speed.rawValue, forKey: Self.speedKey)
@@ -178,6 +197,9 @@ final class TaskGlowSettings: ObservableObject {
             if let hex = defaults.string(forKey: colorKey(role)), TaskGlowAppearance.decodeColor(hex) != nil {
                 appearance.colors[role] = hex
             }
+        }
+        if let rawPosition = defaults.string(forKey: positionKey), let position = TaskGlowPosition(rawValue: rawPosition) {
+            appearance.position = position
         }
         if let rawSpeed = defaults.string(forKey: speedKey), let speed = TaskGlowAnimationSpeed(rawValue: rawSpeed) {
             appearance.animationSpeed = speed

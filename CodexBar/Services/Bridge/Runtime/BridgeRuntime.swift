@@ -5,6 +5,8 @@ actor BridgeRuntime {
     typealias Connector = @Sendable (BridgeConnectionPurpose) throws -> any BridgeUpstream
     let directory: URL
     let connect: Connector
+    let privacy: BridgeLogPrivacy
+    let protectedDirectories: [String]
     private var database: BridgeStore?
     var store: BridgeStore {
         get throws {
@@ -21,6 +23,7 @@ actor BridgeRuntime {
     }
 
     private var pendingToolUses: [UUID: (amount: Int64, waitingForLock: Bool)] = [:]
+    var interactiveStarts: [BridgeOperationKey: InteractiveStart] = [:]
     private var usageRetry: Task<Void, Never>?
     private var configurationObservers: [UUID: AsyncStream<[BridgeConfiguration]>.Continuation] = [:]
     private(set) var configurations: [BridgeConfiguration] = [] {
@@ -33,35 +36,93 @@ actor BridgeRuntime {
 
     var activeTasks: [String: BridgeTaskRecord] = [:]
     private(set) var deletedThreads = Set<String>()
-    var connection: (any BridgeUpstream)?
+    var connections: [BridgeFormCapabilities: any BridgeUpstream] = [:]
+    struct ThreadRoute {
+        let clientModes: Set<BridgeElicitationMode>
+        var capabilities: BridgeFormCapabilities
+        var needsFormNegotiation = false
+    }
+
+    var routes: [String: ThreadRoute] = [:]
+    var connectionRetry: [BridgeFormCapabilities: (at: Date, delay: Double)] = [:]
+    var nextRoute = 0
     var pump: Task<Void, Never>?
-    private var deferredEvent: BridgeJSON?
+    private var deferredEvent: (route: BridgeFormCapabilities, message: BridgeJSON)?
+    struct ThreadActivity: Equatable {
+        let turn: String
+        let status: BridgeTurnStatus
+    }
+
     private struct DeferredTurnEvents {
         var events: [Data] = []
         var needsSnapshot = false
         var retryAt = ContinuousClock.now + .seconds(1)
+        var snapshotDelay = 1
+        var startedTurn: String?
+        var completedTurn: (id: String, status: BridgeTurnStatus)?
+        var activity: ThreadActivity?
+
+        func activeTurn(previous: String?) -> String? {
+            let latest = startedTurn ?? previous
+            return completedTurn?.id == latest ? nil : latest
+        }
+
+        mutating func observe(_ event: BridgeJSON, previous: String?) {
+            guard event["id"] == .null else { return }
+            let params = event["params"]
+            func turnID() -> String? {
+                (try? params.required("turnId")) ?? (try? params["turn"].required("id"))
+            }
+            switch event["method"] {
+            case "turn/started":
+                guard let turn = turnID() else { return }
+                startedTurn = turn
+                completedTurn = nil
+                activity = nil
+            case "turn/completed":
+                guard let turn = turnID(), turn == (startedTurn ?? previous) else { return }
+                completedTurn = (turn, BridgeTurnStatus(upstream: params["turn"]["status"]))
+                activity = nil
+            case "thread/status/changed":
+                activity = nil
+                if let turn = (try? params.required("turnId")) ?? activeTurn(previous: previous), let status = BridgeRuntime.activeStatus(params["status"]) {
+                    activity = ThreadActivity(turn: turn, status: status)
+                }
+            default: break
+            }
+        }
+
+        mutating func postponeSnapshot() {
+            retryAt = .now + .seconds(snapshotDelay)
+            snapshotDelay = min(30, snapshotDelay * 2)
+        }
     }
 
     private var deferredTurns: [String: DeferredTurnEvents] = [:]
     private var deferredTurnBytes = 0
     enum ThreadSubscription: Equatable {
-        case verified(BridgePermissions), unverified, retiring(turn: String)
+        case reconciling(verified: BridgePermissions?, userThread: Bool, activity: ThreadActivity?)
+        case verified(BridgePermissions, userThread: Bool = false), unverified, retiring(turn: String)
 
         var isTrackingTask: Bool {
             switch self {
             case .verified, .unverified: true
-            case .retiring: false
+            case .reconciling, .retiring: false
             }
         }
 
         func hasVerifiedPolicy(_ permissions: BridgePermissions) -> Bool {
-            guard case let .verified(applied) = self else { return false }
+            guard case let .verified(applied, _) = self else { return false }
             return applied.hasSamePolicy(as: permissions)
         }
 
         func permits(_ request: BridgeRPCRequest) -> Bool {
             guard isTrackingTask else { return false }
-            guard request.method.isApproval else { return true }
+            if request.needsUserThread(under: request.permissions) {
+                guard case .verified(_, true) = self else { return false }
+                return request.supportsInputException && request.permissions.usesInteractiveInput && hasVerifiedPolicy(request.permissions)
+            }
+            guard request.isApproval else { return true }
             return hasVerifiedPolicy(request.permissions)
         }
     }
@@ -69,8 +130,7 @@ actor BridgeRuntime {
     var subscriptions: [String: ThreadSubscription] = [:]
     var buffers: [String: BridgeTurnEvents] = [:]
     var requests = BridgePendingRequests()
-    var lastConnectionAttempt = Date.distantPast
-    var retrySeconds: Double = 1
+
     struct Waiter {
         let task: String
         let turn: String
@@ -82,11 +142,13 @@ actor BridgeRuntime {
     private var nextPruneAt = Date.distantPast
     var recoveryAfter: [String: Date] = [:]
 
-    init(directory: URL = BridgeStore.directory, defaults: UserDefaults = .standard, connect: @escaping Connector = { try BridgeControlConnection(socket: CodexPaths.appServerSocket(), purpose: $0) }) {
+    init(directory: URL = BridgeStore.directory, defaults: UserDefaults = .standard, privacy: BridgeLogPrivacy = .shared, connect: @escaping Connector = { try BridgeControlConnection(socket: CodexPaths.appServerSocket(), purpose: $0) }) {
         self.directory = directory
         self.defaults = defaults
         enabled = OSAllocatedUnfairLock(initialState: defaults.bool(forKey: Self.enabledKey))
         self.connect = connect
+        self.privacy = privacy
+        protectedDirectories = [directory, privacy.interactive?.directory].compactMap { $0.map { CodexPaths.canonicalPath($0.path) } }
     }
 
     func load() throws {
@@ -94,7 +156,7 @@ actor BridgeRuntime {
         if isEnabled || FileManager.default.fileExists(atPath: BridgeStore.databaseURL(in: directory).path) {
             try openStore()
         } else {
-            BridgeLogPrivacy.shared.finishRestoration()
+            privacy.finishRestoration()
         }
     }
 
@@ -118,13 +180,13 @@ actor BridgeRuntime {
         guard database == nil else { return }
         let db = try BridgeStore(directory: directory)
         try db.prune(now: Date())
-        try db.forEachTaskID(BridgeLogPrivacy.shared.register)
+        try db.forEachTaskID(privacy.register)
         let restored = try db.activeTasks()
         configurations = try db.configurations()
         activeTasks = Dictionary(uniqueKeysWithValues: restored.map { ($0.id, $0) })
         nextPruneAt = Date().addingTimeInterval(Self.pruneInterval)
         database = db
-        BridgeLogPrivacy.shared.finishRestoration()
+        privacy.finishRestoration()
     }
 
     func pruneIfNeeded(now: Date = Date()) throws {
@@ -171,31 +233,126 @@ actor BridgeRuntime {
     }
 
     private func stopProcessing() {
+        cancelInteractiveStarts(error: BridgeFailure("unauthorized"))
         flushPendingToolUses()
         pump?.cancel()
         pump = nil
         buffers.removeAll()
-        disconnect()
-    }
-
-    func disconnect() {
-        connection?.close()
-        connection = nil
+        for connection in connections.values {
+            connection.close(waitForPeer: true)
+        }
+        connections.removeAll()
+        routes.removeAll()
+        connectionRetry.removeAll()
         deferredEvent = nil
         deferredTurns.removeAll()
         deferredTurnBytes = 0
         subscriptions.removeAll()
         requests.disconnect()
-        for turn in buffers.keys {
+        for id in Array(waiters.keys) {
+            wake(id)
+        }
+        recoveryAfter.removeAll()
+    }
+
+    func route(for task: String?) -> BridgeFormCapabilities {
+        task.flatMap { routes[$0]?.capabilities } ?? []
+    }
+
+    func subscribedRoute(for task: String) -> BridgeFormCapabilities? {
+        guard routes[task]?.needsFormNegotiation != true else { return nil }
+        return route(for: task)
+    }
+
+    func connection(for task: String) -> (any BridgeUpstream)? {
+        subscribedRoute(for: task).flatMap { connections[$0] }
+    }
+
+    private func canConnect(to route: BridgeFormCapabilities, at now: Date) -> Bool {
+        (connectionRetry[route]?.at ?? .distantPast) <= now
+    }
+
+    @discardableResult
+    func open(_ route: BridgeFormCapabilities) throws -> any BridgeUpstream {
+        if let connection = connections[route] {
+            return connection
+        }
+        guard canConnect(to: route, at: .now) else { throw BridgeFailure("bridge_reconnecting") }
+        do {
+            let connection = try connect(.live(route))
+            connections[route] = connection
+            connectionRetry[route] = nil
+            return connection
+        } catch {
+            let delay = min(60, (connectionRetry[route]?.delay ?? 1) * 2)
+            connectionRetry[route] = (Date().addingTimeInterval(delay), delay)
+            throw error
+        }
+    }
+
+    func disconnect(_ route: BridgeFormCapabilities) {
+        connections.removeValue(forKey: route)?.closeImmediately()
+        connectionRetry[route] = (Date().addingTimeInterval(1), 1)
+        if deferredEvent?.route == route {
+            deferredEvent = nil
+        }
+        let tasks = Set(subscriptions.keys.filter { self.route(for: $0) == route })
+        _ = requests.removeRequests(for: tasks)
+        for task in tasks {
+            _ = removeDeferredTurn(task)
+            recoveryAfter[task] = nil
+            if case .retiring = subscriptions.removeValue(forKey: task) {
+                routes[task] = nil
+            }
+        }
+        for (turn, buffer) in buffers where tasks.contains(buffer.task) {
             buffers[turn]?.needsHistory = true
             buffers[turn]?.historyScan = nil
             buffers[turn]?.historyUnavailable = false
             buffers[turn]?.terminalHistoryRead = false
         }
-        for id in Array(waiters.keys) {
-            wake(id)
+        wakeWaiters(for: tasks)
+    }
+
+    private func nextLiveEvent() -> (route: BridgeFormCapabilities, message: BridgeJSON)? {
+        let routes = connections.keys.sorted { $0.rawValue < $1.rawValue }
+        for _ in routes {
+            let route = routes[nextRoute % routes.count]
+            nextRoute = (nextRoute + 1) % routes.count
+            do {
+                if let message = try connections[route]?.pollEvent() {
+                    return (route, message)
+                }
+            } catch {
+                disconnect(route)
+            }
         }
-        recoveryAfter.removeAll()
+        return nil
+    }
+
+    func prepareNextTurn(_ task: BridgeTaskRecord) throws {
+        let permissions = try requireConfiguration(task.configurationID).permissions
+        guard var route = routes[task.id] else { throw BridgeFailure("bridge_reconnecting") }
+        let target = BridgeFormCapabilities(route.clientModes, standardInput: permissions.standardFormInput)
+        let changesConnection = target != route.capabilities
+        guard changesConnection || subscriptions[task.id]?.hasVerifiedPolicy(permissions) != true else { return }
+        guard deferredTurns[task.id] == nil else { throw BridgeFailure("bridge_reconnecting") }
+        if changesConnection {
+            try open(target)
+        }
+        if subscriptions[task.id] != nil {
+            _ = try call("thread/unsubscribe", ["threadId": .string(task.id)])
+            subscriptions[task.id] = nil
+        }
+        if changesConnection {
+            route.capabilities = target
+            route.needsFormNegotiation = true
+            routes[task.id] = route
+        }
+        try restore(task)
+        guard subscriptions[task.id]?.hasVerifiedPolicy(permissions) == true else {
+            throw BridgeFailure("policy_mismatch", "Codex has not applied the updated permissions to this thread. Start a new task to use them.")
+        }
     }
 
     // MARK: - 客户端配置与任务归属
@@ -206,7 +363,7 @@ actor BridgeRuntime {
         var normalized = permissions
         normalized.writableRoots = permissions.writableRoots.map(CodexPaths.canonicalPath)
         guard normalized.isValid else { throw BridgeFailure("invalid_configuration") }
-        if normalized.hasProtectedWritableRoot(under: CodexPaths.canonicalPath(directory.path)) {
+        if protectedDirectories.contains(where: normalized.hasProtectedWritableRoot) {
             throw BridgeFailure("invalid_configuration", String(localized: "bridge.permissions.directories.protected"))
         }
         return BridgeConfiguration(id: configurationID, name: name, permissions: normalized)
@@ -231,10 +388,11 @@ actor BridgeRuntime {
         updated.usageCount = previous.usageCount
         try store.updateConfiguration(updated)
         configurations[index] = updated
-        guard !previous.permissions.hasSamePolicy(as: updated.permissions) else { return }
+        guard previous.permissions != updated.permissions else { return }
+        cancelInteractiveStarts(for: configurationID, error: BridgeFailure("policy_mismatch"))
         let tasks = Set(activeTasks.values.filter { $0.configurationID == configurationID }.map(\.id))
-        for request in requests.disallowedApprovals(in: tasks, permissions: updated.permissions) {
-            try? resolve(request, response: ["action": "decline"])
+        for request in requests.invalidatedRequests(in: tasks, permissions: updated.permissions) {
+            try? decline(request)
         }
     }
 
@@ -246,6 +404,7 @@ actor BridgeRuntime {
 
     func deleteConfiguration(_ configurationID: UUID) throws {
         let removedTaskIDs = try store.deleteConfiguration(configurationID)
+        cancelInteractiveStarts(for: configurationID, error: BridgeFailure("unauthorized"))
         pendingToolUses[configurationID] = nil
         configurations.removeAll { $0.id == configurationID }
         releaseTasks(removedTaskIDs)
@@ -254,16 +413,29 @@ actor BridgeRuntime {
     private func releaseTasks(_ removedTaskIDs: Set<String>) {
         guard !removedTaskIDs.isEmpty else { return }
         deletedThreads.subtract(removedTaskIDs)
+        let rpcsByTask = requests.removeRequests(for: removedTaskIDs)
         var finished: [String] = []
         for task in removedTaskIDs {
-            for event in removeDeferredTurn(task) {
-                try? declineDeferredRequest(JSONDecoder().decode(BridgeJSON.self, from: event))
+            let previous = activeTasks.removeValue(forKey: task)?.latestTurnID
+            let turn = if let pending = deferredTurns[task] {
+                pending.activeTurn(previous: previous)
+            } else {
+                previous
             }
-            let turn = activeTasks.removeValue(forKey: task)?.latestTurnID
+            let queued = removeDeferredTurn(task)
+            for (id, method) in Self.unresolvedRPCs(rpcsByTask[task] ?? [], queued: queued) {
+                try? declineRPC(method, id: id, task: task)
+            }
             recoveryAfter[task] = nil
-            guard subscriptions[task]?.isTrackingTask == true else { continue }
+            guard let subscription = subscriptions[task] else {
+                routes[task] = nil
+                continue
+            }
+            if case .retiring = subscription {
+                continue
+            }
             if let turn {
-                // 最后一个订阅者退出后, 运行中的线程可能再也收不到审批答复
+                // 保留订阅到本轮结束, 以免线程在最后一个订阅者退出后一直等审批答复
                 subscriptions[task] = .retiring(turn: turn)
             } else {
                 subscriptions[task] = nil
@@ -271,22 +443,24 @@ actor BridgeRuntime {
             }
         }
         wakeWaiters(for: removedTaskIDs)
-        for request in requests.removeRequests(for: removedTaskIDs) {
-            if case let .rpc(rpc) = request.source {
-                try? sendRPCResponse(rpc.method.declinedResult, to: rpc.method, id: rpc.id)
-            }
-        }
         for task in finished {
-            guard connection != nil else { break }
-            _ = try? call("thread/unsubscribe", ["threadId": .string(task)])
+            unsubscribeRetiredTask(task)
         }
         buffers = buffers.filter { !removedTaskIDs.contains($0.value.task) }
+    }
+
+    func unsubscribeRetiredTask(_ task: String) {
+        subscriptions[task] = nil
+        // 单个线程退订被拒时要保留共享连接, 其他任务可能还要用它回答请求
+        _ = try? call("thread/unsubscribe", ["threadId": .string(task)])
+        routes[task] = nil
     }
 
     func recordThreadDeletion(_ taskID: String) throws {
         guard !deletedThreads.contains(taskID) else { return }
         guard var record = try taskRecord(for: taskID) else {
             subscriptions[taskID] = nil
+            routes[taskID] = nil
             return
         }
         let store = try store
@@ -299,6 +473,7 @@ actor BridgeRuntime {
             try store.finishUnconfirmedClientReplies(for: record)
         }
         deletedThreads.insert(taskID)
+        routes[taskID] = nil
         activeTasks[taskID] = nil
         subscriptions[taskID] = nil
         recoveryAfter[taskID] = nil
@@ -409,28 +584,16 @@ actor BridgeRuntime {
         }
     }
 
-    func open() throws {
-        guard connection == nil else { return }
-        guard Date().timeIntervalSince(lastConnectionAttempt) >= retrySeconds else { throw BridgeFailure("bridge_reconnecting") }
-        lastConnectionAttempt = Date()
-        do {
-            connection = try connect(.live)
-            retrySeconds = 1
-        } catch { retrySeconds = min(60, retrySeconds * 2)
-            throw error
-        }
-    }
-
-    private func receiveLiveEvent(_ event: BridgeJSON) throws {
-        guard let task = event["params"]["threadId"].text else { return }
-        if event["method"] == "thread/deleted", event["id"] == .null {
-            try receive(event)
+    func receive(_ event: BridgeJSON) throws {
+        guard let method = event["method"].text, let task = event["params"]["threadId"].text else { return }
+        if method == "thread/deleted", event["id"] == .null {
+            try recordThreadDeletion(task)
             _ = removeDeferredTurn(task)
             return
         }
         if deferredTurns[task] == nil {
             do {
-                try receive(event)
+                try applyLiveEvent(event, method: method, taskID: task)
                 return
             } catch is TurnHistoryReadError {
                 deferredTurns[task] = DeferredTurnEvents()
@@ -439,9 +602,56 @@ actor BridgeRuntime {
         try deferTurnEvent(event, task: task)
     }
 
+    func deferredTurnRetry(for task: String) -> ContinuousClock.Instant? {
+        deferredTurns[task]?.retryAt
+    }
+
+    func reconcileResumedThread(_ task: String) throws {
+        guard case let .reconciling(permissions, userThread, activity) = subscriptions[task] else { return }
+        if let retry = deferredTurns[task]?.retryAt, retry > .now {
+            throw BridgeFailure("bridge_reconnecting")
+        }
+        do {
+            try refreshDeferredSnapshot(for: task, resumeActivity: activity)
+        } catch {
+            // 订阅已经恢复, 只需重查轮次历史, 等待期间收到的实时事件先留在这个线程的队列里
+            deferredTurns[task, default: DeferredTurnEvents(activity: activity)].postponeSnapshot()
+            throw error
+        }
+        subscriptions[task] = permissions.map { .verified($0, userThread: userThread) } ?? .unverified
+        if deferredTurns[task]?.events.isEmpty == true {
+            _ = removeDeferredTurn(task)
+        } else {
+            deferredTurns[task]?.retryAt = .now
+        }
+        wakeWaiters(for: [task])
+    }
+
+    private func refreshDeferredSnapshot(for task: String, resumeActivity: ThreadActivity? = nil) throws {
+        try refreshLatestTurnStatus(for: task)
+        guard let turn = activeTasks[task]?.latestTurnID else { return }
+        let queued = deferredTurns[task]
+        if queued?.needsSnapshot == true, let completed = queued?.completedTurn, completed.id == turn, completed.status.isTerminal {
+            try setStatus(completed.status, taskID: task, turnID: turn)
+        } else {
+            // 新轮次开始或原轮次结束时会清掉旧的活动状态, 此时不能再用恢复订阅时的旧值
+            let latest = if let queued {
+                queued.activity
+            } else {
+                resumeActivity
+            }
+            if let latest, latest.turn == turn {
+                try setStatus(latest.status, taskID: task, turnID: turn)
+            }
+        }
+    }
+
     private func deferTurnEvent(_ event: BridgeJSON, task: String) throws {
+        deferredTurns[task]?.observe(event, previous: activeTasks[task]?.latestTurnID)
         guard deferredTurns[task]?.needsSnapshot == false else {
-            try declineDeferredRequest(event)
+            if let id = event["id"].rpcID, let method = event["method"].text {
+                try declineRPC(method, id: id, task: task)
+            }
             return
         }
         let data = try event.data()
@@ -450,28 +660,51 @@ actor BridgeRuntime {
             deferredTurnBytes += data.count
             return
         }
-        // 超限时只让这个任务的游标过期, 拒绝未交付的请求, 待历史恢复后重建当前状态
+        // 丢弃暂存事件后, 这个任务的游标随之失效, 待历史恢复后再重建状态
+        // 队列里可能已有关闭通知, 只拒绝仍在等答复的 RPC
+        var snapshot = deferredTurns[task] ?? DeferredTurnEvents()
         let events = removeDeferredTurn(task)
-        deferredTurns[task] = DeferredTurnEvents(needsSnapshot: true)
+        snapshot.events.removeAll()
+        snapshot.needsSnapshot = true
+        deferredTurns[task] = snapshot
         buffers = buffers.filter { $0.value.task != task }
         wakeWaiters(for: [task])
-        for request in requests.removeRequests(for: [task]) {
-            if case let .rpc(rpc) = request.source {
-                try sendRPCResponse(rpc.method.declinedResult, to: rpc.method, id: rpc.id)
-            }
+        let rpcs = requests.removeRequests(for: [task])[task] ?? []
+        for (id, method) in Self.unresolvedRPCs(rpcs, queued: events, including: event) {
+            try declineRPC(method, id: id, task: task)
         }
-        for encoded in events {
-            try declineDeferredRequest(JSONDecoder().decode(BridgeJSON.self, from: encoded))
-        }
-        try declineDeferredRequest(event)
     }
 
-    private func declineDeferredRequest(_ event: BridgeJSON) throws {
-        guard let id = event["id"].rpcID, let method = event["method"].text else { return }
+    private static func unresolvedRPCs(_ pending: [BridgeRPCRequest], queued: [Data], including last: BridgeJSON? = nil) -> [(BridgeJSON, String)] {
+        var waiting: [BridgeJSON: (order: Int, method: String)] = [:]
+        for rpc in pending {
+            waiting[rpc.id] = (waiting.count, rpc.method.rawValue)
+        }
+        var order = waiting.count
+        func observe(_ event: BridgeJSON) {
+            if let id = event["id"].rpcID, let method = event["method"].text {
+                waiting[id] = (order, method)
+                order += 1
+            } else if event["method"] == "serverRequest/resolved", let id = event["params"]["requestId"].rpcID {
+                waiting[id] = nil
+            }
+        }
+        for bytes in queued {
+            if let event = try? JSONDecoder().decode(BridgeJSON.self, from: bytes) {
+                observe(event)
+            }
+        }
+        if let last {
+            observe(last)
+        }
+        return waiting.sorted { $0.value.order < $1.value.order }.map { ($0.key, $0.value.method) }
+    }
+
+    private func declineRPC(_ method: String, id: BridgeJSON, task: String) throws {
         if let known = BridgeRPCRequest.Method(rawValue: method) {
-            try sendRPCResponse(known.declinedResult, to: known, id: id)
+            try sendRPCResponse(known.declinedResult, to: known, id: id, task: task)
         } else {
-            try connection?.reject(method, id: id)
+            try connection(for: task)?.reject(method, id: id)
         }
     }
 
@@ -483,22 +716,34 @@ actor BridgeRuntime {
         return events
     }
 
-    private func retryDeferredTurn() throws {
+    private func retryDeferredTurn(until deadline: ContinuousClock.Instant) throws {
         guard let (task, pending) = deferredTurns.min(by: { $0.value.retryAt < $1.value.retryAt }), pending.retryAt <= .now else { return }
+        if case .reconciling = subscriptions[task] {
+            do { try reconcileResumedThread(task) } catch { return }
+            guard !pending.events.isEmpty else { return }
+        }
         deferredTurns[task]?.retryAt = .now + .seconds(1)
         do {
-            if let event = pending.events.first {
-                try receive(JSONDecoder().decode(BridgeJSON.self, from: event))
+            if pending.events.isEmpty {
+                do { try refreshDeferredSnapshot(for: task) } catch {
+                    deferredTurns[task]?.postponeSnapshot()
+                    return
+                }
+            }
+            for event in pending.events {
+                let message = try JSONDecoder().decode(BridgeJSON.self, from: event)
+                if let method = message["method"].text {
+                    try applyLiveEvent(message, method: method, taskID: task)
+                }
                 guard let delivered = deferredTurns[task]?.events.removeFirst() else { return }
                 deferredTurnBytes -= delivered.count
-                if pending.events.count > 1 {
+                if ContinuousClock.now >= deadline, deferredTurns[task]?.events.isEmpty == false {
                     deferredTurns[task]?.retryAt = .now
                     return
                 }
-            } else {
-                try refreshLatestTurnStatus(for: task)
             }
             deferredTurns[task] = nil
+            wakeWaiters(for: [task])
         } catch is TurnHistoryReadError {
             deferredTurns[task]?.retryAt = .now + .seconds(1)
         } catch let failure as BridgeSQLite.Failure where failure.isBusy {
@@ -506,85 +751,96 @@ actor BridgeRuntime {
         }
     }
 
+    private func recoverNextTask() throws {
+        let now = Date()
+        guard let task = activeTasks.values.first(where: { task in
+            subscriptions[task.id] == nil && (recoveryAfter[task.id] ?? .distantPast) <= now
+                && canConnect(to: route(for: task.id), at: now)
+        }) else { return }
+        let route = route(for: task.id)
+        defer {
+            // 路由正在等待重连时沿用它的重试时间, 以免线程再多等一轮
+            let pending = activeTasks[task.id] != nil && subscriptions[task.id] == nil
+            recoveryAfter[task.id] = pending && canConnect(to: route, at: now) ? now.addingTimeInterval(30) : nil
+        }
+        try restoreForObservation(task)
+    }
+
     func tick() -> Double {
         guard isEnabled else { return 1 }
+        var readEvent = false
         do {
             try pruneIfNeeded()
-            if connection == nil, activeTasks.isEmpty {
+            if connections.isEmpty, activeTasks.isEmpty {
                 return 1
             }
-            try open()
             let deadline = ContinuousClock.now.advanced(by: .milliseconds(15))
             for _ in 0 ..< 64 {
-                guard let event = try deferredEvent ?? connection?.next() else { break }
+                guard let event = deferredEvent ?? nextLiveEvent() else { break }
+                readEvent = true
                 do {
-                    try receiveLiveEvent(event)
+                    let deletion = event.message["method"] == "thread/deleted" && event.message["id"] == .null
+                    if let task = event.message["params"]["threadId"].text, deletion || subscribedRoute(for: task) == event.route {
+                        try receive(event.message)
+                    }
                     deferredEvent = nil
                 } catch let failure as BridgeSQLite.Failure where failure.isBusy {
                     // 按原顺序补写当前事件, 本地写锁期间保留其他客户端的审批
                     deferredEvent = event
                     return 0.25
+                } catch {
+                    disconnect(event.route)
+                    throw error
                 }
                 if ContinuousClock.now >= deadline {
                     break
                 }
             }
-            try retryDeferredTurn()
+            try retryDeferredTurn(until: deadline)
             for (turn, buffer) in buffers where buffer.delta.map({ Date().timeIntervalSince($0.since) >= 0.2 }) == true {
                 flushDelta(turn)
             }
-            if let record = activeTasks.values.first(where: { candidate in
-                subscriptions[candidate.id] == nil
-                    && (recoveryAfter[candidate.id] ?? .distantPast) <= Date()
-            }) {
-                recoveryAfter[record.id] = Date().addingTimeInterval(30)
-                try restoreForObservation(record)
-            }
-        } catch is TurnHistoryReadError {
-            return min(retrySeconds, 5)
-        } catch is CancellationError {
-            return 1
+            try recoverNextTask()
         } catch {
-            if !(error is BridgeFailure) {
-                disconnect()
-            }
-            return min(retrySeconds, 5)
+            return 1
         }
         let hasActiveWork = !waiters.isEmpty || activeTasks.values.contains { $0.status == .running } || requests.needsFastPolling(activeTasks: activeTasks)
-        return hasActiveWork ? 0.005 : 0.25
+        guard hasActiveWork else { return 0.25 }
+        return readEvent ? 0.005 : 0.05
     }
 
     func call(_ method: String, _ params: BridgeJSON) throws -> BridgeJSON {
         try Task.checkCancellation()
-        try open()
-        return try exchange(method, params)
+        return try exchange(method, params, route: route(for: params["threadId"].text))
     }
 
-    func exchange(_ method: String, _ params: BridgeJSON) throws -> BridgeJSON {
+    func exchange(_ method: String, _ params: BridgeJSON, route: BridgeFormCapabilities) throws -> BridgeJSON {
+        let connection = try open(route)
         do {
             return try AppServerRequestBudget.$finishesCurrentExchange.withValue(true) {
-                try connection!.call(method, params)
+                try connection.call(method, params)
             }
         } catch let AppServerError.serverError(error) {
             throw BridgeFailure(upstreamError: error, method: method)
         } catch {
-            disconnect()
+            disconnect(route)
             throw error
         }
     }
 
     // MARK: - MCP 工具执行
 
-    func execute(_ command: BridgeCommand, configurationID: UUID, presentForm: (@Sendable (BridgeJSON) async throws -> BridgeJSON)? = nil) async throws -> BridgeJSON {
+    func execute(_ command: BridgeCommand, configurationID: UUID, modes: Set<BridgeElicitationMode>, presentForm: @escaping @Sendable (BridgeJSON) async throws -> BridgeJSON) async throws -> BridgeJSON {
         try Task.checkCancellation()
         let configuration = try requireConfiguration(configurationID)
         do {
             switch command {
-            case let .submit(submission): return try submit(submission, configuration: configuration)
-            case let .wait(task, turn, after, seconds): return try await wait(task: task, turn: turn, after: after, seconds: seconds, configurationID: configurationID, supportsForms: presentForm != nil)
+            case let .submit(submission):
+                return try await submit(submission, configuration: configuration, modes: modes, presentForm: presentForm)
+            case let .wait(task, turn, after, seconds): return try await wait(task: task, turn: turn, after: after, seconds: seconds, configurationID: configurationID, modes: modes)
             case let .list(workspace, status, cursor): return try list(workspace: workspace, status: status, cursor: cursor, configurationID: configurationID)
             case let .respond(task, id, options):
-                return try await respond(task: task, id: id, configurationID: configurationID, approvalOptions: options, presentForm: presentForm)
+                return try await respond(task: task, id: id, configurationID: configurationID, approvalOptions: options, modes: modes, presentForm: presentForm)
             case let .interrupt(taskID, turn):
                 let record = try requireTask(taskID, configurationID: configurationID)
                 let status = try turnDetails(for: turn, in: record).status

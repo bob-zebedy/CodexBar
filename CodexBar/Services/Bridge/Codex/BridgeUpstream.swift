@@ -1,16 +1,55 @@
 import Foundation
 
 /// 实时连接要留住等待 RPC 响应时收到的通知, 历史连接读完分页就关闭
-nonisolated enum BridgeConnectionPurpose: Sendable {
-    case live, history
+nonisolated enum BridgeConnectionPurpose: Equatable, Sendable {
+    case live(BridgeFormCapabilities), history
+}
+
+nonisolated struct BridgeFormCapabilities: OptionSet, Hashable, Sendable {
+    let rawValue: Int
+    static let standardInput = Self(rawValue: 1)
+    static let legacyForm = Self(rawValue: 2)
+    static let openAIForm = Self(rawValue: 4)
+
+    init(rawValue: Int) {
+        self.rawValue = rawValue
+    }
+
+    init(_ modes: Set<BridgeElicitationMode>, standardInput: Bool) {
+        self = []
+        if standardInput, modes.contains(.form) {
+            insert(.standardInput)
+        }
+        if modes.contains(.legacyOpenAIForm) {
+            insert(.legacyForm)
+        }
+        if modes.contains(.openAIForm) {
+            insert(.openAIForm)
+        }
+    }
+
+    var extensions: [String: Any] {
+        var result: [String: Any] = [:]
+        if contains(.legacyForm) {
+            result["openai/form"] = [:]
+        }
+        if contains(.openAIForm) {
+            result["openai/elicitation"] = ["form": [:]]
+        }
+        if contains(.standardInput) {
+            result["openai/standard-form-input"] = [:]
+        }
+        return result
+    }
 }
 
 nonisolated protocol BridgeUpstream: AnyObject {
     func call(_ method: String, _ params: BridgeJSON) throws -> BridgeJSON
-    func next() throws -> BridgeJSON?
+    func pollEvent() throws -> BridgeJSON?
     func answer(_ method: BridgeRPCRequest.Method, id: BridgeJSON, result: BridgeJSON) throws
     func reject(_ method: String, id: BridgeJSON) throws
-    func close()
+    func close(waitForPeer: Bool)
+    func closeImmediately()
 }
 
 final nonisolated class BridgeControlConnection: BridgeUpstream {
@@ -19,8 +58,13 @@ final nonisolated class BridgeControlConnection: BridgeUpstream {
     private let session: AppServerSession
 
     init(socket: URL, purpose: BridgeConnectionPurpose, logs: AppServerLogStore = .shared) throws {
-        session = try AppServerSession(socketURL: socket, retainsNotifications: purpose == .live, logStorage: logs, connectionName: Self.connectionName, maximumMessageSize: Self.maximumMessageSize)
-        try session.initialize(clientName: "codexbar_bridge", minimumVersion: CodexVersionReader.minimumAppServerVersion)
+        let extensions: [String: Any] = if case let .live(capabilities) = purpose {
+            capabilities.extensions
+        } else {
+            [:]
+        }
+        session = try AppServerSession(socketURL: socket, retainsNotifications: purpose != .history, logStorage: logs, connectionName: Self.connectionName, maximumMessageSize: Self.maximumMessageSize)
+        try session.initialize(clientName: "codexbar_bridge", minimumVersion: CodexVersionReader.minimumAppServerVersion, extensions: extensions)
     }
 
     func call(_ method: String, _ params: BridgeJSON) throws -> BridgeJSON {
@@ -29,22 +73,26 @@ final nonisolated class BridgeControlConnection: BridgeUpstream {
         return try session.request(method, params: object)
     }
 
-    func next() throws -> BridgeJSON? {
-        guard let data = try session.nextEvent() else { return nil }
+    func pollEvent() throws -> BridgeJSON? {
+        guard let data = try session.nextEvent(waitIfEmpty: false) else { return nil }
         return try JSONDecoder().decode(BridgeJSON.self, from: data)
     }
 
     func answer(_ method: BridgeRPCRequest.Method, id: BridgeJSON, result: BridgeJSON) throws {
-        try session.sendMessage(BridgeJSON.object(["id": id, "result": result]).data(), method: method.rawValue)
+        try session.sendResponse(["id": id, "result": result], method: method.rawValue)
     }
 
     func reject(_ method: String, id: BridgeJSON) throws {
         let response: BridgeJSON = ["id": id, "error": ["code": .integer(-32601), "message": "Unsupported Bridge request"]]
-        try session.sendMessage(response.data(), method: method)
+        try session.sendResponse(response, method: method)
     }
 
-    func close() {
-        session.close()
+    func close(waitForPeer: Bool = true) {
+        session.close(waitForPeer: waitForPeer)
+    }
+
+    func closeImmediately() {
+        session.closeImmediately()
     }
 }
 

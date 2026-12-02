@@ -8,6 +8,7 @@ struct ActivityThreadFilteringTests {
     func titleThreadsDoNotBlockRecoveryOrProduceActivity(discoveredByNotification: Bool) async throws {
         let directory = try TestDirectory()
         defer { try? directory.remove() }
+        let normalSources = ["missing", "null", "THREAD_TITLE", "future_source"]
         let requests = Mutex([String: Int]())
         let server = try SharedServerFixture { peer in
             try Self.initialize(peer)
@@ -22,19 +23,22 @@ struct ActivityThreadFilteringTests {
                     if discoveredByNotification, discovery == 1 {
                         try peer.send(["method": "thread/started", "params": ["thread": Self.thread("title", source: "thread_title")]])
                         try Self.sendTitleActivity(peer)
+                        for source in normalSources {
+                            try peer.send(["method": "thread/started", "params": ["thread": Self.thread(source, source: source)]])
+                        }
                     }
-                    try peer.reply(to: request, result: ["data": ["title", "normal"]])
+                    try peer.reply(to: request, result: ["data": ["title"] + normalSources])
                 case "thread/read":
                     if id == "title" {
                         // 在元数据返回前到达的通知也必须随过滤结果丢弃
                         try Self.sendTitleActivity(peer)
                     }
-                    try peer.reply(to: request, result: ["thread": Self.thread(id, source: id == "title" ? "thread_title" : "future_source")])
+                    try peer.reply(to: request, result: ["thread": Self.thread(id, source: id == "title" ? "thread_title" : id)])
                 case "thread/resume":
                     if id == "title" {
                         try peer.send(["id": #require(request["id"]), "error": ["code": -32600, "message": "no rollout found for thread id title"]])
                     } else {
-                        try peer.reply(to: request, result: ["thread": Self.thread(id, source: "future_source")])
+                        try peer.reply(to: request, result: ["thread": Self.thread(id, source: id)])
                     }
                 case "thread/turns/list":
                     try peer.reply(to: request, result: ["data": []])
@@ -44,8 +48,7 @@ struct ActivityThreadFilteringTests {
             }
         }
         defer { server.close() }
-        var ready = false
-        var complete = false
+        var bootstrapComplete: Bool?
         var disconnected = false
         let probe = ActivityReaderProbe()
         let reader = AppServerActivityReader(
@@ -54,21 +57,24 @@ struct ActivityThreadFilteringTests {
             activityDataRecorder: ActivityDataRecorder(directoryURL: directory.url)
         ) { update in
             if update.phase == .bootstrapEnd {
-                ready = true
-                complete = update.isComplete
+                bootstrapComplete = update.isComplete
             }
             if update.phase == .sourceUnavailable {
                 disconnected = true
             }
         }
         await reader.start()
-        for _ in 0 ..< 200 where !ready && !disconnected {
+        for _ in 0 ..< 200 where bootstrapComplete == nil && !disconnected {
             try await Task.sleep(for: .milliseconds(5))
         }
-        #expect(ready)
-        #expect(complete)
-        for _ in 0 ..< 3 where ready {
+        #expect(bootstrapComplete == true)
+        for pass in 1 ... 3 where bootstrapComplete == true {
             #expect(await reader.drainForRecovery(generation: UUID()).status == .completed)
+            let counts = requests.withLock { $0 }
+            for id in normalSources {
+                #expect(counts["thread/resume:" + id] == 1)
+                #expect(counts["thread/turns/list:" + id] == pass + 1)
+            }
         }
         await reader.stop()
         try server.finish()
@@ -79,51 +85,6 @@ struct ActivityThreadFilteringTests {
         #expect(counts["thread/read:title", default: 0] == (discoveredByNotification ? 0 : 1))
         #expect(counts["thread/resume:title", default: 0] == 0)
         #expect(counts["thread/turns/list:title", default: 0] == 0)
-        #expect(counts["thread/resume:normal"] == 1)
-        #expect(counts["thread/turns/list:normal"] == 4)
-    }
-
-    @Test(arguments: ["missing", "null", "THREAD_TITLE"])
-    func otherSourcesKeepNormalSubscription(source: String) async throws {
-        let directory = try TestDirectory()
-        defer { try? directory.remove() }
-        let requests = Mutex([String: Int]())
-        let server = try SharedServerFixture { peer in
-            try Self.initialize(peer)
-            while let request = try? peer.readMessage() {
-                let method = request["method"] as? String ?? ""
-                requests.withLock { $0[method, default: 0] += 1 }
-                switch method {
-                case "thread/loaded/list": try peer.reply(to: request, result: ["data": ["normal"]])
-                case "thread/read", "thread/resume": try peer.reply(to: request, result: ["thread": Self.thread("normal", source: source)])
-                case "thread/turns/list": try peer.reply(to: request, result: ["data": []])
-                default: Issue.record("Unexpected method: \(method)")
-                }
-            }
-        }
-        defer { server.close() }
-        var ready = false
-        let reader = AppServerActivityReader(
-            probe: ActivityReaderProbe(), socketURL: server.url,
-            tokenUsageHistory: TokenUsageHistoryStore(directoryURL: directory.url),
-            activityDataRecorder: ActivityDataRecorder(directoryURL: directory.url)
-        ) { update in
-            if update.phase == .bootstrapEnd {
-                ready = true
-            }
-        }
-        await reader.start()
-        for _ in 0 ..< 200 where !ready {
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        #expect(ready)
-        if ready {
-            #expect(await reader.drainForRecovery(generation: UUID()).status == .completed)
-        }
-        await reader.stop()
-        try server.finish()
-        #expect(requests.withLock { $0["thread/resume"] } == 1)
-        #expect(requests.withLock { $0["thread/turns/list"] } == 2)
     }
 
     @Test(arguments: [false, true])

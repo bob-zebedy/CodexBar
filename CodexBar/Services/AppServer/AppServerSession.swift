@@ -15,11 +15,12 @@ nonisolated struct AppServerConnectionError: LocalizedError {
     }
 }
 
-/// 每条连接由所属 actor 独占, 通过 Unix WebSocket 访问 Codex 后台服务, 不拥有 daemon 生命周期
+/// 所属 actor 独占这条 Unix WebSocket 连接, 关闭连接不会停止 Codex 后台服务
 final nonisolated class AppServerSession {
     private var descriptor: Int32 = -1
     private var nextID = 0
     private var notifications: [Data] = []
+    private var notificationBytes = 0
     private var accountChange: AccountChange?
     private let logStorage: AppServerLogStore?
     private let socketPath: String
@@ -29,9 +30,19 @@ final nonisolated class AppServerSession {
     }
 
     private let retainsNotifications: Bool
+    private var frameReader = AppServerWebSocket.Reader()
+    private var readBuffer = [UInt8](repeating: 0, count: 65536)
+    private struct PendingPong {
+        var bytes: Data
+        let payload: Data
+        let deadline = ContinuousClock.now + .seconds(5)
+    }
+
+    private var pendingPong: PendingPong?
     private var exchangeDeadline: ContinuousClock.Instant?
+    private var closeDeadline: ContinuousClock.Instant?
     var isOpen: Bool {
-        descriptor >= 0
+        descriptor >= 0 && closeDeadline == nil
     }
 
     static let defaultMaximumMessageSize = 64 * 1024 * 1024
@@ -91,33 +102,73 @@ final nonisolated class AppServerSession {
             if let connectionLogID {
                 logStorage?.failRequest(connectionLogID, message: error.localizedDescription, connection: connectionName)
             }
-            close(recordsEvent: recordsConnectionAttempts)
+            closeImmediately(recordsEvent: recordsConnectionAttempts)
             throw error
         }
     }
 
-    deinit { close() }
+    deinit { closeImmediately() }
 
-    func close(recordsEvent: Bool = true) {
+    func close(waitForPeer: Bool = true) {
+        guard isOpen else { return }
+        var outcome: String?
+        defer { closeImmediately(detail: outcome) }
+        let deadline = ContinuousClock.now.advanced(by: .milliseconds(100))
+        closeDeadline = deadline
+        do {
+            try Task.checkCancellation()
+            try AppServerRequestBudget.checkCurrent()
+            try sendFrame(AppServerWebSocket.CloseFrame.payload(code: 1000), opcode: 8, waitsForWrite: waitForPeer)
+            if waitForPeer {
+                if case let .close(frame) = try readMessage(before: deadline) {
+                    _ = recordPeerClose(frame)
+                    outcome = if case let .invalid(_, detail) = frame {
+                        detail
+                    } else {
+                        "Close reply received"
+                    }
+                } else {
+                    outcome = "Close reply timed out"
+                }
+            }
+        } catch AppServerError.serverConnectionClosed {
+            outcome = waitForPeer ? "Transport closed without Close reply" : "Transport closed before sending Close"
+        } catch {
+            outcome = error.localizedDescription
+        }
+    }
+
+    func closeImmediately() {
+        closeImmediately(recordsEvent: true)
+    }
+
+    private func closeImmediately(recordsEvent: Bool = true, detail: String? = nil) {
         guard descriptor >= 0 else { return }
         Darwin.close(descriptor)
         descriptor = -1
+        frameReader = AppServerWebSocket.Reader()
+        pendingPong = nil
         accountChange = nil
         notifications.removeAll()
+        notificationBytes = 0
         if recordsEvent {
-            logStorage?.recordConnection(method: "connection/closed", detail: socketPath, connection: connectionName, status: .information)
+            logStorage?.recordConnection(method: "connection/closed", detail: detail.map { LogFields.joined(socketPath, $0) } ?? socketPath, connection: connectionName, status: .information)
         }
     }
 
     /// 最低版本以握手返回的 userAgent 为准, 本机安装的 CLI 可能是另一个版本
     /// 服务端未提供可解析的版本号时, 握手失败
     @discardableResult
-    func initialize(clientName: String, minimumVersion: String, timeout: TimeInterval = 10, title: String? = nil) throws -> String {
+    func initialize(clientName: String, minimumVersion: String, timeout: TimeInterval = 10, title: String? = nil, extensions: [String: Any] = [:]) throws -> String {
         var clientInfo = ["name": clientName, "version": Bundle.main.shortVersionString.flatMap { $0.isEmpty ? nil : $0 } ?? "1.0.0"]
         clientInfo["title"] = title
+        var capabilities: [String: Any] = ["experimentalApi": false]
+        if !extensions.isEmpty {
+            capabilities["extensions"] = extensions
+        }
         let result: Initialization = try request("initialize", params: [
             "clientInfo": clientInfo,
-            "capabilities": ["experimentalApi": false]
+            "capabilities": capabilities
         ], timeout: timeout)
         guard let firstToken = result.userAgent?.split(separator: " ").first,
               let slash = firstToken.firstIndex(of: "/") else {
@@ -151,7 +202,7 @@ final nonisolated class AppServerSession {
             return try AppServerRPC.decode(response, as: Response.self)
         } catch {
             if error is CancellationError || (error as? AppServerError)?.isTransportFailure == true {
-                close()
+                closeImmediately()
             }
             throw error
         }
@@ -173,7 +224,7 @@ final nonisolated class AppServerSession {
 
     private struct IncomingMessage {
         let data: Data
-        lazy var parsedObject = Result { try JSONSerialization.jsonObject(with: data) as? [String: Any] }
+        let parsedObject: Result<[String: Any]?, any Error>
     }
 
     /// 活动连接分步等响应, 由所属 actor 在等待期间消费推送和处理取消
@@ -197,7 +248,10 @@ final nonisolated class AppServerSession {
     func poll(_ request: PendingRequest) throws -> RequestPoll {
         try Task.checkCancellation()
         guard ContinuousClock.now < request.deadline else { throw AppServerError.serverTimeout }
-        guard var message = try receive(before: ContinuousClock.now.advanced(by: .seconds(0.02)), matchingResponseID: request.id) else { return .waiting }
+        let deadline = min(request.deadline, .now + .milliseconds(20))
+        let message = try receive(before: deadline, matchingResponseID: request.id)
+        guard ContinuousClock.now < request.deadline else { throw AppServerError.serverTimeout }
+        guard let message else { return .waiting }
         guard let object = try message.parsedObject.get() else {
             throw AppServerError.invalidServerResponse
         }
@@ -225,15 +279,16 @@ final nonisolated class AppServerSession {
             try sendFrame(payload, opcode: 1)
             while ContinuousClock.now < deadline {
                 try AppServerRequestBudget.checkCurrent()
-                guard var message = try receive(before: deadline, matchingResponseID: id),
+                guard let message = try receive(before: deadline, matchingResponseID: id),
                       let object = try message.parsedObject.get() else { continue }
                 if Self.isResponse(object, to: id) {
                     finishResponseLog(token, data: message.data, object: object, method: method, threadID: threadID)
                     return object
                 }
                 if retainsNotifications {
-                    guard notifications.count < 4096 else { throw AppServerError.serverConnectionClosed }
+                    guard notifications.count < 4096, !isBridgeConnection || message.data.count <= maximumMessageSize - notificationBytes else { throw AppServerError.serverConnectionClosed }
                     notifications.append(message.data)
+                    notificationBytes += message.data.count
                 }
             }
             throw AppServerError.serverTimeout
@@ -246,15 +301,21 @@ final nonisolated class AppServerSession {
     }
 
     func notify(_ method: String, params: [String: Any]? = nil) throws {
-        try sendMessage(AppServerRPC.encode(method: method, id: nil, params: params), method: method)
+        let payload = try AppServerRPC.encode(method: method, id: nil, params: params)
+        try sendMessage(payload, method: method, logText: logPayload(payload, method: method))
     }
 
-    func sendMessage(_ payload: Data, method: String) throws {
+    func sendResponse(_ response: BridgeJSON, method: String) throws {
+        let payload = try response.data()
+        try sendMessage(payload, method: method, logText: logPayload(payload, method: method, elicitation: BridgeLogPayload.elicitationResponse(response)))
+    }
+
+    private func sendMessage(_ payload: Data, method: String, logText: @autoclosure () -> String) throws {
         do {
             try sendFrame(payload, opcode: 1)
-            logStorage?.recordSent(method: method, payload: logPayload(payload, method: method), connection: connectionName)
+            logStorage?.recordSent(method: method, payload: logText(), connection: connectionName)
         } catch {
-            logStorage?.recordSent(method: method, payload: logPayload(payload, method: method), connection: connectionName, error: error.localizedDescription)
+            logStorage?.recordSent(method: method, payload: logText(), connection: connectionName, error: error.localizedDescription)
             throw error
         }
     }
@@ -264,12 +325,14 @@ final nonisolated class AppServerSession {
         return accountChange
     }
 
-    func nextEvent() throws -> Data? {
+    func nextEvent(waitIfEmpty: Bool = true) throws -> Data? {
         if !notifications.isEmpty {
-            return notifications.removeFirst()
+            let data = notifications.removeFirst()
+            notificationBytes -= data.count
+            return data
         }
         do {
-            return try receive(before: ContinuousClock.now.advanced(by: .seconds(0.05)))?.data
+            return try receive(before: waitIfEmpty ? .now + .milliseconds(50) : nil)?.data
         } catch {
             logStorage?.recordFailure(method: "connection/receive", message: error.localizedDescription, connection: connectionName, source: .connection)
             throw error
@@ -284,29 +347,40 @@ final nonisolated class AppServerSession {
         let deadline = ContinuousClock.now.advanced(by: .seconds(5))
         let token = logStorage?.beginRequest(method: "websocket/handshake", payload: text, connection: connectionName, source: .connection)
         var header = Data()
+        var handshakeFailure: String?
         do {
-            try write(Data(text.utf8), before: deadline)
-            while !header.suffix(4).elementsEqual([13, 10, 13, 10]), header.count < 16384 {
-                try header.append(read(1, before: deadline))
+            let request = Data(text.utf8)
+            guard try write(request, before: deadline) == request.count else { throw AppServerError.serverTimeout }
+            while !header.suffix(4).elementsEqual(AppServerWebSocket.headerTerminator), header.count < 16384 {
+                do {
+                    guard try ready(Int16(POLLIN), before: deadline) else { throw AppServerError.serverTimeout }
+                    if try readAvailable(1) > 0 {
+                        header.append(readBuffer[0])
+                    }
+                } catch AppServerError.serverConnectionClosed where !header.isEmpty {
+                    handshakeFailure = "Incomplete HTTP header before EOF"
+                    throw AppServerError.invalidServerResponse
+                }
             }
-            guard let response = String(data: header, encoding: .utf8) else { throw AppServerError.invalidServerResponse }
             let expected = Data(Insecure.SHA1.hash(data: Data((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").utf8))).base64EncodedString()
-            guard response.hasPrefix("HTTP/1.1 101 "), response.contains(expected) else {
+            handshakeFailure = AppServerWebSocket.handshakeFailure(header, expectedAccept: expected)
+            guard handshakeFailure == nil else {
                 throw AppServerError.invalidServerResponse
             }
             if let token {
-                logStorage?.finishRequest(token, response: response, connection: connectionName)
+                logStorage?.finishRequest(token, response: framePayload(header), connection: connectionName)
             }
         } catch {
             if let token {
                 let received = String(data: header, encoding: .utf8) ?? header.base64EncodedString()
-                logStorage?.failRequest(token, message: received.isEmpty ? error.localizedDescription : received + "\n" + error.localizedDescription, connection: connectionName)
+                let reason = handshakeFailure ?? error.localizedDescription
+                logStorage?.failRequest(token, message: received.isEmpty ? reason : received + "\n" + reason, connection: connectionName)
             }
             throw error
         }
     }
 
-    private func sendFrame(_ payload: Data, opcode: UInt8) throws {
+    private func maskedFrame(_ payload: Data, opcode: UInt8) -> Data {
         let mask = (0 ..< 4).map { _ in UInt8.random(in: .min ... .max) }
         var frame = Data([0x80 | opcode])
         if payload.count < 126 {
@@ -320,83 +394,163 @@ final nonisolated class AppServerSession {
         }
         frame.append(contentsOf: mask)
         frame.append(contentsOf: payload.enumerated().map { $0.element ^ mask[$0.offset % 4] })
+        return frame
+    }
+
+    private func sendFrame(_ payload: Data, opcode: UInt8, waitsForWrite: Bool = true) throws {
+        let frame = maskedFrame(payload, opcode: opcode)
         do {
-            try write(frame, before: ContinuousClock.now.advanced(by: .seconds(5)))
+            guard try flushPong(before: waitsForWrite ? pendingPong?.deadline : nil),
+                  try write(frame, before: waitsForWrite ? .now + .seconds(5) : nil) == frame.count else {
+                if waitsForWrite {
+                    throw AppServerError.serverTimeout
+                }
+                throw IncompleteCloseWrite()
+            }
             if opcode != 1 {
-                logStorage?.recordSent(method: controlMethod(opcode), payload: framePayload(payload), connection: connectionName)
+                logStorage?.recordSent(method: controlMethod(opcode), payload: controlPayload(payload, opcode: opcode), connection: connectionName)
             }
         } catch {
             if opcode != 1 {
                 logStorage?.recordSent(
                     method: controlMethod(opcode),
-                    payload: framePayload(payload),
+                    payload: controlPayload(payload, opcode: opcode),
                     connection: connectionName,
                     error: error.localizedDescription
                 )
+            }
+            if closeDeadline == nil {
+                closeImmediately()
             }
             throw error
         }
     }
 
-    private func receive(before deadline: ContinuousClock.Instant, matchingResponseID: Int? = nil) throws -> IncomingMessage? {
-        guard try ready(Int16(POLLIN), before: deadline) else { return nil }
-        let frameDeadline = ContinuousClock.now.advanced(by: .seconds(10))
-        var message = Data()
-        var fragmented = false
-        while true {
-            let header = try [UInt8](read(2, before: frameDeadline))
-            let opcode = header[0] & 15
-            var length = UInt64(header[1] & 127)
-            if length == 126 || length == 127 {
-                length = try read(length == 126 ? 2 : 8, before: frameDeadline).reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
-            }
-            guard header[1] & 128 == 0, header[0] & 0x70 == 0, length <= UInt64(Int64.max),
-                  opcode >= 8 ? ([8, 9, 10].contains(opcode) && header[0] & 128 != 0 && length <= 125)
-                  : opcode == (fragmented ? 0 : 1) else { throw AppServerError.invalidServerResponse }
-            let messageBytes = UInt64(message.count) + length
-            guard opcode >= 8 || messageBytes <= maximumMessageSize else {
-                // 正文尚未读取, 必须关闭连接, 不能把残留正文当作下一条消息
-                close()
-                throw AppServerError.messageTooLarge(bytes: messageBytes, limit: maximumMessageSize)
-            }
-            let payload = try read(Int(length), before: frameDeadline)
-            if opcode >= 8 {
-                logStorage?.recordReceived(method: controlMethod(opcode), payload: framePayload(payload), connection: connectionName)
-            }
-            if opcode == 8 {
-                throw AppServerError.serverConnectionClosed
-            }
-            if opcode == 9 {
-                try sendFrame(payload, opcode: 10)
-                if !fragmented, try !ready(Int16(POLLIN), before: deadline) {
-                    return nil
-                }
-                continue
-            }
-            if opcode == 10 {
-                if !fragmented, try !ready(Int16(POLLIN), before: deadline) {
-                    return nil
-                }
-                continue
-            }
-            message.append(payload)
-            if header[0] & 128 != 0 {
-                var incoming = IncomingMessage(data: message)
-                if !retainsNotifications,
-                   let object = try? incoming.parsedObject.get(),
-                   let method = object["method"] as? String, let change = AccountChange(method: method) {
-                    accountChange = change.merging(accountChange)
-                }
-                recordIncoming(&incoming, matchingResponseID: matchingResponseID)
-                // 畸形响应也不能进入通知队列, 活动读取器只消费带方法名的事件
-                if let object = try? incoming.parsedObject.get(), object["method"] == nil,
-                   object["result"] != nil || object["error"] != nil, AppServerRPC.isBoolean(object["id"]) {
-                    return nil
-                }
-                return incoming
-            }
-            fragmented = true
+    private struct IncompleteCloseWrite: LocalizedError {
+        var errorDescription: String? {
+            "Close frame could not be written without waiting"
         }
+    }
+
+    /// 先补齐上次轮询没写完的 Pong 帧, 避免下一帧的字节混入其中
+    private func flushPong(before deadline: ContinuousClock.Instant?) throws -> Bool {
+        guard let pong = pendingPong else { return true }
+        do {
+            guard pong.deadline > .now else { throw AppServerError.serverTimeout }
+            let count = try write(pong.bytes, before: deadline.map { min($0, pong.deadline) })
+            guard count == pong.bytes.count else {
+                guard ContinuousClock.now < pong.deadline else { throw AppServerError.serverTimeout }
+                pendingPong?.bytes.removeFirst(count)
+                return false
+            }
+            pendingPong = nil
+            logStorage?.recordSent(method: "websocket/pong", payload: framePayload(pong.payload), connection: connectionName)
+            return true
+        } catch {
+            pendingPong = nil
+            logStorage?.recordSent(method: "websocket/pong", payload: framePayload(pong.payload), connection: connectionName, error: error.localizedDescription)
+            throw error
+        }
+    }
+
+    /// 收到 Close 帧时返回给调用方, 直接读到 EOF 时则报断线, 调用方据此记录原因并关闭连接
+    private enum WireMessage {
+        case text(Data)
+        case close(AppServerWebSocket.CloseFrame)
+    }
+
+    private func receive(before deadline: ContinuousClock.Instant?, matchingResponseID: Int? = nil) throws -> IncomingMessage? {
+        do {
+            switch try readMessage(before: deadline) {
+            case let .text(data):
+                return incomingMessage(data, matchingResponseID: matchingResponseID)
+            case let .close(frame):
+                let reply = recordPeerClose(frame)
+                let limit = ContinuousClock.now + .milliseconds(100)
+                closeDeadline = min(deadline ?? limit, limit)
+                try? sendFrame(AppServerWebSocket.CloseFrame.payload(code: reply.code), opcode: 8, waitsForWrite: deadline != nil)
+                throw reply.error
+            case nil:
+                return nil
+            }
+        } catch {
+            closeImmediately()
+            throw error
+        }
+    }
+
+    private func readMessage(before deadline: ContinuousClock.Instant?) throws -> WireMessage? {
+        guard try flushPong(before: deadline) else { return nil }
+        let sliceEnd = deadline ?? .now + .milliseconds(5)
+        repeat {
+            try AppServerRequestBudget.checkCurrent()
+            let readDeadline = min(sliceEnd, frameReader.deadline ?? sliceEnd)
+            let canRead = try deadline == nil || ready(Int16(POLLIN), before: readDeadline)
+            if let frameDeadline = frameReader.deadline, ContinuousClock.now >= frameDeadline {
+                throw AppServerError.serverTimeout
+            }
+            guard canRead else { return nil }
+            let count = try readAvailable(frameReader.bytesNeeded)
+            if count == 0 {
+                guard deadline != nil else { return nil }
+                continue
+            }
+            switch try frameReader.consume(readBuffer.prefix(count), maximumMessageSize: maximumMessageSize, discarding: closeDeadline != nil) {
+            case let .text(data):
+                if closeDeadline == nil {
+                    return .text(data)
+                }
+            case let .control(opcode, payload):
+                logStorage?.recordReceived(method: controlMethod(opcode), payload: framePayload(payload), connection: connectionName)
+                if opcode == 9 {
+                    pendingPong = PendingPong(bytes: maskedFrame(payload, opcode: 10), payload: payload)
+                    guard try flushPong(before: deadline) else { return nil }
+                }
+            case let .close(frame):
+                return .close(frame)
+            case nil: break
+            }
+        } while ContinuousClock.now < sliceEnd
+        return nil
+    }
+
+    private func incomingMessage(_ data: Data, matchingResponseID: Int?) -> IncomingMessage? {
+        let parsedObject = Result { try JSONSerialization.jsonObject(with: data) as? [String: Any] }
+        let object = try? parsedObject.get()
+        if !retainsNotifications, let method = object?["method"] as? String, let change = AccountChange(method: method) {
+            accountChange = change.merging(accountChange)
+        }
+        recordIncoming(data, object: object, matchingResponseID: matchingResponseID)
+        // 布尔值不是有效的 RPC 响应 ID, 跳过这类响应以免把它当成推送
+        if let object, object["method"] == nil,
+           object["result"] != nil || object["error"] != nil, AppServerRPC.isBoolean(object["id"]) {
+            return nil
+        }
+        return IncomingMessage(data: data, parsedObject: parsedObject)
+    }
+
+    private func recordPeerClose(_ frame: AppServerWebSocket.CloseFrame) -> (code: UInt16?, error: AppServerError) {
+        let code: UInt16?
+        let diagnostic: String
+        let error: AppServerError
+        switch frame {
+        case let .received(receivedCode, reason):
+            code = receivedCode
+            let status = receivedCode.map { "code=\($0)" } ?? "no status code"
+            diagnostic = reason.isEmpty || isBridgeConnection ? status : LogFields.joined(status, "reason=\(reason.debugDescription)")
+            error = .serverConnectionClosed
+        case let .invalid(replyCode, detail):
+            code = replyCode
+            diagnostic = detail
+            error = .invalidServerResponse
+        }
+        logStorage?.recordReceived(method: "websocket/close", payload: diagnostic, connection: connectionName)
+        return (code, error)
+    }
+
+    private func controlPayload(_ payload: Data, opcode: UInt8) -> String {
+        guard opcode == 8 else { return framePayload(payload) }
+        return payload.isEmpty ? "no status code" : "code=\(payload.reduce(UInt16(0)) { ($0 << 8) | UInt16($1) })"
     }
 
     // MARK: - 消息识别与日志
@@ -405,19 +559,18 @@ final nonisolated class AppServerSession {
         AppServerRPC.integer(object?["id"]) == id && (object?["result"] != nil || object?["error"] != nil)
     }
 
-    /// 在完整消息首次读取时记录, 队列取出和业务消费不重复写日志
-    private func recordIncoming(_ message: inout IncomingMessage, matchingResponseID: Int?) {
+    /// 推送日志在入队前写一次, 匹配当前请求的响应则更新原来的请求记录
+    private func recordIncoming(_ data: Data, object: [String: Any]?, matchingResponseID: Int?) {
         guard let logStorage else { return }
-        let object = try? message.parsedObject.get()
         if let matchingResponseID, Self.isResponse(object, to: matchingResponseID) {
             return
         }
-        if !isBridgeConnection, BridgeLogPrivacy.shared.trackThreadsAndCheckRedaction(object) {
+        if !isBridgeConnection, logStorage.privacy.trackThreadsAndCheckRedaction(object) {
             return
         }
         guard shouldRecordIncoming(object) else { return }
         let method = object?["method"] as? String ?? "app-server/message"
-        logStorage.recordReceived(method: method, payload: logPayload(message.data, method: method), connection: connectionName)
+        logStorage.recordReceived(method: method, payload: logPayload(data, method: method, elicitation: BridgeLogPayload.elicitationRequest(object)), connection: connectionName)
     }
 
     /// Bridge 日志略过回答的文本分片, 其他连接按方法筛选活动和诊断消息
@@ -456,13 +609,16 @@ final nonisolated class AppServerSession {
         }
     }
 
-    private func logPayload(_ data: Data, method: String) -> String {
-        isBridgeConnection ? BridgeLogPayload.text(data, method: method) : framePayload(data)
+    private func logPayload(_ data: Data, method: String, elicitation: @autoclosure () -> String = "{}") -> String {
+        if method == BridgeRPCRequest.Method.elicitation.rawValue {
+            return elicitation()
+        }
+        return isBridgeConnection ? BridgeLogPayload.text(data, method: method) : framePayload(data)
     }
 
     private func finishResponseLog(_ id: UUID?, data: Data, object: [String: Any], method: String, threadID: String?) {
         guard let logStorage, let id else { return }
-        let text = !isBridgeConnection && BridgeLogPrivacy.shared.trackThreadsAndCheckRedaction(object, threadID: threadID, method: method) ? "{}" : logPayload(data, method: method)
+        let text = !isBridgeConnection && logStorage.privacy.trackThreadsAndCheckRedaction(object, threadID: threadID, method: method) ? "{}" : logPayload(data, method: method)
         if object["error"] != nil {
             logStorage.failRequest(id, message: text, connection: connectionName)
         } else {
@@ -479,7 +635,7 @@ final nonisolated class AppServerSession {
     private func ready(_ events: Int16, before deadline: ContinuousClock.Instant) throws -> Bool {
         try AppServerRequestBudget.checkCurrent()
         guard descriptor >= 0 else { throw AppServerError.serverConnectionClosed }
-        let deadline = min(deadline, exchangeDeadline ?? deadline, AppServerRequestBudget.current?.deadline ?? deadline)
+        let deadline = min(deadline, closeDeadline ?? deadline, exchangeDeadline ?? deadline, AppServerRequestBudget.current?.deadline ?? deadline)
         var descriptor = pollfd(fd: descriptor, events: events, revents: 0)
         while ContinuousClock.now < deadline {
             try AppServerRequestBudget.checkCurrent()
@@ -499,32 +655,39 @@ final nonisolated class AppServerSession {
         return false
     }
 
-    private func read(_ count: Int, before deadline: ContinuousClock.Instant) throws -> Data {
-        var result = Data()
-        var buffer = [UInt8](repeating: 0, count: min(count, 65536))
-        while result.count < count {
-            guard try ready(Int16(POLLIN), before: deadline) else { throw AppServerError.serverTimeout }
-            let size = recv(descriptor, &buffer, min(buffer.count, count - result.count), 0)
-            if size < 0, errno == EINTR || errno == EAGAIN {
-                continue
-            }
-            guard size > 0 else { throw AppServerError.serverConnectionClosed }
-            result.append(contentsOf: buffer.prefix(size))
+    private func readAvailable(_ limit: Int) throws -> Int {
+        guard descriptor >= 0 else { throw AppServerError.serverConnectionClosed }
+        let count = min(limit, readBuffer.count)
+        let size = recv(descriptor, &readBuffer, count, 0)
+        if size < 0, errno == EINTR || errno == EAGAIN {
+            return 0
         }
-        return result
+        guard size > 0 else { throw AppServerError.serverConnectionClosed }
+        return size
     }
 
-    private func write(_ data: Data, before deadline: ContinuousClock.Instant) throws {
+    private func writeAvailable(_ data: Data, from offset: Int) throws -> Int {
+        let size = data.withUnsafeBytes { Darwin.send(descriptor, $0.baseAddress!.advanced(by: offset), $0.count - offset, 0) }
+        if size < 0, errno == EINTR || errno == EAGAIN {
+            return 0
+        }
+        guard size > 0 else { throw AppServerError.serverConnectionClosed }
+        return size
+    }
+
+    /// 未给截止时间时只尝试一次非阻塞写, 由调用方决定是否保留剩余字节
+    private func write(_ data: Data, before deadline: ContinuousClock.Instant?) throws -> Int {
         var offset = 0
         while offset < data.count {
-            guard try ready(Int16(POLLOUT), before: deadline) else { throw AppServerError.serverTimeout }
-            let size = data.withUnsafeBytes { Darwin.send(descriptor, $0.baseAddress!.advanced(by: offset), data.count - offset, 0) }
-            if size < 0, errno == EINTR || errno == EAGAIN {
-                continue
+            if let deadline, try !ready(Int16(POLLOUT), before: deadline) {
+                break
             }
-            guard size > 0 else { throw AppServerError.serverConnectionClosed }
-            offset += size
+            offset += try writeAvailable(data, from: offset)
+            if deadline == nil {
+                break
+            }
         }
+        return offset
     }
 
     private struct Initialization: Decodable { let userAgent: String? }

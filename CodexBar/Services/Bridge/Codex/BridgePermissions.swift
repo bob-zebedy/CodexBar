@@ -43,6 +43,20 @@ nonisolated struct BridgePermissions: Codable, Equatable, Sendable {
     var approval = Approval.ask
     var approvalsReviewer = Reviewer.user
     var writableRoots: [String] = []
+    /// 缺少此字段使用普通 Bridge 线程
+    var allowsInteractiveInput: Bool?
+
+    var supportsInputException: Bool {
+        sandbox == .fullAccess && approval == .deny
+    }
+
+    var usesInteractiveInput: Bool {
+        supportsInputException && allowsInteractiveInput == true
+    }
+
+    var standardFormInput: Bool {
+        approval != .deny || usesInteractiveInput
+    }
 
     var effectiveNetwork: Network {
         sandbox == .fullAccess ? .allow : network
@@ -74,7 +88,7 @@ nonisolated struct BridgePermissions: Codable, Equatable, Sendable {
         sandbox == .workspaceWrite && writableRoots.contains { $0 == protected || $0.hasPrefix(protected + "/") }
     }
 
-    func threadOptions(workspace: String, bridgeDirectory: URL) throws -> [String: BridgeJSON] {
+    func threadOptions(workspace: String, protectedDirectories: [String]) throws -> [String: BridgeJSON] {
         var options: [String: BridgeJSON] = [
             "cwd": .string(workspace), "approvalPolicy": .string(approval.rawValue), "approvalsReviewer": .string(approvalsReviewer.appServerValue)
         ]
@@ -83,13 +97,18 @@ nonisolated struct BridgePermissions: Codable, Equatable, Sendable {
             return options
         }
 
-        let protected = CodexPaths.canonicalPath(bridgeDirectory.path)
-        var filesystem: [String: BridgeJSON] = ["/": "read", protected: "none"]
+        var filesystem: [String: BridgeJSON] = ["/": "read"]
+        for path in protectedDirectories {
+            filesystem[path] = "none"
+        }
         if sandbox == .workspaceWrite {
-            guard !hasProtectedWritableRoot(under: protected) else {
+            guard !protectedDirectories.contains(where: hasProtectedWritableRoot) else {
                 throw BridgeFailure("invalid_configuration", "An additional writable directory is unavailable or protected.")
             }
             filesystem[":project_roots"] = "write"
+            if protectedDirectories.contains(where: { workspace.hasPrefix($0 + "/") }) {
+                filesystem[workspace] = "none"
+            }
             for root in writableRoots {
                 guard CodexPaths.canonicalPath(root) == root,
                       (try? URL(fileURLWithPath: root).resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else {

@@ -333,7 +333,7 @@ struct BridgeRecoveryTests {
             let command = try BridgeTool.respond.parse(snapshot["nextAction"]["arguments"])
             let final = try reply(item: "q", index: 0)
             let failure = await #expect(throws: BridgeFailure.self) {
-                try await runtime.execute(command, configurationID: owner) { form in
+                try await runtime.execute(command, configurationID: owner, modes: [.form]) { form in
                     #expect(form["message"] == "First?" && form["requestedSchema"]["required"] == ["q1"])
                     try await runtime.receive(["method": "item/completed", "params": ["threadId": start["taskId"], "turnId": start["turnId"], "item": final]])
                     return ["action": "cancel"]
@@ -357,7 +357,7 @@ struct BridgeRecoveryTests {
             let page = try await runtime.execute(.wait, args: ["taskId": task, "timeoutSeconds": .integer(0)], configurationID: owner)
             #expect(page["pendingRequests"].elements.first?["summary"] == "Second?\nThird?")
             let command = try BridgeTool.respond.parse(page["nextAction"]["arguments"])
-            let receipt = try await runtime.execute(command, configurationID: owner) { form in
+            let receipt = try await runtime.execute(command, configurationID: owner, modes: [.form]) { form in
                 let fields = form["requestedSchema"]["properties"]
                 #expect(fields["q1"] == .null && fields["q2"]["title"] == "Second?" && fields["q3"]["title"] == "Third?")
                 if completed {
@@ -483,27 +483,33 @@ struct BridgeRecoveryTests {
             for item in items {
                 try await emit(item, to: runtime, start: start)
             }
-            let wait: BridgeJSON = ["taskId": start["taskId"], "timeoutSeconds": .integer(0)]
+            let task = start["taskId"]
+            let wait: BridgeJSON = ["taskId": task, "timeoutSeconds": .integer(0)]
             func snapshot() async throws -> BridgeJSON {
                 try await runtime.execute(.wait, args: wait, configurationID: owner)
+            }
+            func cancel(_ request: BridgeJSON) async throws {
+                _ = try await runtime.respond(["taskId": task, "requestId": request["requestId"]], configurationID: owner, response: ["action": "cancel"])
             }
             let full = try await snapshot()
             try #require(full["pendingRequests"].elements.count == 64)
             #expect(full["pendingRequestWarning"] == "question_capacity_reached")
-            _ = try await runtime.respond(full["nextAction"]["arguments"], configurationID: owner, response: ["action": "cancel"])
+            let closed = try #require(full["pendingRequests"].elements.first { $0["summary"] == "Question 1" })
+            try await cancel(closed)
             var page = try await snapshot()
             for _ in 0 ..< 4 where page["hasMore"] == .bool(true) && !page["pendingRequests"].elements.contains(where: { $0["summary"] == "Question 65" }) {
                 page = try await snapshot()
             }
-            #expect(page["pendingRequests"].elements.count == 64)
-            #expect(page["pendingRequests"].elements.contains { $0["summary"] == "Question 65" })
-            for _ in 0 ..< 64 {
-                let current = try await snapshot()
-                _ = try await runtime.respond(current["nextAction"]["arguments"], configurationID: owner, response: ["action": "cancel"])
+            let remaining = page["pendingRequests"].elements
+            try #require(remaining.count == 64)
+            #expect(remaining.contains { $0["summary"] == "Question 65" })
+            for request in remaining {
+                try await cancel(request)
             }
             try await emit(items[0], to: runtime, start: start)
-            try await emit(question("66"), to: runtime, start: start)
-            #expect(try await snapshot()["pendingRequests"].elements.count == 1)
+            try await emit(question("66", titles: ["Question 66"]), to: runtime, start: start)
+            let summaries = try await snapshot()["pendingRequests"].elements.map { $0["summary"] }
+            #expect(summaries == ["Question 66"])
         }
     }
 
@@ -580,7 +586,60 @@ struct BridgeRecoveryTests {
         }
     }
 
+    @Test(arguments: ["thread/turns/list", "thread/items/list"])
+    func liveConnectionBackoffDoesNotDelayHistoryReads(method: String) async throws {
+        let upstream = BridgeFixture { requested, _ in
+            if requested == method {
+                throw AppServerError.serverTimeout
+            }
+        }
+        try await withTask(upstream: upstream) { original, owner, start, directory, preferences in
+            try await original.receive(["method": "turn/completed", "params": ["threadId": start["taskId"], "turn": ["id": start["turnId"], "status": "completed"]]])
+            await original.shutdown()
+            let runtime = try preferences.makeBridgeRuntime(in: directory) { purpose in
+                if purpose == .live(.openAIForm) {
+                    throw AppServerError.serverConnectionClosed
+                }
+                return upstream
+            }
+            try await runtime.load()
+            let args: BridgeJSON = ["workspace": .string(directory.path), "operationId": "extended", "prompt": "check"]
+            await #expect(throws: AppServerError.self) {
+                try await runtime.execute(.start, args: args, configurationID: owner, modes: [.openAIForm])
+            }
+            let snapshot = try await runtime.execute(.wait, args: ["taskId": start["taskId"], "timeoutSeconds": .integer(0)], configurationID: owner)
+            #expect(snapshot["retryAfterSeconds"].int == 1)
+            await runtime.shutdown()
+        }
+    }
+
     // MARK: - 连接取消与启动重试
+
+    @Test func disconnectedTaskRetriesAfterAFailedResume() async throws {
+        let resumes = OSAllocatedUnfairLock(initialState: 0)
+        let upstream = BridgeFixture { method, _ in
+            if method == "thread/resume" {
+                let attempt = resumes.withLock { count in
+                    count += 1
+                    return count
+                }
+                if attempt == 1 {
+                    throw AppServerError.serverConnectionClosed
+                }
+            }
+        }
+        try await withTask(upstream: upstream) { runtime, _, start, _, _ in
+            let task = try start.required("taskId")
+            try upstream.setHistory(start.required("turnId"), items: [], running: true)
+            let route = await runtime.route(for: task)
+            await runtime.disconnect(route)
+            let restored = try await waitForCondition(timeout: .seconds(6), pollInterval: .milliseconds(25)) {
+                _ = await runtime.tick()
+                return await runtime.subscriptions[task]?.isTrackingTask == true
+            }
+            #expect(restored && resumes.withLock { $0 } == 2)
+        }
+    }
 
     @Test func failedTurnLookupDuringRecoveryPreservesAnotherLiveApproval() async throws {
         let upstream = BridgeFixture()

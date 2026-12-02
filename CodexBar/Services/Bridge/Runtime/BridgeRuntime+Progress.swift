@@ -15,13 +15,8 @@ extension BridgeRuntime {
 
     // MARK: - 上游通知与请求
 
-    func receive(_ message: BridgeJSON) throws {
+    func applyLiveEvent(_ message: BridgeJSON, method: String, taskID: String) throws {
         let params = message["params"]
-        guard let method = message["method"].text, let taskID = params["threadId"].text else { return }
-        if method == "thread/deleted", message["id"] == .null {
-            try recordThreadDeletion(taskID)
-            return
-        }
         guard let subscription = subscriptions[taskID] else { return }
         if case let .retiring(retiring) = subscription {
             try handleRetiredTask(taskID, turn: retiring, method: method, message: message)
@@ -37,7 +32,7 @@ extension BridgeRuntime {
         let threadTurn = method == "thread/status/changed" ? record.latestTurnID : nil
         guard let turn = params["turnId"].text ?? params["turn"]["id"].text ?? threadTurn else {
             if method == BridgeRPCRequest.Method.elicitation.rawValue, message["id"].rpcID != nil {
-                try connection?.answer(.elicitation, id: message["id"], result: ["action": "cancel", "content": .null, "_meta": .null])
+                try connection(for: taskID)?.answer(.elicitation, id: message["id"], result: ["action": "cancel", "content": .null, "_meta": .null])
             }
             return
         }
@@ -84,7 +79,7 @@ extension BridgeRuntime {
             }
             return
         case "thread/status/changed":
-            try applyActiveFlags(params["status"], to: taskID)
+            try applyActiveStatus(Self.activeStatus(params["status"]), to: taskID)
             event = ["type": "thread_status", "state": params["status"]["type"]]
         default: return
         }
@@ -128,13 +123,12 @@ extension BridgeRuntime {
     private func handleRetiredTask(_ taskID: String, turn retiring: String, method: String, message: BridgeJSON) throws {
         if message["id"].rpcID != nil {
             if let known = BridgeRPCRequest.Method(rawValue: method) {
-                try connection?.answer(known, id: message["id"], result: known.declinedResult)
+                try connection(for: taskID)?.answer(known, id: message["id"], result: known.declinedResult)
             } else {
-                try connection?.reject(method, id: message["id"])
+                try connection(for: taskID)?.reject(method, id: message["id"])
             }
         } else if method == "turn/completed", message["params"]["turn"]["id"].text == retiring {
-            subscriptions[taskID] = nil
-            _ = try call("thread/unsubscribe", ["threadId": .string(taskID)])
+            unsubscribeRetiredTask(taskID)
         }
     }
 
@@ -216,26 +210,34 @@ extension BridgeRuntime {
 
     private func receiveRequest(_ method: String, rpcID: BridgeJSON, params: BridgeJSON, record: BridgeTaskRecord, turn: String, subscription: ThreadSubscription) throws {
         guard let method = BridgeRPCRequest.Method(rawValue: method) else {
-            try connection?.reject(method, id: rpcID)
+            try connection(for: record.id)?.reject(method, id: rpcID)
             append(task: record.id, turn: turn, event: ["type": "request_declined", "reason": "unsupported_capability"])
             return
         }
         guard let configuration = configurations.first(where: { $0.id == record.configurationID }) else {
-            try connection?.reject(method.rawValue, id: rpcID)
+            try connection(for: record.id)?.reject(method.rawValue, id: rpcID)
             return
         }
-        if record.latestTurnID == turn, record.status.isActive, try params.data().count <= 32 * 1024, let rpc = BridgeRPCRequest(
+        let encodedBytes = try params.data().count
+        let meta = params["_meta"]
+        let isInputForm = method == .elicitation && params["mode"] != "url" && meta["codex_approval_kind"] == .null
+            && (meta["persist"] == .null || params["requestedSchema"]["properties"].fields?.isEmpty == false)
+        var reason: BridgeJSON = "unsupported_or_unauthorized_request"
+        if encodedBytes > (isInputForm ? 1024 * 1024 : 32 * 1024) {
+            reason = "request_too_large"
+        } else if record.latestTurnID == turn, record.status.isActive, let rpc = BridgeRPCRequest(
             id: rpcID, method: method, params: params, permissions: configuration.permissions,
-            changedPaths: requests.changedPaths(item: params["itemId"].text, in: BridgeTurnKey(task: record.id, turn: turn))
+            changedPaths: requests.changedPaths(item: params["itemId"].text, in: BridgeTurnKey(task: record.id, turn: turn)), encodedBytes: encodedBytes
         ), subscription.permits(rpc) {
             let request = BridgePendingRequest(id: UUID().uuidString, source: .rpc(rpc), task: record.id, turn: turn)
             if requests.insert(request) {
-                append(task: record.id, turn: turn, event: ["type": .string(method.isApproval ? "approval_requested" : "input_requested"), "requestId": .string(request.id)])
+                append(task: record.id, turn: turn, event: ["type": .string(rpc.isApproval ? "approval_requested" : "input_requested"), "requestId": .string(request.id)])
                 return
             }
+            reason = "request_capacity_reached"
         }
-        try sendRPCResponse(method.declinedResult, to: method, id: rpcID)
-        append(task: record.id, turn: turn, event: ["type": "request_declined", "reason": "unsupported_or_unauthorized_request"])
+        try sendRPCResponse(method.declinedResult, to: method, id: rpcID, task: record.id)
+        append(task: record.id, turn: turn, event: ["type": "request_declined", "reason": reason])
     }
 
     // MARK: - 事件发布与等待
@@ -276,6 +278,9 @@ extension BridgeRuntime {
     }
 
     private func latestTurnForWait(_ record: BridgeTaskRecord, previous: String) throws -> LatestWaitTurn {
+        if let retry = deferredTurnRetry(for: record.id) {
+            return .unavailable(.retry(at: retry))
+        }
         let clientReply = try store.hasUnconfirmedClientReply(for: record)
         let formReply = try store.hasUnconfirmedQuestionReply(for: record)
         guard clientReply || formReply || subscriptions[record.id]?.isTrackingTask != true else { return .current }
@@ -293,7 +298,7 @@ extension BridgeRuntime {
             if clientReply {
                 throw error
             }
-            let retry = BridgeHistoryRetry(after: buffer.historyRetry, minimumDelay: retrySeconds)
+            let retry = BridgeHistoryRetry(after: buffer.historyRetry)
             buffers[previous]?.historyRetry = retry
             return .unavailable(retry.status)
         }
@@ -313,8 +318,13 @@ extension BridgeRuntime {
         return .observed(entry)
     }
 
-    func wait(task taskID: String, turn requestedTurn: String?, after: String?, seconds: Int, configurationID: UUID, supportsForms: Bool) async throws -> BridgeJSON {
+    func wait(task taskID: String, turn requestedTurn: String?, after: String?, seconds: Int, configurationID: UUID, modes: Set<BridgeElicitationMode>) async throws -> BridgeJSON {
         var record = try requireTask(taskID, configurationID: configurationID)
+        let supplied = try after.map(BridgeCursor.decode)
+        if (requestedTurn ?? supplied?.turn ?? record.latestTurnID) == record.latestTurnID, let retry = deferredTurnRetry(for: taskID), retry <= .now {
+            do { try reconcileResumedThread(taskID) } catch is CancellationError { throw CancellationError() } catch {}
+            record = try requireTask(taskID, configurationID: configurationID)
+        }
         var observed: BridgeJSON?
         if let previous = record.latestTurnID, requestedTurn == nil, after == nil, !record.status.isActive, !deletedThreads.contains(taskID) {
             switch try latestTurnForWait(record, previous: previous) {
@@ -323,14 +333,14 @@ extension BridgeRuntime {
             case let .unavailable(history):
                 let buffer = ensureBuffer(previous, task: taskID)
                 let cursor = BridgeCursor(epoch: buffer.epoch, task: taskID, turn: previous, sequence: buffer.sequence)
-                return snapshot(.init(task: taskID, turn: previous), state: record.status, cursor: cursor, expired: false, history: history, supportsForms: supportsForms)
+                return snapshot(for: record, turn: previous, state: record.status, cursor: cursor, expired: false, history: history, modes: modes)
             }
             record = try requireTask(taskID, configurationID: configurationID)
         } else if record.latestTurnID == nil {
+            guard deferredTurnRetry(for: taskID) == nil else { throw BridgeFailure("bridge_reconnecting") }
             try refreshLatestTurnStatus(for: taskID)
             record = try requireTask(taskID, configurationID: configurationID)
         }
-        let supplied = try after.map(BridgeCursor.decode)
         guard let turn = requestedTurn ?? supplied?.turn ?? observed?["id"].text ?? record.latestTurnID else { throw BridgeFailure("turn_not_found") }
         if let supplied, supplied.task != taskID || supplied.turn != turn {
             throw BridgeFailure("invalid_cursor")
@@ -345,13 +355,21 @@ extension BridgeRuntime {
         let key = BridgeTurnKey(task: taskID, turn: turn)
         if !details.status.isTerminal, record.latestTurnID == turn, subscriptions[taskID]?.isTrackingTask != true, !deletedThreads.contains(taskID) {
             do {
-                try restoreForObservation(record)
+                try restoreForObservation(record, clientModes: modes)
             } catch is CancellationError { throw CancellationError() } catch {}
             record = try requireTask(taskID, configurationID: configurationID)
             details = try turnDetails(for: turn, in: record)
         }
-        var history = try recoverHistoryIfNeeded(record: record, turn: turn, state: details.status, knownEntry: details.entry)
-        let caughtUp = supplied != nil && !expired && cursor.sequence == buffers[turn]?.sequence && !requests.hasPending(in: key)
+        func currentHistory() throws -> BridgeHistoryStatus {
+            if let retry = replayRetry(for: record, turn: turn) {
+                return .retry(at: retry)
+            }
+            return try recoverHistoryIfNeeded(record: record, turn: turn, state: details.status, knownEntry: details.entry)
+        }
+        var history = try currentHistory()
+        let caughtUp = supplied != nil && !expired && cursor.sequence == buffers[turn]?.sequence && !requests.forTurn(key).contains {
+            $0.isReady(state: details.status, history: history) && $0.canPresent(in: modes)
+        }
         if case let .retry(at) = history, caughtUp, seconds == 0, let previous = buffer.historyRetry, previous.deadline > .now {
             throw BridgeFailure("history_retry_later", "Retry codex_wait with the same cursor after \(Self.retrySeconds(until: at)) seconds.")
         }
@@ -365,20 +383,24 @@ extension BridgeRuntime {
             try await waitForTurnUpdate(task: taskID, turn: turn, seconds: delay)
             record = try requireTask(taskID, configurationID: configurationID)
             details = try turnDetails(for: turn, in: record)
-            history = try recoverHistoryIfNeeded(record: record, turn: turn, state: details.status, knownEntry: details.entry)
+            history = try currentHistory()
         }
         if requestedTurn == nil, supplied == nil, observed == nil, history == .ready, let latest = try taskRecord(for: taskID)?.latestTurnID, latest != turn {
-            return try await wait(task: taskID, turn: latest, after: nil, seconds: 0, configurationID: configurationID, supportsForms: supportsForms)
+            return try await wait(task: taskID, turn: latest, after: nil, seconds: 0, configurationID: configurationID, modes: modes)
         }
-        return snapshot(key, state: details.status, cursor: cursor, expired: expired, history: history, supportsForms: supportsForms)
+        return snapshot(for: record, turn: turn, state: details.status, cursor: cursor, expired: expired, history: history, modes: modes)
+    }
+
+    private func replayRetry(for record: BridgeTaskRecord, turn: String) -> ContinuousClock.Instant? {
+        record.latestTurnID == turn ? deferredTurnRetry(for: record.id) : nil
     }
 
     private static func retrySeconds(until at: ContinuousClock.Instant) -> Int {
         max(1, Int(ceil(TimeInterval(ContinuousClock.now.duration(to: at)))))
     }
 
-    private func snapshot(_ key: BridgeTurnKey, state: BridgeTurnStatus, cursor: BridgeCursor, expired: Bool, history: BridgeHistoryStatus, supportsForms: Bool) -> BridgeJSON {
-        let (taskID, turn) = (key.task, key.turn)
+    private func snapshot(for record: BridgeTaskRecord, turn: String, state: BridgeTurnStatus, cursor: BridgeCursor, expired: Bool, history: BridgeHistoryStatus, modes: Set<BridgeElicitationMode>) -> BridgeJSON {
+        let taskID = record.id
         var cursor = cursor
         let buffer = ensureBuffer(turn, task: taskID)
         var lost = expired
@@ -395,9 +417,11 @@ extension BridgeRuntime {
             cursor.resultVersion = nil
             lost = true
         }
-        let (events, moreEvents) = buffer.page(from: &cursor)
+        // 后续事件可能已经关闭了某个提问, 等本轮回放完再返回事件和待答表单
+        let replaying = replayRetry(for: record, turn: turn) != nil
+        let (events, moreEvents) = replaying ? ([], false) : buffer.page(from: &cursor)
         let (result, moreText) = state == .completed && history == .ready ? buffer.result(from: &cursor) : (.null, false)
-        let pending = requests.forTurn(key)
+        let pending = replaying ? [] : requests.forTurn(.init(task: taskID, turn: turn))
         var fields: [String: BridgeJSON] = [
             "taskId": .string(taskID),
             "turnId": .string(turn),
@@ -438,12 +462,11 @@ extension BridgeRuntime {
         if let failure = buffer.failureMessage, state == .failed {
             fields["failureMessage"] = .string(failure)
         }
-        let actionable = pending.filter { !$0.submissionUncertain && (!($0.isMessageQuestion && state == .completed) || history == .ready) }
-        if let first = actionable.first, supportsForms {
+        let actionable = pending.filter { $0.isReady(state: state, history: history) }
+        if let first = actionable.first(where: { $0.canPresent(in: modes) }) {
             fields["nextAction"] = ["tool": "codex_respond", "arguments": ["taskId": .string(taskID), "requestId": .string(first.id)]]
-        }
-        if !supportsForms, !actionable.isEmpty {
-            fields["formRequired"] = .string(Self.formRequiredMessage(canInterrupt: state.isActive))
+        } else if let first = actionable.first {
+            fields["formRequired"] = .string(first.requiredClient(canInterrupt: state.isActive))
         }
         return .object(fields)
     }

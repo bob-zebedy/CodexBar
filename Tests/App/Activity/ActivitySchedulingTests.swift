@@ -323,9 +323,7 @@ struct ActivitySchedulingTests {
         release: DispatchSemaphore,
         onDiscovery: @Sendable () -> Void
     ) throws {
-        let initialize = try peer.readMessage()
-        try peer.reply(to: initialize, result: ["userAgent": "codex/0.162.0"])
-        #expect(try peer.readMessage()["method"] as? String == "initialized")
+        try peer.completeInitialization()
         let loaded = try peer.readMessage()
         try peer.reply(to: loaded, result: ["data": ["a-missing", "thread"]])
         var missing = Self.thread(timestamp, status: "idle")
@@ -384,9 +382,7 @@ struct ActivitySchedulingTests {
     }
 
     private nonisolated static func bootstrap(_ peer: SharedServerFixture.Peer, timestamp: Double) throws {
-        let initialize = try peer.readMessage()
-        try peer.reply(to: initialize, result: ["userAgent": "codex/0.162.0"])
-        _ = try peer.readMessage()
+        try peer.completeInitialization()
         let loaded = try peer.readMessage()
         try peer.reply(to: loaded, result: ["data": ["thread"]])
         for _ in 0 ..< 2 {

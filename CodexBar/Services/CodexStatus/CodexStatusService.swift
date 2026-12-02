@@ -138,7 +138,8 @@ actor CodexStatusService {
 
     /// 只重建当前客户端连接, 不重启 Codex 后台服务
     func reconnect() async throws -> CodexServerConnectionInfo {
-        teardownConnection()
+        connection?.session.close()
+        connection = nil
         supplementalDataCache = SupplementalDataCache()
         try await startup?.ensureStarted(trigger: .manual)
         return try ensureConnection().connection.connectionInfo
@@ -313,7 +314,7 @@ actor CodexStatusService {
     }
 
     private func teardownConnection() {
-        connection?.close()
+        connection?.session.closeImmediately()
         connection = nil
     }
 
@@ -529,10 +530,8 @@ actor CodexStatusService {
                 connectionInfo: connectionInfo
             )
         } catch let error as AppServerError where error.isAuthenticationRequired {
-            session.close()
             throw AppServerError.authenticationRequired
         } catch let AppServerError.unsupportedVersion(minimum) {
-            session.close()
             throw AppServerError.unsupportedVersion(minimum: minimum)
         } catch {
             // app-server 交互细节写入日志窗口, 不重复写入系统日志
@@ -542,13 +541,11 @@ actor CodexStatusService {
                     defaultValue: "\(error.localizedDescription)"
                 )
             )
-            session.close()
             throw AppServerError.serverConnectionClosed
         }
     }
 }
 
-/// 持有 Codex 后台服务客户端连接及账户和运行版本信息
 private final nonisolated class AppServerConnection {
     let session: AccountSession
     let connectionInfo: CodexServerConnectionInfo
@@ -562,13 +559,5 @@ private final nonisolated class AppServerConnection {
         self.session = session
         self.accountResponse = accountResponse
         self.connectionInfo = connectionInfo
-    }
-
-    deinit {
-        close()
-    }
-
-    func close() {
-        session.close()
     }
 }

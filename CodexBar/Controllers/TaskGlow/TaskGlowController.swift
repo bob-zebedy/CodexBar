@@ -58,6 +58,11 @@ final class TaskGlowController {
             .removeDuplicates()
             .sink { [weak self] appearance in
                 guard let self else { return }
+                if appearance.position != self.appearance.position {
+                    for panel in panels {
+                        panel.setPosition(appearance.position)
+                    }
+                }
                 self.appearance = appearance
                 motionClock.setAnimationSpeed(appearance.animationSpeed)
                 if preview != nil {
@@ -246,7 +251,7 @@ final class TaskGlowController {
         hidePanelsTask?.cancel()
         hidePanelsTask = nil
         if panels.isEmpty {
-            panels = NSScreen.screens.map { TaskGlowPanel(screen: $0, motionClock: motionClock) }
+            panels = NSScreen.screens.map { TaskGlowPanel(screen: $0, position: appearance.position, motionClock: motionClock) }
         }
         for panel in panels {
             panel.indicatorView.update(

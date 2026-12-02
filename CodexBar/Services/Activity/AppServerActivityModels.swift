@@ -30,7 +30,10 @@ nonisolated struct WireActivityThreadSource: Decodable {
     let parentThreadID: String?
 
     init(from decoder: Decoder) throws {
-        let value = try ActivityJSONValue(from: decoder)
+        try self.init(ActivityJSONValue(from: decoder))
+    }
+
+    init(_ value: ActivityJSONValue) {
         if let name = value.string {
             origin = ["cli", "vscode", "exec", "appServer"].contains(name) ? .main : .unknown
             parentThreadID = nil
@@ -39,7 +42,7 @@ nonisolated struct WireActivityThreadSource: Decodable {
             origin = other == "guardian" ? .autoReview : .auxiliary
             parentThreadID = (subagent["thread_spawn"] ?? subagent["threadSpawn"])?["parent_thread_id"]?.string
         } else {
-            origin = value["custom"] == nil ? .unknown : .main
+            origin = value["custom"]?.string == nil ? .unknown : .main
             parentThreadID = nil
         }
     }

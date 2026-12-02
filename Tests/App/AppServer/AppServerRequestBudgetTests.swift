@@ -13,7 +13,7 @@ struct AppServerRequestBudgetTests {
         let socketURL = server.url
         try await Task.detached {
             let session = try AccountSession(socketURL: socketURL, logStorage: nil)
-            defer { session.close() }
+            defer { session.closeImmediately() }
             let budget = AppServerRequestBudget(deadline: Date().addingTimeInterval(-1))
             #expect(throws: AppServerError.self) {
                 try AppServerRequestBudget.$current.withValue(budget) {
@@ -62,15 +62,13 @@ struct AppServerRequestBudgetTests {
 
     @Test func expiredCreditIsRejectedBeforeConsumeEvenWithRemainingRequestBudget() async throws {
         let server = try SharedServerFixture { peer in
-            let initialize = try peer.readMessage()
-            try peer.reply(to: initialize, result: ["userAgent": "codex/0.162.0"])
-            #expect(try peer.readMessage()["method"] as? String == "initialized")
+            try peer.completeInitialization()
             for _ in 0 ..< 2 {
                 let account = try peer.readMessage()
                 #expect(account["method"] as? String == "account/read")
                 try peer.reply(to: account, result: ["account": ["type": "chatgpt", "email": "test@example.com", "planType": "plus"]])
             }
-            // 请求预算仍有余量, 但凭证已进入安全截止区间
+            // 凭证已过安全截止时间, 即使请求还没超时, 服务端也不该再收到消费请求
             var byte: UInt8 = 0
             #expect(Darwin.read(peer.descriptor, &byte, 1) == 0)
         }
@@ -87,7 +85,7 @@ struct AppServerRequestBudgetTests {
                 )
                 Issue.record("Credit past safety cutoff was consumed")
             } catch AutoResetServiceError.deadlineReached {
-                // 预期截止, actor 释放后关闭测试连接
+                // 离开闭包后 service 会释放连接, 服务端才能读到 EOF
             }
         }.value
         try server.finish()

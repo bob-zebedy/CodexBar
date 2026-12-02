@@ -78,9 +78,7 @@ struct AccountNotificationTests {
             logout.signal()
         }
         let server = try SharedServerFixture { peer in
-            let initialize = try peer.readMessage()
-            try peer.reply(to: initialize, result: ["userAgent": "codex/0.162.0"])
-            #expect(try peer.readMessage()["method"] as? String == "initialized")
+            try peer.completeInitialization()
             let initialAccount = try peer.readMessage()
             try peer.reply(to: initialAccount, result: ["account": NSNull()])
             #expect(login.wait(timeout: .now() + 5) == .success)
@@ -131,9 +129,7 @@ struct AccountNotificationTests {
             release.signal()
         }
         let server = try SharedServerFixture { peer in
-            let initialize = try peer.readMessage()
-            try peer.reply(to: initialize, result: ["userAgent": "codex/0.162.0"])
-            _ = try peer.readMessage()
+            try peer.completeInitialization()
             let first = try peer.readMessage()
             entered.withLock { $0 = true }
             #expect(respond.wait(timeout: .now() + 5) == .success)
@@ -166,9 +162,7 @@ struct AccountNotificationTests {
 
     @Test func closedConnectionRequestsRecoveryOnlyOnce() async throws {
         let server = try SharedServerFixture { peer in
-            let initialize = try peer.readMessage()
-            try peer.reply(to: initialize, result: ["userAgent": "codex/0.162.0"])
-            _ = try peer.readMessage()
+            try peer.completeInitialization()
             let account = try peer.readMessage()
             try peer.reply(to: account, result: ["account": NSNull()])
             try peer.sendRaw(Data(), opcode: 8)
@@ -188,9 +182,7 @@ struct AccountNotificationTests {
         let release = DispatchSemaphore(value: 0)
         defer { release.signal() }
         let server = try SharedServerFixture { peer in
-            let initialize = try peer.readMessage()
-            try peer.reply(to: initialize, result: ["userAgent": "codex/0.162.0"])
-            _ = try peer.readMessage()
+            try peer.completeInitialization()
             let loaded = try peer.readMessage()
             try peer.send(["method": "account/rateLimits/updated", "params": [:]])
             try peer.send(["method": "account/updated", "params": [:]])

@@ -257,9 +257,7 @@ struct ActivityUpdateTests {
         let entered = Mutex(false)
         let now = Date()
         let server = try SharedServerFixture { peer in
-            let initialize = try peer.readMessage()
-            try peer.reply(to: initialize, result: ["userAgent": "codex/0.162.0"])
-            _ = try peer.readMessage()
+            try peer.completeInitialization()
             var round = 0
             while let request = try? peer.readMessage() {
                 switch request["method"] as? String {

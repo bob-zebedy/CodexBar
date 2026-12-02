@@ -29,16 +29,23 @@ struct TokenUsageHistoryStoreTests {
         #expect(initial.count == 1)
         #expect(initial.first?.tokenUsage == expected)
         #expect(initial.first?.eventCount == 2)
-        #expect(try await TokenUsageHistoryStore(directoryURL: directory.url).loadSnapshot(now: now).aggregates == initial)
+        await HistoryDatabaseStore.shared(in: directory.url).releaseConnection()
+        #expect(try await store.loadSnapshot(now: now).aggregates == initial)
         let database = try HistoryDatabase(directoryURL: directory.url)
         try database.execute("UPDATE aggregates SET tokenUsage = ?", [.data(Data("broken".utf8))])
+        #expect(try await store.loadSnapshot(now: now).aggregates == initial)
+        try database.execute("UPDATE aggregates SET tokenUsage = NULL")
         #expect(try await store.loadSnapshot(now: now).aggregates == initial)
         try database.execute("UPDATE aggregates SET tokenUsage = ?", [.data(Data("broken".utf8))])
         let rebuilt = try await store.rebuild(for: [HistoryStorage.dateKey(for: now)])
         #expect(rebuilt.eventCount == 2)
         #expect(try await store.persistedAggregates(now: now) == initial)
-        try database.execute("UPDATE aggregates SET tokenUsage = NULL")
-        #expect(try await store.loadSnapshot(now: now).aggregates == initial)
+
+        let third = TestFixtures.tokenUsageObservation(id: "after-rebuild", at: now, tokenUsage: firstUsage)
+        try await store.appendObservation(third, now: now)
+        let continued = try await store.loadSnapshot(now: now).aggregates
+        #expect(continued.map(\.eventCount) == [3])
+        #expect(continued.first?.tokenUsage == expected.adding(firstUsage))
     }
 
     @Test func tokenRebuildChecksOnlyRequestedDatesWithSourceEvents() async throws {
@@ -247,31 +254,5 @@ struct TokenUsageHistoryStoreTests {
             timestamp: date, name: ActivityDataEventKind.toolStarted.rawValue, origin: .main, cwd: "/test",
             toolName: "read", commandActionTypes: nil, model: nil, effort: nil, threadID: "thread", turnID: "turn", agentThreadID: nil, id: id
         ), recordedAt: date)
-    }
-
-    @Test func rebuildUsesObservedRecordsAndContinuesCollecting() async throws {
-        let now = TestFixtures.now
-        let directory = try TestDirectory()
-        defer { try? directory.remove() }
-        let store = TokenUsageHistoryStore(directoryURL: directory.url)
-        let tokenUsage = TokenUsage(
-            inputTokens: 100,
-            cachedInputTokens: 30,
-            cacheWriteInputTokens: 10,
-            outputTokens: 20,
-            reasoningOutputTokens: 5,
-            totalTokens: 120
-        )
-        let first = TestFixtures.tokenUsageObservation(id: "stream", at: now, tokenUsage: tokenUsage)
-        _ = try await store.recordObservations([first], now: now)
-        let rebuilt = try await store.rebuild(for: [CodexDateFormat.dayString(from: now)])
-        #expect(rebuilt.eventCount == 1)
-        let second = TestFixtures.tokenUsageObservation(
-            id: "second", at: now,
-            tokenUsage: tokenUsage
-        )
-        _ = try await store.recordObservations([second], now: now.addingTimeInterval(2))
-        let records = try await store.loadSnapshot(now: now.addingTimeInterval(2)).aggregates
-        #expect(records.first?.tokenUsage == tokenUsage.adding(tokenUsage))
     }
 }

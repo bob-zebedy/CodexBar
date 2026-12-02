@@ -106,20 +106,25 @@ struct PowerHelperSleepTests {
         #expect(fixture.system.values.withLock { $0.writes }.isEmpty)
     }
 
-    @Test(arguments: [false, true])
-    func ownedRequestOnlyReassertsSleepWhenNeeded(systemWasChanged: Bool) async throws {
+    @Test(arguments: [false, true], [false, true])
+    func ownedRequestRepairsTheRecordAndReassertsSleepWhenNeeded(recordWasLost: Bool, systemWasChanged: Bool) async throws {
         let fixture = try await makeFixture(alreadyOwned: true)
-        let transaction = fixture.store.record()?.transaction
+        let transaction = try #require(fixture.store.record()?.transaction)
         let persistedWrites = fixture.store.values.withLock { $0.writes }
+        if recordWasLost {
+            fixture.store.values.withLock { $0.data = Data() }
+        }
         fixture.system.values.withLock { $0.disabled = !systemWasChanged }
 
         let result = await fixture.request(true, generation: 2)
         #expect(result.exitCode == 0)
         #expect(result.source == CodexBarSleepPreventionSource.codexBar.rawValue)
         #expect(result.sleepDisabled)
+        #expect(fixture.store.record()?.state == .owned)
         #expect(fixture.store.record()?.transaction == transaction)
-        #expect(fixture.store.values.withLock { $0.writes } == persistedWrites)
+        #expect(fixture.store.values.withLock { $0.writes } == persistedWrites + (recordWasLost ? 1 : 0))
         #expect(fixture.system.values.withLock { $0.writes } == (systemWasChanged ? [true, true] : [true]))
+        #expect(fixture.system.values.withLock { $0.ownershipAtWrite.allSatisfy { $0 == .owned } })
     }
 
     @Test(arguments: [false, true], [Int32(-7), 0])
@@ -157,22 +162,6 @@ struct PowerHelperSleepTests {
         }
         #expect(await fixture.request(true, generation: 2).exitCode == 0)
         #expect(fixture.system.values.withLock { $0.ownershipAtWrite } == [.owned])
-    }
-
-    @Test(arguments: [false, true])
-    func lostOwnedRecordIsRepairedBeforeAnySleepWrite(systemWasChanged: Bool) async throws {
-        let fixture = try await makeFixture(alreadyOwned: true)
-        let transaction = fixture.store.record()?.transaction
-        fixture.store.values.withLock { $0.data = Data() }
-        fixture.system.values.withLock { $0.disabled = !systemWasChanged }
-
-        let result = await fixture.request(true, generation: 2)
-        #expect(result.exitCode == 0)
-        #expect(result.sleepDisabled)
-        #expect(fixture.store.record()?.state == .owned)
-        #expect(fixture.store.record()?.transaction == transaction)
-        #expect(fixture.system.values.withLock { $0.writes } == (systemWasChanged ? [true, true] : [true]))
-        #expect(fixture.system.values.withLock { $0.ownershipAtWrite.allSatisfy { $0 == .owned } })
     }
 
     @Test func failedOwnedRecordRepairRestoresSleepBeforeReturningFailure() async throws {

@@ -14,6 +14,17 @@ struct TaskGlowOptionsView: View {
             LiquidGlassDivider()
                 .padding(.vertical, 4)
 
+            optionRow("task-glow.position.title", help: "task-glow.position.title.help") {
+                SettingsOptionsPicker(
+                    title: "task-glow.position.title",
+                    selection: Binding(
+                        get: { settings.appearance.position },
+                        set: { settings.setPosition($0) }
+                    ),
+                    options: TaskGlowPosition.allCases,
+                    label: { $0.title }
+                )
+            }
             optionRow("task-glow.speed.title", help: "task-glow.speed.title.help") {
                 SettingsOptionsPicker(
                     title: "task-glow.speed.title",

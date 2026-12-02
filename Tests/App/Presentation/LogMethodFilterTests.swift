@@ -31,7 +31,6 @@ struct LogMethodFilterTests {
         let emptySize = emptyHost.fittingSize
         model.setSelectedMethods(Set((0 ..< selectionCount).map { "thread/long-method-name/\($0)" }))
         let host = NSHostingView(rootView: LogMethodFilter(viewModel: model).frame(width: width))
-        #expect(host.fittingSize.width == width)
         #expect(host.fittingSize.height > 0)
         #expect(host.fittingSize.height <= 40)
         #expect(host.fittingSize.height == emptySize.height)

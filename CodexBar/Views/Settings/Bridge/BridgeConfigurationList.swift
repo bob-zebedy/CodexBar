@@ -15,15 +15,16 @@ struct BridgeConfigurationList: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             GeometryReader { geometry in
-                let nameWidth: CGFloat? = geometry.size.width >= 580 ? geometry.size.width * 0.28 : nil
+                let compact = geometry.size.width < 580
                 ScrollView {
                     VStack(spacing: 0) {
-                        if let nameWidth {
-                            columns(nameWidth: nameWidth) {
+                        if !compact {
+                            columns(compact: compact) {
                                 columnTitle("bridge.configuration.name")
                                 columnTitle("bridge.permissions.sandbox.title")
                                 columnTitle("bridge.permissions.network.title")
                                 columnTitle("bridge.permissions.approval.title")
+                                columnTitle("bridge.permissions.reviewer.title")
                                 columnTitle("bridge.configuration.usage-count")
                             }
                             .foregroundStyle(.secondary)
@@ -34,7 +35,7 @@ struct BridgeConfigurationList: View {
                             Divider()
                         }
                         ForEach(configurations.reversed()) { configuration in
-                            row(configuration, nameWidth: nameWidth)
+                            row(configuration, compact: compact)
                             if configuration.id != configurations.first?.id {
                                 Divider()
                             }
@@ -48,38 +49,34 @@ struct BridgeConfigurationList: View {
         }
     }
 
-    private func row(_ configuration: BridgeConfiguration, nameWidth: CGFloat?) -> some View {
-        let compact = nameWidth == nil
-        return Button { showDetails(configuration) } label: {
-            VStack(spacing: 8) {
-                if compact {
-                    name(configuration)
+    private func row(_ configuration: BridgeConfiguration, compact: Bool) -> some View {
+        Button { showDetails(configuration) } label: {
+            columns(compact: compact) {
+                cell("bridge.configuration.name", compact: compact) {
+                    Text(verbatim: configuration.name)
+                        .lineLimit(2)
                 }
-                columns(nameWidth: nameWidth) {
-                    if !compact {
-                        name(configuration)
+                cell("bridge.permissions.sandbox.title", compact: compact) {
+                    Text(configuration.permissions.sandbox.title)
+                }
+                cell("bridge.permissions.network.title", compact: compact) {
+                    Text(configuration.permissions.effectiveNetwork.title)
+                }
+                cell("bridge.permissions.approval.title", compact: compact) {
+                    Text(configuration.permissions.approval.title)
+                }
+                cell("bridge.permissions.reviewer.title", compact: compact) {
+                    if configuration.permissions.approval == .ask {
+                        Text(configuration.permissions.approvalsReviewer.title)
+                    } else {
+                        Text(verbatim: "—")
+                            .foregroundStyle(.secondary)
                     }
-                    cell("bridge.permissions.sandbox.title", compact: compact) {
-                        Text(configuration.permissions.sandbox.title)
-                    }
-                    cell("bridge.permissions.network.title", compact: compact) {
-                        Text(configuration.permissions.effectiveNetwork.title)
-                    }
-                    cell("bridge.permissions.approval.title", compact: compact) {
-                        VStack(spacing: 2) {
-                            Text(configuration.permissions.approval.title)
-                            if configuration.permissions.approval == .ask {
-                                Text(configuration.permissions.approvalsReviewer.title)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    cell("bridge.configuration.usage-count", compact: compact) {
-                        TokenCountText(tokens: Int(configuration.usageCount), font: .subheadline.monospacedDigit())
-                            .minimumScaleFactor(0.8)
-                            .help(Text(configuration.usageCount, format: .number))
-                    }
+                }
+                cell("bridge.configuration.usage-count", compact: compact) {
+                    TokenCountText(tokens: Int(configuration.usageCount), font: .subheadline.monospacedDigit())
+                        .minimumScaleFactor(0.8)
+                        .help(Text(configuration.usageCount, format: .number))
                 }
             }
             .font(.subheadline)
@@ -113,19 +110,13 @@ struct BridgeConfigurationList: View {
         .buttonStyle(.plain)
     }
 
-    private func columns(nameWidth: CGFloat?, @ViewBuilder content: () -> some View) -> some View {
-        var columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: nameWidth == nil ? 2 : 3)
-        if let nameWidth {
-            columns.insert(GridItem(.fixed(nameWidth), spacing: 8), at: 0)
-            columns.append(GridItem(.fixed(68)))
+    private func columns(compact: Bool, @ViewBuilder content: () -> some View) -> some View {
+        var columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: compact ? 3 : 5)
+        if !compact {
+            columns.append(GridItem(.fixed(56)))
         }
-        return LazyVGrid(columns: columns, spacing: nameWidth == nil ? 8 : 0, content: content)
+        return LazyVGrid(columns: columns, spacing: compact ? 8 : 0, content: content)
             .frame(maxWidth: .infinity)
-    }
-
-    private func name(_ configuration: BridgeConfiguration) -> some View {
-        Text(verbatim: configuration.name)
-            .lineLimit(2)
     }
 
     private func cell(_ title: LocalizedStringResource, compact: Bool, @ViewBuilder value: () -> some View) -> some View {

@@ -292,6 +292,6 @@ private nonisolated struct CodexDesktopDaemonEndpoint {
     @concurrent
     func verifyConnection() async throws {
         let session = try AppServerSession(socketURL: socketURL, handshakePath: Self.rpcPath, logStorage: nil)
-        session.close()
+        session.close(waitForPeer: false)
     }
 }

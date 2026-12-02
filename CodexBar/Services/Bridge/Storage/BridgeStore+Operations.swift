@@ -1,7 +1,7 @@
 import Foundation
 import SQLite3
 
-nonisolated struct BridgeOperationKey {
+nonisolated struct BridgeOperationKey: Hashable {
     let configurationID: UUID
     let tool: BridgeTool
     let id: String

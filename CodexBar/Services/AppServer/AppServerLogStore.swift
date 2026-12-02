@@ -12,7 +12,8 @@ nonisolated struct AppServerLogPage: Sendable {
 
 /// SQLite 连接和全部可变状态仅在 queue 上访问, 请求线程只提交有序写入
 final nonisolated class AppServerLogStore: @unchecked Sendable {
-    static let shared = AppServerLogStore(directoryURL: defaultDirectory)
+    static let shared = AppServerLogStore(directoryURL: defaultDirectory, privacy: .shared)
+    let privacy: BridgeLogPrivacy
 
     enum LifecycleError: Error {
         case closed
@@ -52,7 +53,8 @@ final nonisolated class AppServerLogStore: @unchecked Sendable {
     private var isFinished = false
     private static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
-    init(directoryURL: URL, limits: Limits = Limits(), now: @escaping @Sendable () -> Date = { Date() }) {
+    init(directoryURL: URL, limits: Limits = Limits(), privacy: BridgeLogPrivacy = BridgeLogPrivacy(), now: @escaping @Sendable () -> Date = { Date() }) {
+        self.privacy = privacy
         self.limits = limits
         self.directoryURL = directoryURL
         self.now = now

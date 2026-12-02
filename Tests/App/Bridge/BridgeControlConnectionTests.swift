@@ -74,9 +74,7 @@ struct BridgeControlConnectionTests {
     private nonisolated static func sendInterleavedEvents(
         _ peer: SharedServerFixture.Peer, upstream: BridgeFixture, blocked: OSAllocatedUnfairLock<BridgeTurnKey>, workspace: String, overflow: Bool
     ) throws {
-        let initialize = try peer.readMessage()
-        try peer.reply(to: initialize, result: ["userAgent": "codex/0.162.0"])
-        _ = try peer.readMessage()
+        try peer.completeInitialization()
         var tasks: [BridgeTurnKey] = []
         for _ in 0 ..< 4 {
             let request = try JSONDecoder().decode(BridgeJSON.self, from: peer.readPayload(opcode: 1))
@@ -210,7 +208,8 @@ struct BridgeControlConnectionTests {
                 return raw
             }
             let handshake = try peer.readMessage()
-            #expect((handshake["params"] as? [String: Any])?["capabilities"] as? [String: Bool] == ["experimentalApi": false])
+            let capabilities: NSDictionary = ["experimentalApi": false, "extensions": ["openai/form": [:], "openai/elicitation": ["form": [:]], "openai/standard-form-input": [:]]]
+            #expect((handshake["params"] as? [String: Any])?["capabilities"] as? NSDictionary == capabilities)
             try peer.reply(to: handshake, result: ["userAgent": "codex/0.162.0"])
             #expect(try peer.readMessage()["method"] as? String == "initialized")
             _ = try read()
@@ -227,16 +226,16 @@ struct BridgeControlConnectionTests {
             try peer.sendRaw(Data(failure.utf8))
         }
         defer { server.close() }
-        let bridge = try BridgeControlConnection(socket: server.url, purpose: .live, logs: logs)
+        let bridge = try BridgeControlConnection(socket: server.url, purpose: .live([.standardInput, .legacyForm, .openAIForm]), logs: logs)
         defer { bridge.close() }
         #expect(try bridge.call("thread/start", ["cwd": "/workspace", "approvalPolicy": "on-request"])["thread"]["id"] == "t")
         let input: BridgeJSON = [["type": "text", "text": .string(prompt)], ["type": "mention", "name": .string(prompt)]]
         let turn = try bridge.call("turn/start", ["threadId": "t", "input": input])
         #expect(turn["turn"]["items"].elements.first?["text"].text == answer)
-        #expect(try bridge.next()?["params"]["delta"].text == output)
-        let form = try #require(try bridge.next())
+        #expect(try bridge.pollEvent()?["params"]["delta"].text == output)
+        let form = try #require(try bridge.pollEvent())
         try bridge.answer(question, id: form["id"], result: ["answers": ["one": ["answers": [.string(prompt)]]]])
-        let other = try #require(try bridge.next())
+        let other = try #require(try bridge.pollEvent())
         try bridge.reject(unknown, id: other["id"])
         #expect(throws: AppServerError.self) { try bridge.call("turn/steer", ["input": input]) }
         try server.finish()
@@ -268,7 +267,7 @@ struct BridgeControlConnectionTests {
         #expect(failed.status == .failure && failed.detail == failure)
     }
 
-    @Test(arguments: [BridgeConnectionPurpose.live, .history])
+    @Test(arguments: [BridgeConnectionPurpose.live([]), .history])
     func logsOtherDeltasAndOnlyQueuesNotificationsForLiveConnections(_ purpose: BridgeConnectionPurpose) async throws {
         let directory = try TestDirectory()
         defer { try? directory.remove() }
@@ -285,9 +284,7 @@ struct BridgeControlConnectionTests {
             ["method": .string(method), "params": params]
         }
         let server = try SharedServerFixture { peer in
-            let handshake = try peer.readMessage()
-            try peer.reply(to: handshake, result: ["userAgent": "codex/0.162.0"])
-            #expect(try peer.readMessage()["method"] as? String == "initialized")
+            try peer.completeInitialization()
             let request = try peer.readMessage()
             #expect(request["method"] as? String == "thread/items/list")
             for message in messages {
@@ -300,17 +297,54 @@ struct BridgeControlConnectionTests {
         let bridge = try BridgeControlConnection(socket: server.url, purpose: purpose, logs: logs)
         defer { bridge.close() }
         #expect(try bridge.call("thread/items/list", ["threadId": "t", "turnId": "turn"]) == ["data": [], "nextCursor": .null])
-        if purpose == .live {
+        if purpose != .history {
             for message in messages {
-                #expect(try bridge.next() == message)
+                #expect(try bridge.pollEvent() == message)
             }
         }
-        // 分页响应后的这条通知标出队列边界, 历史连接读到的第一条就应当是它
-        #expect(try bridge.next()?["method"] == "turn/completed")
+        // 历史连接不缓存分页响应之前的通知, 下一次轮询应直接读到响应后的 turn/completed
+        let deadline = ContinuousClock.now + .seconds(3)
+        var event = try bridge.pollEvent()
+        while event == nil, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+            event = try bridge.pollEvent()
+        }
+        #expect(event?["method"] == "turn/completed")
         try server.finish()
         let loggedMethods = try await Set(logs.page().entries.compactMap(\.method))
         #expect(!loggedMethods.contains(replyMethod))
         #expect(loggedMethods.isSuperset(of: retained.map(\.0)))
+    }
+
+    @Test func logsOnlyElicitationMetadataWhileDeliveringTheFullFormAndAnswer() async throws {
+        let directory = try TestDirectory()
+        defer { try? directory.remove() }
+        let logs = AppServerLogStore(directoryURL: directory.url)
+        defer { await #expect(throws: Never.self) { try await logs.close() } }
+        let method = BridgeRPCRequest.Method.elicitation
+        let request: BridgeJSON = ["id": "q", "method": .string(method.rawValue), "params": [
+            "threadId": "t", "mode": "form", "requestedSchema": ["properties": ["token": ["default": "private"]]]
+        ]]
+        let result: BridgeJSON = ["action": "accept", "content": ["token": "secret"], "_meta": ["persist": "session"]]
+        let server = try SharedServerFixture { peer in
+            let initialize = try peer.readMessage()
+            try peer.sendRaw(request.data())
+            try peer.reply(to: initialize, result: ["userAgent": "codex/0.162.0"])
+            #expect(try peer.readMessage()["method"] as? String == "initialized")
+            let response = try JSONDecoder().decode(BridgeJSON.self, from: peer.readPayload(opcode: 1))
+            #expect(response == ["id": "q", "result": result])
+        }
+        defer { server.close() }
+        let bridge = try BridgeControlConnection(socket: server.url, purpose: .live(.standardInput), logs: logs)
+        defer { bridge.closeImmediately() }
+        let received = try #require(try bridge.pollEvent())
+        #expect(received == request)
+        try bridge.answer(method, id: received["id"], result: result)
+        try server.finish()
+        let rows = try await logs.page().entries.filter { $0.method == method.rawValue }
+        #expect(rows.count == 2)
+        #expect(rows.first { $0.source == .received }?.detail == #"{"id":"q","method":"mcpServer/elicitation/request","params":{"mode":"form","threadId":"t"}}"#)
+        #expect(rows.first { $0.source == .sent }?.request == #"{"id":"q","result":{"_meta":{"persist":"session"},"action":"accept"}}"#)
     }
 
     @Test func preservesHistoryFieldsWhenShorteningConversationText() throws {
@@ -331,7 +365,7 @@ struct BridgeControlConnectionTests {
         let logs = AppServerLogStore(directoryURL: directory.url)
         defer { await #expect(throws: Never.self) { try await logs.close() } }
         let missing = URL(fileURLWithPath: "/tmp/\(UUID()).sock")
-        let error = #expect(throws: AppServerConnectionError.self) { try BridgeControlConnection(socket: missing, purpose: .live, logs: logs) }
+        let error = #expect(throws: AppServerConnectionError.self) { try BridgeControlConnection(socket: missing, purpose: .live([.standardInput, .legacyForm, .openAIForm]), logs: logs) }
         let entries = try await logs.page().entries
         let entry = try #require(entries.first { $0.method == "connection/open" })
         #expect(entry.status == .failure && entry.connection == "bridge")

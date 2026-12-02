@@ -13,7 +13,7 @@ actor BridgePeer {
     private let endSession: @Sendable () async -> Void
     var configurationID: UUID?
     private var phase = Phase.initial
-    var supportsForms = false
+    private var modes = Set<BridgeElicitationMode>()
     private var rejectedUses: Int64 = 0
     var closed = false
     var operations: [BridgeJSON: Task<Void, Never>] = [:]
@@ -45,7 +45,7 @@ actor BridgePeer {
             if message["session"] != .null {
                 let session = message["session"]
                 guard session["version"].text == Self.protocolVersion else { throw BridgeFailure("session_incompatible") }
-                supportsForms = session["forms"] == .bool(true)
+                modes = BridgeElicitationMode.restored(session)
                 phase = message["initialized"] == .bool(true) ? .ready : .negotiated
             }
             try await output(BridgeIPC.connected)
@@ -85,16 +85,15 @@ actor BridgePeer {
                 return
             }
             phase = .negotiated
-            let capability = params["capabilities"]["elicitation"].fields
-            supportsForms = capability?.isEmpty == true || capability?["form"]?.fields != nil
+            modes = BridgeElicitationMode.negotiated(params["capabilities"])
             let result: BridgeJSON = [
                 "protocolVersion": .string(Self.protocolVersion),
                 "capabilities": ["tools": [:]],
                 "serverInfo": ["name": "codexbar-bridge", "version": "1"],
                 "instructions": "When asked to delegate a task to Codex, use codex_start with the workspace directory. Wait with the cursor and follow nextAction, even after completion."
             ]
-            // 仅本地转发进程保留协商结果, 客户端只收到标准 MCP 响应
-            try await send(["jsonrpc": "2.0", "id": id, "result": result, "session": ["version": .string(Self.protocolVersion), "forms": .bool(supportsForms)]])
+            // 本地转发进程保存 session 字段, 转发给 MCP 客户端前会把它移除
+            try await send(["jsonrpc": "2.0", "id": id, "result": result, "session": BridgeElicitationMode.session(modes, version: Self.protocolVersion)])
         case "ping": try await result(id, [:])
         case "tools/list" where phase == .ready:
             try await result(id, ["tools": .array(BridgeTool.allCases.map(\.definition))])
@@ -143,11 +142,7 @@ actor BridgePeer {
         let value: BridgeJSON
         do {
             let command = try tool.parse(args)
-            if supportsForms {
-                value = try await runtime.execute(command, configurationID: configurationID) { form in try await self.presentForm(form) }
-            } else {
-                value = try await runtime.execute(command, configurationID: configurationID)
-            }
+            value = try await runtime.execute(command, configurationID: configurationID, modes: modes) { form in try await self.presentForm(form) }
         } catch let failure as BridgeFailure {
             value = failure.result
         } catch is CancellationError {
@@ -187,7 +182,7 @@ actor BridgePeer {
                 Task {
                     guard pendingFormReplies[id] != nil else { return }
                     do {
-                        try await send(["jsonrpc": "2.0", "id": id, "method": "elicitation/create", "params": form])
+                        try await send(BridgeElicitationMode.clientRequest(form, id: id))
                     } catch { await dismiss(id) }
                 }
             }

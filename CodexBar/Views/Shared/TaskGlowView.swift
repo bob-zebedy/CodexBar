@@ -42,6 +42,7 @@ final class TaskGlowMotionClock {
 
 final class TaskGlowPanel: NSPanel {
     let indicatorView: TaskGlowView
+    private let screenFrame: NSRect
 
     override var canBecomeKey: Bool {
         false
@@ -51,8 +52,9 @@ final class TaskGlowPanel: NSPanel {
         false
     }
 
-    init(screen: NSScreen, motionClock: TaskGlowMotionClock) {
-        let geometry = TaskGlowGeometry(screenFrame: screen.frame)
+    init(screen: NSScreen, position: TaskGlowPosition, motionClock: TaskGlowMotionClock) {
+        screenFrame = screen.frame
+        let geometry = TaskGlowGeometry(screenFrame: screenFrame, position: position)
         indicatorView = TaskGlowView(geometry: geometry, scale: screen.backingScaleFactor, motionClock: motionClock)
         super.init(contentRect: geometry.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         isReleasedWhenClosed = false
@@ -69,19 +71,27 @@ final class TaskGlowPanel: NSPanel {
         animationBehavior = .none
         contentView = indicatorView
     }
+
+    func setPosition(_ position: TaskGlowPosition) {
+        let geometry = TaskGlowGeometry(screenFrame: screenFrame, position: position)
+        indicatorView.setPath(geometry.path)
+        setFrameOrigin(geometry.frame.origin)
+    }
 }
 
-/// 移动路径贯穿屏幕, 中心部分由屏幕刘海自然遮挡
+/// 光带按屏幕全宽绘制, 顶部的刘海会遮住经过它的那一段
 struct TaskGlowGeometry {
+    static let lineWidth: CGFloat = 3
     let frame: NSRect
     let path: CGPath
 
-    init(screenFrame: NSRect) {
-        let height: CGFloat = 12
-        frame = NSRect(x: screenFrame.minX, y: screenFrame.maxY - height, width: screenFrame.width, height: height)
+    init(screenFrame: NSRect, position: TaskGlowPosition) {
+        frame = screenFrame.divided(atDistance: 12, from: position == .top ? .maxYEdge : .minYEdge).slice
+        let inset = Self.lineWidth / 2
+        let y = position == .top ? frame.height - inset : inset
         let path = CGMutablePath()
-        path.move(to: CGPoint(x: 0, y: height - 1.5))
-        path.addLine(to: CGPoint(x: screenFrame.width, y: height - 1.5))
+        path.move(to: CGPoint(x: 0, y: y))
+        path.addLine(to: CGPoint(x: frame.width, y: y))
         self.path = path
     }
 }
@@ -113,9 +123,8 @@ final class TaskGlowView: NSView {
         wantsLayer = true
         layer?.opacity = 0
         trackLayer.frame = bounds
-        trackLayer.path = geometry.path
         trackLayer.fillColor = nil
-        trackLayer.lineWidth = 3
+        trackLayer.lineWidth = TaskGlowGeometry.lineWidth
         trackLayer.contentsScale = scale
         trackLayer.shadowRadius = 4
         trackLayer.shadowOffset = .zero
@@ -129,19 +138,29 @@ final class TaskGlowView: NSView {
         for _ in 0 ..< Self.segmentsPerSide * 2 {
             let segment = CAShapeLayer()
             segment.frame = bounds
-            segment.path = geometry.path
             segment.fillColor = nil
-            segment.lineWidth = 3
+            segment.lineWidth = TaskGlowGeometry.lineWidth
             segment.contentsScale = scale
             lightLayer.addSublayer(segment)
             lightSegments.append(segment)
         }
+        setPath(geometry.path)
         setAccessibilityElement(false)
     }
 
     @available(*, unavailable)
     required init?(coder _: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    func setPath(_ path: CGPath) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        trackLayer.path = path
+        for segment in lightSegments {
+            segment.path = path
+        }
+        CATransaction.commit()
     }
 
     private var hasArtwork: Bool {

@@ -16,60 +16,87 @@ nonisolated struct BridgeRPCRequest {
             case .elicitation: ["action": "decline", "content": .null, "_meta": .null]
             }
         }
+    }
 
-        var isApproval: Bool {
-            switch self {
-            case .command, .fileChange, .permissions: true
-            case .userInput, .elicitation: false
-            }
-        }
+    enum Approval {
+        case decision
+        case permissions(BridgeJSON)
     }
 
     enum Form {
-        case approval(scopes: [BridgeApprovalOptions.Scope], details: String)
+        case approval(Approval, scopes: [BridgeApprovalOptions.Scope], details: String)
         case questions(BridgeQuestionForm)
-        case input(BridgeJSON)
+        case mcp(BridgeMCPElicitation)
+    }
+
+    enum Reply: Equatable {
+        case advance(BridgePendingRequest.Stage)
+        case submit(BridgeJSON)
     }
 
     let id: BridgeJSON
     let method: Method
-    let params: BridgeJSON
+    let isBlocking: Bool
     let permissions: BridgePermissions
     let form: Form
     let summary: String
+    let encodedBytes: Int
 
-    init?(id: BridgeJSON, method: Method, params: BridgeJSON, permissions: BridgePermissions, changedPaths: [String]?) {
-        guard !method.isApproval || permissions.approval == .ask else { return nil }
+    var isApproval: Bool {
+        switch form {
+        case .approval: true
+        case .questions: false
+        case let .mcp(elicitation): elicitation.isApproval
+        }
+    }
+
+    func needsUserThread(under policy: BridgePermissions) -> Bool {
+        method == .elicitation && !isApproval && policy.supportsInputException
+    }
+
+    var supportsInputException: Bool {
+        guard case let .mcp(.input(input)) = form else { return false }
+        return input.approval == nil && (input.mode == .form || input.mode == .openAIForm) && input.schema["properties"].fields?.isEmpty == false
+    }
+
+    init?(id: BridgeJSON, method: Method, params: BridgeJSON, permissions: BridgePermissions, changedPaths: [String]?, encodedBytes: Int = 0) {
+        guard let (form, summary) = Self.parse(method, params: params, changedPaths: changedPaths) else { return nil }
         self.id = id
         self.method = method
-        self.params = params
+        isBlocking = params["isBlocking"] != .bool(false)
         self.permissions = permissions
+        self.form = form
+        self.summary = summary
+        self.encodedBytes = encodedBytes
+        guard !isApproval || permissions.approval == .ask else { return nil }
+    }
 
+    private static func parse(_ method: Method, params: BridgeJSON, changedPaths: [String]?) -> (Form, String)? {
         let content: String
         let scopes: [BridgeApprovalOptions.Scope]
+        let approval: Approval
         switch method {
         case .command:
-            guard let approval = Self.commandApproval(params) else { return nil }
-            (content, scopes) = approval
+            guard let command = Self.commandApproval(params) else { return nil }
+            (content, scopes) = command
+            approval = .decision
         case .fileChange:
             let root = params["grantRoot"].text
             guard changedPaths?.isEmpty == false || root?.hasPrefix("/") == true else { return nil }
             content = ((changedPaths ?? []) + [root].compactMap(\.self)).joined(separator: "\n")
             scopes = [.once, .session]
+            approval = .decision
         case .permissions:
             guard Self.permits(params["permissions"]), params["cwd"].text?.hasPrefix("/") == true else { return nil }
             content = (try? params["permissions"].jsonText()) ?? ""
             scopes = [.turn, .session]
+            approval = .permissions(params["permissions"])
         case .userInput:
             guard let questions = BridgeQuestionForm(userInput: params["questions"]) else { return nil }
-            form = .questions(questions)
-            summary = questions.summary()
-            return
+            return (.questions(questions), questions.summary())
         case .elicitation:
-            guard params["mode"] == "form", params["_meta"] == .null, params["requestedSchema"]["type"] == "object" else { return nil }
-            form = .input(params["requestedSchema"])
-            summary = params["message"].text ?? ""
-            return
+            guard let interaction = BridgeMCPElicitation(params) else { return nil }
+            return (.mcp(interaction), interaction.summary)
         }
         let reason = params["reason"].text ?? ""
         var lines = [content]
@@ -81,8 +108,7 @@ nonisolated struct BridgeRPCRequest {
         }
         let details = lines.filter { !$0.isEmpty }.joined(separator: "\n")
         guard !details.isEmpty, details.utf8.count <= 16384 else { return nil }
-        form = .approval(scopes: scopes, details: details)
-        summary = reason.contains(where: { !$0.isWhitespace }) ? reason : content
+        return (.approval(approval, scopes: scopes, details: details), reason.contains(where: { !$0.isWhitespace }) ? reason : content)
     }
 
     static func changedPaths(in item: BridgeJSON, workspace: String) -> [String]? {
@@ -149,21 +175,21 @@ nonisolated struct BridgeRPCRequest {
         }
     }
 
-    func answer(_ response: BridgeJSON, customText: BridgeJSON = .null) throws -> BridgeJSON {
+    func reply(to response: BridgeJSON, customText: BridgeJSON, presentation: BridgePendingRequest.Presentation) throws -> Reply {
         guard ["accept", "decline", "cancel"].contains(response["action"].text) else { throw BridgeFailure("invalid_form_response") }
         if response["action"] == "decline" {
-            return method.declinedResult
+            return .submit(method.declinedResult)
         }
         let content = response["content"]
         let accepted = response["action"] == "accept"
         switch form {
-        case let .approval(scopes, _):
-            guard accepted, let decision = content["decision"].text, decision != "deny" else { return method.declinedResult }
+        case let .approval(approval, scopes, _):
+            guard accepted, let decision = content["decision"].text, decision != "deny" else { return .submit(method.declinedResult) }
             guard let scope = BridgeApprovalOptions.Scope(rawValue: decision), scopes.contains(scope) else { throw BridgeFailure("unsupported_approval") }
-            if method == .permissions {
-                return ["permissions": params["permissions"], "scope": .string(scope == .session ? "session" : "turn")]
+            if case let .permissions(granted) = approval {
+                return .submit(["permissions": granted, "scope": .string(scope == .session ? "session" : "turn")])
             }
-            return ["decision": .string(scope == .session ? "acceptForSession" : "accept")]
+            return .submit(["decision": .string(scope == .session ? "acceptForSession" : "accept")])
         case let .questions(form):
             var answers: [String: BridgeJSON] = [:]
             if accepted {
@@ -171,8 +197,10 @@ nonisolated struct BridgeRPCRequest {
                     answers[question.key] = try ["answers": [.string(form.answer(question, in: content, customText: customText))]]
                 }
             }
-            return ["answers": .object(answers)]
-        case .input: return ["action": response["action"], "content": accepted ? content : .null, "_meta": .null]
+            return .submit(["answers": .object(answers)])
+        case .mcp:
+            guard let step = presentation.mcpStep else { throw BridgeFailure("invalid_form_response") }
+            return try step.reply(to: response)
         }
     }
 }

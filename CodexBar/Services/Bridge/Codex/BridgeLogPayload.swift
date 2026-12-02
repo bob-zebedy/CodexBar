@@ -1,6 +1,6 @@
 import Foundation
 
-/// 仅替换对话正文的字符串区间, 保留命令输出, 未知字段及数字的原始表示
+/// 缩短日志中的对话正文, 隐去 MCP 表单里的凭据和授权链接
 nonisolated enum BridgeLogPayload {
     static let characterLimit = AppServerLogEntry.summaryPreviewLength
 
@@ -40,18 +40,45 @@ nonisolated enum BridgeLogPayload {
                     edits.shorten(text)
                 }
             }
-        case "mcpServer/elicitation/request":
-            if let content = Value(data).fields["result"]?.fields["content"] {
-                for answer in content.fields.values {
-                    edits.shorten(answer)
-                    for value in answer.elements {
-                        edits.shorten(value)
-                    }
-                }
-            }
         default: return original()
         }
         return edits.apply(to: data)
+    }
+
+    /// 提示文字, 扩展字段和默认答案都可能含有授权链接或认证挑战, 日志只保留识别请求所需的字段
+    static func elicitationRequest(_ message: [String: Any]?) -> String {
+        guard let message, let params = message["params"] as? [String: Any] else { return "{}" }
+        var routing: [String: BridgeJSON] = [:]
+        for key in ["threadId", "turnId", "serverName", "mode"] {
+            routing[key] = (params[key] as? String).map(BridgeJSON.string)
+        }
+        if let meta = params["_meta"] as? [String: Any], let kind = meta["codex_approval_kind"] as? String,
+           ["browser_auth", "tool_suggestion", "mcp_tool_call"].contains(kind) {
+            routing["_meta"] = ["codex_approval_kind": .string(kind)]
+        }
+        var fields: [String: BridgeJSON] = ["params": .object(routing)]
+        fields["id"] = AppServerRPC.integer(message["id"]).map(BridgeJSON.integer) ?? (message["id"] as? String).map(BridgeJSON.string)
+        fields["method"] = (message["method"] as? String).map(BridgeJSON.string)
+        fields["jsonrpc"] = (message["jsonrpc"] as? String).map(BridgeJSON.string)
+        return (try? BridgeJSON.object(fields).jsonText()) ?? "{}"
+    }
+
+    static func elicitationResponse(_ response: BridgeJSON) -> String {
+        var fields: [String: BridgeJSON] = [:]
+        fields["id"] = response["id"].rpcID
+        fields["jsonrpc"] = response["jsonrpc"].text.map(BridgeJSON.string)
+        if let action = response["result"]["action"].text, ["accept", "decline", "cancel"].contains(action) {
+            var decision: [String: BridgeJSON] = ["action": .string(action)]
+            if let persist = response["result"]["_meta"]["persist"].text, ["session", "always"].contains(persist) {
+                decision["_meta"] = ["persist": .string(persist)]
+            }
+            fields["result"] = .object(decision)
+        } else if let code = response["error"]["code"].int {
+            fields["error"] = ["code": .integer(code)]
+        } else {
+            return "{}"
+        }
+        return (try? BridgeJSON.object(fields).jsonText()) ?? "{}"
     }
 
     private struct Edits {

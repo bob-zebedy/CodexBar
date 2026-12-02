@@ -294,7 +294,16 @@ struct AppServerSessionTests {
             #expect(!page.entries.contains { $0.detail == String(data: message, encoding: .utf8) })
         }
         for message in retained {
-            #expect(page.entries.filter { $0.detail == String(data: message, encoding: .utf8) }.count == 1)
+            let packet = try JSONDecoder().decode(BridgeJSON.self, from: message)
+            if packet["method"] == "mcpServer/elicitation/request" {
+                let entry = try #require(page.entries.first { $0.method == "mcpServer/elicitation/request" })
+                let detail = try #require(entry.detail)
+                let logged = try JSONDecoder().decode(BridgeJSON.self, from: Data(detail.utf8))
+                #expect(logged["id"] == packet["id"] && logged["params"] == [:])
+                #expect(!detail.contains("original"))
+            } else {
+                #expect(page.entries.filter { $0.detail == String(data: message, encoding: .utf8) }.count == 1)
+            }
         }
         #expect(page.entries.filter { $0.method == "thread/tokenUsage/updated" }.count == 3)
         #expect(page.entries.first { $0.method == "probe" }?.status == .success)

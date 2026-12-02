@@ -10,6 +10,7 @@ nonisolated struct BridgeSubmission {
     let message: String
     let operationID: String
     let argumentsDigest: Data
+    var interactive = false
 }
 
 nonisolated enum BridgeCommand {
@@ -44,7 +45,7 @@ nonisolated enum BridgeTool: String, CaseIterable {
 
     private var fields: (required: [Field], optional: [Field]) {
         switch self {
-        case .start: ([.workspace, .prompt, .operationID], [])
+        case .start: ([.workspace, .prompt, .operationID], [.interactive])
         case .wait: ([.taskID], [.turnID, .after, .timeoutSeconds])
         case .reply: ([.taskID, .message, .operationID], [.turnID])
         case .respond: ([.taskID, .requestID], [.locale])
@@ -75,7 +76,12 @@ nonisolated enum BridgeTool: String, CaseIterable {
             try values[field.rawValue].map { _ in try text(field) }
         }
         func submit(to target: BridgeSubmission.Target, message: Field) throws -> BridgeCommand {
-            try .submit(BridgeSubmission(target: target, message: text(message), operationID: text(.operationID), argumentsDigest: BridgeStore.digest(args.data())))
+            var submission = try BridgeSubmission(target: target, message: text(message), operationID: text(.operationID), argumentsDigest: BridgeStore.digest(args.data()))
+            if let value = values["interactive"] {
+                guard case let .bool(interactive) = value else { throw BridgeFailure("invalid_argument", "interactive") }
+                submission.interactive = interactive
+            }
+            return .submit(submission)
         }
         switch self {
         case .start:
@@ -101,7 +107,7 @@ nonisolated enum BridgeTool: String, CaseIterable {
         case turnID = "turnId"
         case requestID = "requestId"
         case operationID = "operationId"
-        case workspace, prompt, message, after, cursor, status, timeoutSeconds, locale
+        case workspace, prompt, message, after, cursor, status, timeoutSeconds, locale, interactive
 
         static let waitRange = 0 ... 30
         static var waitConstraint: String {
@@ -115,12 +121,13 @@ nonisolated enum BridgeTool: String, CaseIterable {
             case .prompt, .message: 256 * 1024
             case .after, .cursor, .status: 8192
             case .locale: 128
-            case .timeoutSeconds: 0
+            case .timeoutSeconds, .interactive: 0
             }
         }
 
         func description(for tool: BridgeTool) -> String {
             switch self {
+            case .interactive: "Only for a person starting a task in an interactive session with the configured input exception. Ask them before creating a user thread. Omit for automation and delegated subtasks."
             case .workspace: "Absolute path to an existing workspace directory on the Mac running CodexBar. Expand ~ before calling. Paths cannot contain NUL."
             case .prompt: "Initial instructions for the new Codex task."
             case .message: "Instructions for the specified Codex task."
@@ -140,6 +147,9 @@ nonisolated enum BridgeTool: String, CaseIterable {
 
         func schema(for tool: BridgeTool) -> BridgeJSON {
             let description = description(for: tool)
+            if self == .interactive {
+                return ["type": "boolean", "description": .string(description), "default": .bool(false)]
+            }
             if self == .timeoutSeconds {
                 return [
                     "type": "integer",
