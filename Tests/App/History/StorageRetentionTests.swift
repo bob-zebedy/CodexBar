@@ -72,6 +72,47 @@ struct StorageRetentionTests {
         #expect(try await reader.page().total == 1)
     }
 
+    @Test func logsRetryExpirationAfterCapacityPruneRollsBack() async throws {
+        let directory = try TestDirectory()
+        defer { try? directory.remove() }
+        let clock = RetentionClock()
+        let limits = AppServerLogStore.Limits(bytes: 10000, bodyBytes: 8192)
+        let storage = AppServerLogStore(directoryURL: directory.url, limits: limits, now: { clock.read() })
+        defer { await #expect(throws: Never.self) { try await storage.close() } }
+
+        let expired = storage.beginRequest(method: "expired", payload: "{}")
+        let freshPayload = String(repeating: "a", count: 1400)
+        let firstFresh = storage.beginRequest(method: "first-fresh", payload: freshPayload)
+        let secondFresh = storage.beginRequest(method: "second-fresh", payload: freshPayload)
+        let original = try await storage.page()
+        try #require(original.total == 3)
+
+        let tomorrow = try #require(Calendar.current.date(byAdding: .day, value: 1, to: clock.read()))
+        let expiredAt = HistoryStorage.retentionCutoffDate(today: tomorrow).addingTimeInterval(-1)
+        var database: OpaquePointer?
+        let path = directory.url.appendingPathComponent(AppServerLogStore.databaseName).path
+        let openStatus = sqlite3_open(path, &database)
+        defer { sqlite3_close(database) }
+        try #require(openStatus == SQLITE_OK)
+        let prepareFailure = """
+        UPDATE entries SET payload = CAST(json_set(CAST(payload AS TEXT), '$.requestedAt', \(expiredAt.timeIntervalSinceReferenceDate)) AS BLOB)
+            WHERE id = '\(expired.uuidString)';
+        CREATE TRIGGER fail_capacity_prune BEFORE DELETE ON entries WHEN OLD.id = '\(firstFresh.uuidString)'
+            BEGIN SELECT RAISE(ABORT, 'capacity cleanup failed'); END;
+        """
+        try #require(sqlite3_exec(database, prepareFailure, nil, nil, nil) == SQLITE_OK)
+
+        clock.set(tomorrow)
+        _ = storage.beginRequest(method: "over-capacity", payload: String(repeating: "b", count: 8100))
+        await #expect(throws: (any Error).self) { try await storage.page() }
+
+        try #require(sqlite3_exec(database, "DROP TRIGGER fail_capacity_prune", nil, nil, nil) == SQLITE_OK)
+        let retry = storage.beginRequest(method: "same-day-retry", payload: "{}")
+        let page = try await storage.page()
+        #expect(page.entries.map(\.id) == [retry, secondFresh, firstFresh])
+        #expect(page.generation > original.generation)
+    }
+
     @Test func disabledSyncStillPrunesBothLocalCaches() async throws {
         let directory = try TestDirectory()
         defer { try? directory.remove() }
@@ -80,9 +121,7 @@ struct StorageRetentionTests {
         let expiredKey = HistoryStorage.dateKey(for: expired)
         let retainedKey = HistoryStorage.dateKey(for: cutoff)
         let records = try [expiredKey, retainedKey].map { date in
-            let daily = try TestFixtures.decode(SyncedActivityData.self, """
-            {"schemaVersion":1,"aggregationVersion":1,"date":"\(date)","eventCount":1}
-            """)
+            let daily = SyncedActivityData(date: date, counts: .init(eventCount: 1))
             return try ActivityDataSyncRecord(
                 deviceID: "device", activityData: daily,
                 recordName: ActivityDataSyncRecord.recordName(deviceID: "device", date: date)

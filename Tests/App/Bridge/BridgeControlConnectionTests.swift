@@ -80,7 +80,7 @@ struct BridgeControlConnectionTests {
             let request = try JSONDecoder().decode(BridgeJSON.self, from: peer.readPayload(opcode: 1))
             let method = try request.required("method")
             let params = request["params"]
-            let result = try upstream.call(method, params)
+            let result = try upstream.call(method, #require(params.fields))
             if method == "turn/start" {
                 try tasks.append(BridgeTurnKey(task: params.required("threadId"), turn: result["turn"].required("id")))
             }
@@ -110,11 +110,11 @@ struct BridgeControlConnectionTests {
         let directory = try TestDirectory()
         defer { try? directory.remove() }
         let logs = AppServerLogStore(directoryURL: directory.url)
-        let params: BridgeJSON = [
+        let params: [String: BridgeJSON] = [
             "threadId": "t", "文字": "路径/🙂\n", "empty": [:],
             "values": [.null, .bool(true), .integer(Int.max), .number(-0.0), .number(1e-7)]
         ]
-        let legacy = try #require(JSONSerialization.jsonObject(with: params.data()) as? [String: Any])
+        let legacy = try #require(JSONSerialization.jsonObject(with: BridgeJSON.object(params).data()) as? [String: Any])
         let expected = try AppServerRPC.encode(method: "probe", id: 2, params: legacy)
         let server = try SharedServerFixture { peer in
             let handshake = try peer.readMessage()

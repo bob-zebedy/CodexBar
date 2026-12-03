@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 
 @Suite(.tags(.integration))
@@ -149,6 +150,7 @@ struct ActivityReaderBoundsTests {
         let directory = try TestDirectory()
         defer { try? directory.remove() }
         let now = Date().addingTimeInterval(-60)
+        let backfilledThreads = Mutex(Set<String>())
         let server = try SharedServerFixture(connections: 3, concurrentConnections: true) { peer in
             try peer.completeInitialization()
             while let request = try? peer.readMessage() {
@@ -190,6 +192,7 @@ struct ActivityReaderBoundsTests {
                         "agentThreadId": "child", "model": "child-model", "reasoningEffort": "low"
                     ]]] : []
                     try peer.reply(to: request, result: ["data": data])
+                    _ = backfilledThreads.withLock { $0.insert(id) }
                 default:
                     Issue.record("Unexpected request")
                 }
@@ -207,14 +210,12 @@ struct ActivityReaderBoundsTests {
             }
         }
         await reader.start()
-        for _ in 0 ..< 200 where !ready {
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        #expect(ready)
+        #expect(try await waitForCondition(timeout: .seconds(1), pollInterval: .milliseconds(5)) { ready })
         #expect(await reader.drainForRecovery(generation: UUID()).status == .completed)
+        // 等两次补读都收到请求后再停止 reader, 避免取消已经排队的后续补读
         for _ in 0 ..< 200 {
             let current = await reader.lifecycleSnapshot.lifecycleStates(for: [.init(threadID: "child", turnID: "child-turn")])
-            if current.first?.effort == "low" {
+            if current.first?.effort == "low", backfilledThreads.withLock({ $0 == ["parent", "child"] }) {
                 break
             }
             try await Task.sleep(for: .milliseconds(10))
@@ -224,6 +225,7 @@ struct ActivityReaderBoundsTests {
         #expect(child.rootThreadID == "parent")
         #expect(child.rootTurnID == "root-turn")
         #expect(child.effort == "low")
+        #expect(backfilledThreads.withLock { $0 == ["parent", "child"] })
         await reader.stop()
         try server.finish()
     }

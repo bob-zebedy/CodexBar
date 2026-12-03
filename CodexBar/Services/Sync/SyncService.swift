@@ -81,8 +81,7 @@ actor SyncService {
             return .disabled
         }
 
-        let state = activityDataStore.loadState()
-        return await snapshot(from: state, tokenUsage: tokenUsage)
+        return await snapshot(tokenUsage: tokenUsage)
     }
 
     func hasPendingActivityDataUpdates(local: [ActivityDataAggregate]) -> Bool {
@@ -168,8 +167,7 @@ actor SyncService {
         }
 
         guard !Task.isCancelled, isEnabled() else { return .disabled }
-        let latestState = activityDataStore.loadState()
-        return await snapshot(from: latestState, tokenUsage: tokenUsage)
+        return await snapshot(tokenUsage: tokenUsage)
     }
 
     private func synchronizeOnce(
@@ -320,15 +318,25 @@ actor SyncService {
         }
     }
 
-    private func snapshot(from state: ActivityDataSyncState, tokenUsage: TokenUsageHistorySnapshot) async -> SyncSnapshot {
-        var result = SyncSnapshot(activityData: [], currentDeviceID: state.deviceID)
+    private func snapshot(tokenUsage: TokenUsageHistorySnapshot) async -> SyncSnapshot {
+        let store = activityDataStore
+        let cache: ActivityDataSyncCache?
+        let accountScopedDeviceID: String?
         do {
-            let cache = try activityDataStore.load()
-            result = SyncSnapshot(activityData: Self.filteredRetained(records: cache.sortedRecords), currentDeviceID: cache.state.deviceID)
+            let loaded = try store.load()
+            cache = loaded
+            accountScopedDeviceID = loaded.state.deviceID
         } catch {
-            result.isActivityDataComplete = false
+            // 首次读取失败时仍可补读活动数据, Token 沿用本地数据
+            cache = try? store.load()
+            accountScopedDeviceID = nil
         }
-        result.tokenUsageByDate = try? await tokenUsageSync.snapshot(local: tokenUsage, accountScopedDeviceID: state.deviceID)
+        var result = SyncSnapshot(
+            activityData: cache.map { Self.filteredRetained(records: $0.sortedRecords) } ?? [],
+            currentDeviceID: cache?.state.deviceID,
+            isActivityDataComplete: cache != nil
+        )
+        result.tokenUsageByDate = try? await tokenUsageSync.snapshot(local: tokenUsage, accountScopedDeviceID: accountScopedDeviceID)
         result.isActivityDataComplete = result.isActivityDataComplete && isActivityDataCacheComplete
         return result
     }

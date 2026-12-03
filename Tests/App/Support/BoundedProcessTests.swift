@@ -96,6 +96,20 @@ struct BoundedProcessTests {
         #expect(result.standardOutput.reachedEOF)
     }
 
+    @Test(arguments: [BoundedProcess.OutputMode.standardOutput, .inherited])
+    func usesTheSelectedStreamsAndConfiguredOutputLimit(mode: BoundedProcess.OutputMode) async {
+        let result = await BoundedProcess.runAsync(
+            executable: URL(fileURLWithPath: "/bin/sh"),
+            arguments: ["-c", "printf 'data'; printf 'process diagnostic\\n' >&2"],
+            configuration: .init(outputMode: mode, maximumOutputBytes: 3)
+        )
+        #expect(result.exitCode == 0)
+        #expect(result.standardError.data.isEmpty)
+        #expect(result.standardOutput.reachedEOF)
+        #expect(result.output == (mode == .standardOutput ? "dat" : ""))
+        #expect(result.standardOutput.isTruncated == (mode == .standardOutput))
+    }
+
     @Test func preservesRawBytesForCallerSpecificDecoding() async {
         let result = await BoundedProcess.runAsync(
             executable: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", "printf '\\377'; printf 'fallback' >&2"],

@@ -196,7 +196,7 @@ extension BridgeRuntime {
                 params["limit"] = .integer(limit)
                 let connection = try reader ?? connect(.history)
                 reader = connection
-                return try connection.call("thread/items/list", .object(params))
+                return try connection.call("thread/items/list", params)
             }
         } catch AppServerError.messageTooLarge {
             throw BridgeFailure("history_item_too_large")

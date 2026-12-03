@@ -220,13 +220,13 @@ struct TurnTokenCumulativeTests {
         for sample in reducer.takeTokenUsageSamples() {
             try await reducer.applyTokenUsage(store.record(sample))
         }
-        #expect(reducer.tokenUsageTurns[.init(threadID: "main", turnID: "root")]?.totalTokens == 480)
+        #expect(reducer.pendingTokenUsageByTurn[.init(threadID: "main", turnID: "root")]?.totalTokens == 480)
     }
 
     @Test func olderRestorationCannotOverwriteNewlyCommittedUsage() {
         var reducer = AppServerActivityReducer()
         reducer.applyTokenUsage(TokenUsageThreadSnapshot(threadID: "main", position: 2, turns: ["root": TestFixtures.tokenUsage(30)]))
         reducer.applyTokenUsage(TokenUsageThreadSnapshot(threadID: "main", position: 1, turns: ["root": TestFixtures.tokenUsage(10)]))
-        #expect(reducer.tokenUsageTurns[.init(threadID: "main", turnID: "root")]?.totalTokens == 30)
+        #expect(reducer.pendingTokenUsageByTurn[.init(threadID: "main", turnID: "root")]?.totalTokens == 30)
     }
 }

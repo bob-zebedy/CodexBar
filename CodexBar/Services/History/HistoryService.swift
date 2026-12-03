@@ -37,9 +37,9 @@ actor HistoryService {
         var readable = true
         do {
             (aggregates, pending) = try await database.access { database in
-                try database.transaction {
-                    try (database.activityDataAggregates(), Set(database.pendingActivityDataDates()))
-                }
+                var aggregates: [ActivityDataAggregate] = []
+                let pending = try database.pendingActivityDataDates { aggregates.append($0) }
+                return (aggregates, Set(pending))
             }
         } catch {
             readable = false
@@ -78,8 +78,10 @@ actor HistoryService {
                 counts.pruned = try await database.access { try $0.prune(now: now) }
                 lastRetentionCutoff = cutoff
             }
-            let (dates, previous) = try await database.access {
-                try ($0.pendingActivityDataDates(), $0.activityDataAggregates().reduce(into: [String: Int]()) { $0[$1.date] = $1.eventCount ?? 0 })
+            let (dates, previous) = try await database.access { database in
+                var previous: [String: Int] = [:]
+                let dates = try database.pendingActivityDataDates { previous[$0.date] = $0.eventCount ?? 0 }
+                return (dates, previous)
             }
             counts.dateRange = dates.first.map { $0 == dates.last ? $0 : $0 + ".." + (dates.last ?? $0) } ?? "-"
             for date in dates {

@@ -47,8 +47,7 @@ final class ActivityMonitor: ObservableObject {
         graph.recentlyEndedTaskAt
     }
 
-    private var publishedReaderID: UUID?
-    private var publishedRevision: UInt64 = 0
+    private var publishedRevision: UInt64?
     var activityReader: AppServerActivityReader?
     private var activityReaderControlTask: Task<Void, Never>?
     private var activityReaderGeneration: UInt64 = 0
@@ -257,15 +256,11 @@ final class ActivityMonitor: ObservableObject {
                 onAccountChange?(change)
             },
             onBatch: { [weak self] batch in
-                guard let self, activityReaderGeneration == generation else {
-                    return
-                }
-                consume(batch)
+                self?.consume(batch, generation: generation)
             }
         )
         activityReader = reader
-        publishedReaderID = nil
-        publishedRevision = 0
+        publishedRevision = nil
         activityReaderControlTask = Task { @MainActor [weak self] in
             await reader.start()
             guard let self,
@@ -347,7 +342,7 @@ final class ActivityMonitor: ObservableObject {
                   recoveryGeneration == activeRecoveryID, !isSystemSleeping else { return }
             switch result {
             case let .update(update):
-                consume(update)
+                consume(update, generation: generation)
                 guard update.isComplete, isActivitySourceHealthy, !isBootstrapping, graph.unavailableTurns.isEmpty,
                       update.recoveryID == recoveryGeneration else { return }
                 finishProtectionRecovery(generation: recoveryGeneration)
@@ -360,12 +355,10 @@ final class ActivityMonitor: ObservableObject {
         !isBootstrapping && !isProtectionRecoveryInProgress && isActivitySourceHealthy
     }
 
-    func consume(_ update: ActivityUpdate) {
-        guard !isPreparingForTermination else { return }
-        if let publishedReaderID {
-            guard publishedReaderID == update.readerID, update.revision > publishedRevision else { return }
-        } else {
-            publishedReaderID = update.readerID
+    func consume(_ update: ActivityUpdate, generation: UInt64) {
+        guard generation == activityReaderGeneration, !isPreparingForTermination else { return }
+        if let publishedRevision, update.revision <= publishedRevision {
+            return
         }
         publishedRevision = update.revision
         let previous = graph.tasks

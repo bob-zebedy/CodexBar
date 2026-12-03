@@ -12,8 +12,7 @@ final class SyncScheduler {
     private let maintenance: (Bool, LogTrigger) async -> HistoryMaintenanceCounts?
     private let rebuild: ([String], Bool) async throws -> HistoryDataRebuildSummary
     private let syncActivation: () -> SyncActivation
-    private var runningTask: Task<Void, Never>?
-    private var runningSynchronizes = false
+    private var runningWork: RunningWork?
     private var pendingRebuild: RebuildRequest?
     private var cooldownTask: Task<Void, Never>?
     private var lastSyncFinishedAt: Date?
@@ -41,15 +40,14 @@ final class SyncScheduler {
     }
 
     deinit {
-        runningTask?.cancel()
+        runningWork?.task.cancel()
         cooldownTask?.cancel()
     }
 
-    func requestMaintenance(allowsSync: Bool, trigger: LogTrigger) {
-        if allowsSync, syncActivation().isActive {
+    func requestMaintenance(trigger: LogTrigger) {
+        pendingMaintenanceTrigger = pendingMaintenanceTrigger ?? trigger
+        if syncActivation().isActive {
             pendingSyncTrigger = pendingSyncTrigger ?? trigger
-        } else {
-            pendingMaintenanceTrigger = pendingMaintenanceTrigger ?? trigger
         }
 
         drain()
@@ -81,30 +79,30 @@ final class SyncScheduler {
         drain()
     }
 
-    func clearPendingSync() {
-        if runningSynchronizes {
-            runningTask?.cancel()
+    private func clearPendingSync() {
+        if let runningWork, runningWork.synchronizes {
+            // 同步取消时, 仍需完成这轮本地维护
+            if let trigger = runningWork.localMaintenanceTrigger {
+                pendingMaintenanceTrigger = trigger
+            }
+            runningWork.task.cancel()
         }
         pendingSyncTrigger = nil
         cancelCooldownTask()
         drain()
     }
 
-    func clearPendingMaintenance() {
+    func cancel() {
+        runningWork?.task.cancel()
         pendingSyncTrigger = nil
         pendingMaintenanceTrigger = nil
         cancelCooldownTask()
-    }
-
-    func cancel() {
-        runningTask?.cancel()
-        clearPendingMaintenance()
         pendingRebuild?.completion(.failure(CancellationError()))
         pendingRebuild = nil
     }
 
     private func drain() {
-        guard runningTask == nil else {
+        guard runningWork == nil else {
             return
         }
 
@@ -140,6 +138,7 @@ final class SyncScheduler {
     private func startMaintenance(synchronize: Bool) {
         let trigger = (synchronize ? pendingSyncTrigger : pendingMaintenanceTrigger) ?? .auto
         let duration = LogDuration()
+        let localMaintenanceTrigger = pendingMaintenanceTrigger
         pendingMaintenanceTrigger = nil
 
         if synchronize {
@@ -147,8 +146,7 @@ final class SyncScheduler {
             cancelCooldownTask()
         }
 
-        runningSynchronizes = synchronize
-        runningTask = Task { @MainActor [weak self] in
+        let task = Task { @MainActor [weak self] in
             guard let self else {
                 return
             }
@@ -161,6 +159,7 @@ final class SyncScheduler {
                 counts: counts
             )
         }
+        runningWork = RunningWork(task: task, synchronizes: synchronize, localMaintenanceTrigger: localMaintenanceTrigger)
     }
 
     private func finishMaintenance(
@@ -175,12 +174,7 @@ final class SyncScheduler {
             duration: duration,
             counts: counts
         )
-        runningTask = nil
-        runningSynchronizes = false
-
-        if synchronize, !Task.isCancelled {
-            lastSyncFinishedAt = Date()
-        }
+        finishRunningWork()
 
         if !syncActivation().isActive {
             pendingSyncTrigger = nil
@@ -194,8 +188,7 @@ final class SyncScheduler {
         pendingRebuild = nil
         let synchronize = syncActivation().isActive
 
-        runningSynchronizes = synchronize
-        runningTask = Task(priority: .utility) { @MainActor [weak self] in
+        let task = Task(priority: .utility) { @MainActor [weak self] in
             guard let self else {
                 return
             }
@@ -215,13 +208,18 @@ final class SyncScheduler {
                 result = .failure(error)
             }
 
-            runningTask = nil
-            runningSynchronizes = false
-            if synchronize, !Task.isCancelled {
-                lastSyncFinishedAt = Date()
-            }
+            finishRunningWork()
             request.completion(result)
             drain()
+        }
+        runningWork = RunningWork(task: task, synchronizes: synchronize, localMaintenanceTrigger: nil)
+    }
+
+    private func finishRunningWork() {
+        let synchronizes = runningWork?.synchronizes == true
+        runningWork = nil
+        if synchronizes, !Task.isCancelled {
+            lastSyncFinishedAt = Date()
         }
     }
 
@@ -295,6 +293,12 @@ final class SyncScheduler {
     private func cancelCooldownTask() {
         cooldownTask?.cancel()
         cooldownTask = nil
+    }
+
+    private nonisolated struct RunningWork: Sendable {
+        let task: Task<Void, Never>
+        let synchronizes: Bool
+        let localMaintenanceTrigger: LogTrigger?
     }
 
     private struct RebuildRequest {

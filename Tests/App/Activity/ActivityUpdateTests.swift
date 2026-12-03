@@ -124,7 +124,7 @@ struct ActivityUpdateTests {
         #expect(graph.tasks.values.first?.state == .waitingApproval)
     }
 
-    @Test func monitorRejectsOlderRevisionsAndDifferentReaders() throws {
+    @Test func monitorRejectsStaleReaderGenerationsAndNonIncreasingRevisions() throws {
         let directory = try TestDirectory()
         defer { try? directory.remove() }
         let preferences = try TestPreferences()
@@ -134,18 +134,21 @@ struct ActivityUpdateTests {
             protectionStore: ProtectionStore(directoryURL: directory.url),
             activityDataDirectoryURL: directory.url
         )
+        monitor.isStarted = true
+        monitor.stop()
         monitor.isActivitySourceHealthy = true
-        let readerID = UUID()
         let now = Date()
         var first = ActivityTaskGraph()
         _ = first.consume([TestFixtures.event(at: now)], source: .live)
         var second = first
         _ = second.consume([TestFixtures.event(at: now.addingTimeInterval(1), turn: "next")], source: .live)
-        monitor.consume(update(second, readerID: readerID, revision: 2))
+        monitor.consume(update(first, revision: 10), generation: 0)
+        #expect(monitor.tasks.isEmpty)
+        monitor.consume(update(second, revision: 2), generation: 1)
         let expected = monitor.snapshot
-        monitor.consume(update(first, readerID: readerID, revision: 1))
-        monitor.consume(update(first, readerID: UUID(), revision: 3))
-        monitor.consume(update(first, readerID: readerID, revision: 2))
+        monitor.consume(update(first, revision: 1), generation: 1)
+        monitor.consume(update(first, revision: 3), generation: 0)
+        monitor.consume(update(first, revision: 2), generation: 1)
         #expect(monitor.snapshot == expected)
         #expect(monitor.tasks.keys.map(\.turnID) == ["next"])
     }
@@ -226,11 +229,10 @@ struct ActivityUpdateTests {
             activityDataDirectoryURL: directory.url
         )
         monitor.isActivitySourceHealthy = true
-        let readerID = UUID()
         let now = Date()
         var graph = ActivityTaskGraph()
         _ = graph.consume([TestFixtures.event(at: now)], source: .live)
-        monitor.consume(update(graph, readerID: readerID, revision: 1))
+        monitor.consume(update(graph, revision: 1), generation: 0)
         monitor.beginProtectionRecovery()
         var transitions = 0
         var terminalEvents = 0
@@ -240,9 +242,9 @@ struct ActivityUpdateTests {
             presentation.cancel()
         }
         let changes = graph.consume([TestFixtures.event(.turnCompleted, at: now)], source: .live)
-        var partial = update(graph, readerID: readerID, revision: 2, transitions: changes)
+        var partial = update(graph, revision: 2, transitions: changes)
         partial.isComplete = false
-        monitor.consume(partial)
+        monitor.consume(partial, generation: 0)
         #expect(monitor.snapshot.activeCount == 0)
         #expect(monitor.snapshot.recentCompletions.count == 1)
         #expect(monitor.isProtectionRecoveryInProgress)
@@ -313,12 +315,12 @@ struct ActivityUpdateTests {
         #expect(firstResult.status == .completed)
         #expect(secondResult.status == .completed)
         if case let .update(a) = firstResult, case let .update(b) = secondResult {
-            #expect(a.readerID == b.readerID && a.revision < b.revision)
+            #expect(a.revision < b.revision)
             #expect(a.recoveryID == firstRecovery)
             #expect(b.recoveryID == secondRecovery)
             #expect(a.graph.tasks.keys.map(\.turnID) == ["turn-2"])
             #expect(b.graph.tasks.keys.map(\.turnID) == ["turn-3"])
-            #expect(published.contains { $0.readerID == b.readerID && $0.revision == b.revision })
+            #expect(published.contains { $0.recoveryID == b.recoveryID && $0.revision == b.revision })
         }
         #expect(await reader.stop())
         #expect(await reader.drainForRecovery(generation: UUID()).status == .cancelled)
@@ -428,18 +430,17 @@ struct ActivityUpdateTests {
         _ = graph.update(events: [], source: .bootstrap, lifecycle: lifecycle(reducer, at: now))
         _ = try reducer.consume(inputRequest(id: "input", blocking: true), now: now.addingTimeInterval(scenario == "stale" ? -20 : -1))
         let transitions = graph.update(events: [], source: .bootstrap, lifecycle: lifecycle(reducer, at: now))
-        let readerID = UUID()
         var published: [ActivityTransition] = []
         let observation = monitor.transitionPublisher.sink { published.append($0) }
         defer { observation.cancel() }
-        monitor.consume(update(graph, readerID: readerID, revision: 1, transitions: transitions))
+        monitor.consume(update(graph, revision: 1, transitions: transitions), generation: 0)
         #expect(published.count == (scenario == "live" ? 1 : 0))
         #expect(monitor.snapshot.waitingTasks.isEmpty)
         #expect(monitor.snapshot.blockingWaitingTaskIDs.count == 1)
         #expect(monitor.snapshot.keepAliveTaskIDs.waiting == monitor.snapshot.blockingWaitingTaskIDs)
         _ = try reducer.consume(resolvedRequest(id: "input"), now: now)
         let resolved = graph.update(events: [], source: .bootstrap, lifecycle: lifecycle(reducer, at: now))
-        monitor.consume(update(graph, readerID: readerID, revision: 2, transitions: resolved))
+        monitor.consume(update(graph, revision: 2, transitions: resolved), generation: 0)
         #expect(monitor.snapshot.blockingWaitingTaskIDs.isEmpty)
         #expect(monitor.snapshot.panelWaitingTasks.count == 1)
         #expect(try !monitor.isCurrentTransition(#require(transitions.first), now: now))
@@ -484,16 +485,15 @@ struct ActivityUpdateTests {
         return TurnLifecycleSnapshot(states: reducer.states, verifiedTurns: Dictionary(uniqueKeysWithValues: verified))
     }
 
-    private func update(_ graph: ActivityTaskGraph, readerID: UUID, revision: UInt64, transitions: [ActivityTransition] = []) -> ActivityUpdate {
+    private func update(_ graph: ActivityTaskGraph, revision: UInt64, transitions: [ActivityTransition] = []) -> ActivityUpdate {
         ActivityUpdate(
-            readerID: readerID,
             revision: revision,
             phase: .lifecycleChanged,
             graph: graph,
             transitions: transitions,
             terminalEvents: graph.terminalEvents,
             backfilledTasks: graph.backfilledTasks,
-            recoveryID: readerID
+            recoveryID: UUID()
         )
     }
 }

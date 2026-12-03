@@ -21,15 +21,14 @@ final nonisolated class AppServerSession {
     private var nextID = 0
     private var notifications: [Data] = []
     private var notificationBytes = 0
-    private var accountChange: AccountChange?
     private let logStorage: AppServerLogStore?
     private let socketPath: String
-    private let connectionName: String
-    private var isBridgeConnection: Bool {
-        connectionName == BridgeControlConnection.connectionName
-    }
+    private let logConnection: AppServerLogStore.Connection
+    private let logPolicy: AppServerLogPolicy
 
     private let retainsNotifications: Bool
+    private let maximumQueuedNotificationBytes: Int?
+    private let observeNotification: ((String) -> Void)?
     private var frameReader = AppServerWebSocket.Reader()
     private var readBuffer = [UInt8](repeating: 0, count: 65536)
     private struct PendingPong {
@@ -52,18 +51,24 @@ final nonisolated class AppServerSession {
         socketURL: URL,
         handshakePath: StaticString = "/",
         retainsNotifications: Bool = true,
+        maximumQueuedNotificationBytes: Int? = nil,
+        observeNotification: ((String) -> Void)? = nil,
         logStorage: AppServerLogStore?,
         connectionName: String = "activity",
+        logPolicy: AppServerLogPolicy = .monitoring,
         recordsConnectionAttempts: Bool = true,
         maximumMessageSize: Int = AppServerSession.defaultMaximumMessageSize
     ) throws {
         socketPath = socketURL.path
         self.logStorage = logStorage
-        self.connectionName = connectionName
+        logConnection = AppServerLogStore.Connection(connectionName, bodyRetention: logPolicy.bodyRetention)
+        self.logPolicy = logPolicy
         self.retainsNotifications = retainsNotifications
+        self.maximumQueuedNotificationBytes = maximumQueuedNotificationBytes
+        self.observeNotification = observeNotification
         self.maximumMessageSize = maximumMessageSize
         let connectionLogID = recordsConnectionAttempts
-            ? logStorage?.recordConnection(method: "connection/open", detail: socketPath, connection: connectionName, status: .pending)
+            ? logStorage?.recordConnection(method: "connection/open", detail: socketPath, connection: logConnection, status: .pending)
             : nil
         do {
             descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
@@ -94,13 +99,13 @@ final nonisolated class AppServerSession {
             _ = setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &enabled, socklen_t(MemoryLayout<Int32>.size))
             try handshake(path: handshakePath)
             if let connectionLogID {
-                logStorage?.finishRequest(connectionLogID, response: socketPath, connection: connectionName)
+                logStorage?.finishRequest(connectionLogID, response: socketPath, connection: logConnection)
             } else if !recordsConnectionAttempts {
-                logStorage?.recordConnection(method: "connection/open", detail: socketPath, connection: connectionName, status: .success)
+                logStorage?.recordConnection(method: "connection/open", detail: socketPath, connection: logConnection, status: .success)
             }
         } catch {
             if let connectionLogID {
-                logStorage?.failRequest(connectionLogID, message: error.localizedDescription, connection: connectionName)
+                logStorage?.failRequest(connectionLogID, message: error.localizedDescription, connection: logConnection)
             }
             closeImmediately(recordsEvent: recordsConnectionAttempts)
             throw error
@@ -148,11 +153,10 @@ final nonisolated class AppServerSession {
         descriptor = -1
         frameReader = AppServerWebSocket.Reader()
         pendingPong = nil
-        accountChange = nil
         notifications.removeAll()
         notificationBytes = 0
         if recordsEvent {
-            logStorage?.recordConnection(method: "connection/closed", detail: detail.map { LogFields.joined(socketPath, $0) } ?? socketPath, connection: connectionName, status: .information)
+            logStorage?.recordConnection(method: "connection/closed", detail: detail.map { LogFields.joined(socketPath, $0) } ?? socketPath, connection: logConnection, status: .information)
         }
     }
 
@@ -183,7 +187,7 @@ final nonisolated class AppServerSession {
             if let logStorage {
                 let details = LogFields.joined("current=\(version)", "minimum=\(minimumVersion)")
                 AppLog.codex.notice("Codex 版本不支持: \(details, privacy: .public)")
-                logStorage.recordFailure(message: error.localizedDescription, connection: connectionName)
+                logStorage.recordFailure(message: error.localizedDescription, connection: logConnection)
             }
             throw error
         }
@@ -233,7 +237,7 @@ final nonisolated class AppServerSession {
         let payload = try AppServerRPC.encode(method: method, id: nextID, params: params)
         let request = PendingRequest(
             id: nextID,
-            logID: logStorage?.beginRequest(method: method, payload: logPayload(payload, method: method), connection: connectionName),
+            logID: logStorage?.beginRequest(method: method, payload: logPolicy.payload(payload, method: method), connection: logConnection),
             threadID: params["threadId"] as? String,
             method: method,
             deadline: ContinuousClock.now.advanced(by: .seconds(10))
@@ -264,7 +268,7 @@ final nonisolated class AppServerSession {
 
     func fail(_ request: PendingRequest, error: Error) {
         if let logID = request.logID {
-            logStorage?.failRequest(logID, message: error.localizedDescription, connection: connectionName)
+            logStorage?.failRequest(logID, message: error.localizedDescription, connection: logConnection)
         }
     }
 
@@ -274,7 +278,7 @@ final nonisolated class AppServerSession {
         let deadline = ContinuousClock.now.advanced(by: .seconds(timeout))
         exchangeDeadline = deadline
         defer { exchangeDeadline = nil }
-        let token = logStorage?.beginRequest(method: method, payload: logPayload(payload, method: method), connection: connectionName)
+        let token = logStorage?.beginRequest(method: method, payload: logPolicy.payload(payload, method: method), connection: logConnection)
         do {
             try sendFrame(payload, opcode: 1)
             while ContinuousClock.now < deadline {
@@ -286,7 +290,10 @@ final nonisolated class AppServerSession {
                     return object
                 }
                 if retainsNotifications {
-                    guard notifications.count < 4096, !isBridgeConnection || message.data.count <= maximumMessageSize - notificationBytes else { throw AppServerError.serverConnectionClosed }
+                    guard notifications.count < 4096 else { throw AppServerError.serverConnectionClosed }
+                    if let maximumQueuedNotificationBytes, message.data.count > maximumQueuedNotificationBytes - notificationBytes {
+                        throw AppServerError.serverConnectionClosed
+                    }
                     notifications.append(message.data)
                     notificationBytes += message.data.count
                 }
@@ -294,7 +301,7 @@ final nonisolated class AppServerSession {
             throw AppServerError.serverTimeout
         } catch {
             if let token {
-                logStorage?.failRequest(token, message: error.localizedDescription, connection: connectionName)
+                logStorage?.failRequest(token, message: error.localizedDescription, connection: logConnection)
             }
             throw error
         }
@@ -302,27 +309,17 @@ final nonisolated class AppServerSession {
 
     func notify(_ method: String, params: [String: Any]? = nil) throws {
         let payload = try AppServerRPC.encode(method: method, id: nil, params: params)
-        try sendMessage(payload, method: method, logText: logPayload(payload, method: method))
+        try sendMessage(payload, method: method, logText: logPolicy.payload(payload, method: method))
     }
 
-    func sendResponse(_ response: BridgeJSON, method: String) throws {
-        let payload = try response.data()
-        try sendMessage(payload, method: method, logText: logPayload(payload, method: method, elicitation: BridgeLogPayload.elicitationResponse(response)))
-    }
-
-    private func sendMessage(_ payload: Data, method: String, logText: @autoclosure () -> String) throws {
+    func sendMessage(_ payload: Data, method: String, logText: @autoclosure () -> String) throws {
         do {
             try sendFrame(payload, opcode: 1)
-            logStorage?.recordSent(method: method, payload: logText(), connection: connectionName)
+            logStorage?.recordSent(method: method, payload: logText(), connection: logConnection)
         } catch {
-            logStorage?.recordSent(method: method, payload: logText(), connection: connectionName, error: error.localizedDescription)
+            logStorage?.recordSent(method: method, payload: logText(), connection: logConnection, error: error.localizedDescription)
             throw error
         }
-    }
-
-    func takeAccountChange() -> AccountChange? {
-        defer { accountChange = nil }
-        return accountChange
     }
 
     func nextEvent(waitIfEmpty: Bool = true) throws -> Data? {
@@ -334,7 +331,7 @@ final nonisolated class AppServerSession {
         do {
             return try receive(before: waitIfEmpty ? .now + .milliseconds(50) : nil)?.data
         } catch {
-            logStorage?.recordFailure(method: "connection/receive", message: error.localizedDescription, connection: connectionName, source: .connection)
+            logStorage?.recordFailure(method: "connection/receive", message: error.localizedDescription, connection: logConnection, source: .connection)
             throw error
         }
     }
@@ -345,7 +342,7 @@ final nonisolated class AppServerSession {
         let key = Data((0 ..< 16).map { _ in UInt8.random(in: .min ... .max) }).base64EncodedString()
         let text = "GET \(path) HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: \(key)\r\nSec-WebSocket-Version: 13\r\n\r\n"
         let deadline = ContinuousClock.now.advanced(by: .seconds(5))
-        let token = logStorage?.beginRequest(method: "websocket/handshake", payload: text, connection: connectionName, source: .connection)
+        let token = logStorage?.beginRequest(method: "websocket/handshake", payload: text, connection: logConnection, source: .connection)
         var header = Data()
         var handshakeFailure: String?
         do {
@@ -368,13 +365,13 @@ final nonisolated class AppServerSession {
                 throw AppServerError.invalidServerResponse
             }
             if let token {
-                logStorage?.finishRequest(token, response: framePayload(header), connection: connectionName)
+                logStorage?.finishRequest(token, response: AppServerLogPolicy.rawPayload(header), connection: logConnection)
             }
         } catch {
             if let token {
                 let received = String(data: header, encoding: .utf8) ?? header.base64EncodedString()
                 let reason = handshakeFailure ?? error.localizedDescription
-                logStorage?.failRequest(token, message: received.isEmpty ? reason : received + "\n" + reason, connection: connectionName)
+                logStorage?.failRequest(token, message: received.isEmpty ? reason : received + "\n" + reason, connection: logConnection)
             }
             throw error
         }
@@ -408,14 +405,14 @@ final nonisolated class AppServerSession {
                 throw IncompleteCloseWrite()
             }
             if opcode != 1 {
-                logStorage?.recordSent(method: controlMethod(opcode), payload: controlPayload(payload, opcode: opcode), connection: connectionName)
+                logStorage?.recordSent(method: controlMethod(opcode), payload: controlPayload(payload, opcode: opcode), connection: logConnection)
             }
         } catch {
             if opcode != 1 {
                 logStorage?.recordSent(
                     method: controlMethod(opcode),
                     payload: controlPayload(payload, opcode: opcode),
-                    connection: connectionName,
+                    connection: logConnection,
                     error: error.localizedDescription
                 )
             }
@@ -444,11 +441,11 @@ final nonisolated class AppServerSession {
                 return false
             }
             pendingPong = nil
-            logStorage?.recordSent(method: "websocket/pong", payload: framePayload(pong.payload), connection: connectionName)
+            logStorage?.recordSent(method: "websocket/pong", payload: AppServerLogPolicy.rawPayload(pong.payload), connection: logConnection)
             return true
         } catch {
             pendingPong = nil
-            logStorage?.recordSent(method: "websocket/pong", payload: framePayload(pong.payload), connection: connectionName, error: error.localizedDescription)
+            logStorage?.recordSent(method: "websocket/pong", payload: AppServerLogPolicy.rawPayload(pong.payload), connection: logConnection, error: error.localizedDescription)
             throw error
         }
     }
@@ -501,7 +498,7 @@ final nonisolated class AppServerSession {
                     return .text(data)
                 }
             case let .control(opcode, payload):
-                logStorage?.recordReceived(method: controlMethod(opcode), payload: framePayload(payload), connection: connectionName)
+                logStorage?.recordReceived(method: controlMethod(opcode), payload: AppServerLogPolicy.rawPayload(payload), connection: logConnection)
                 if opcode == 9 {
                     pendingPong = PendingPong(bytes: maskedFrame(payload, opcode: 10), payload: payload)
                     guard try flushPong(before: deadline) else { return nil }
@@ -517,8 +514,8 @@ final nonisolated class AppServerSession {
     private func incomingMessage(_ data: Data, matchingResponseID: Int?) -> IncomingMessage? {
         let parsedObject = Result { try JSONSerialization.jsonObject(with: data) as? [String: Any] }
         let object = try? parsedObject.get()
-        if !retainsNotifications, let method = object?["method"] as? String, let change = AccountChange(method: method) {
-            accountChange = change.merging(accountChange)
+        if let observeNotification, let method = object?["method"] as? String {
+            observeNotification(method)
         }
         recordIncoming(data, object: object, matchingResponseID: matchingResponseID)
         // 布尔值不是有效的 RPC 响应 ID, 跳过这类响应以免把它当成推送
@@ -537,19 +534,19 @@ final nonisolated class AppServerSession {
         case let .received(receivedCode, reason):
             code = receivedCode
             let status = receivedCode.map { "code=\($0)" } ?? "no status code"
-            diagnostic = reason.isEmpty || isBridgeConnection ? status : LogFields.joined(status, "reason=\(reason.debugDescription)")
+            diagnostic = reason.isEmpty || !logPolicy.includesPeerCloseReason ? status : LogFields.joined(status, "reason=\(reason.debugDescription)")
             error = .serverConnectionClosed
         case let .invalid(replyCode, detail):
             code = replyCode
             diagnostic = detail
             error = .invalidServerResponse
         }
-        logStorage?.recordReceived(method: "websocket/close", payload: diagnostic, connection: connectionName)
+        logStorage?.recordReceived(method: "websocket/close", payload: diagnostic, connection: logConnection)
         return (code, error)
     }
 
     private func controlPayload(_ payload: Data, opcode: UInt8) -> String {
-        guard opcode == 8 else { return framePayload(payload) }
+        guard opcode == 8 else { return AppServerLogPolicy.rawPayload(payload) }
         return payload.isEmpty ? "no status code" : "code=\(payload.reduce(UInt16(0)) { ($0 << 8) | UInt16($1) })"
     }
 
@@ -565,39 +562,8 @@ final nonisolated class AppServerSession {
         if let matchingResponseID, Self.isResponse(object, to: matchingResponseID) {
             return
         }
-        if !isBridgeConnection, logStorage.privacy.trackThreadsAndCheckRedaction(object) {
-            return
-        }
-        guard shouldRecordIncoming(object) else { return }
-        let method = object?["method"] as? String ?? "app-server/message"
-        logStorage.recordReceived(method: method, payload: logPayload(data, method: method, elicitation: BridgeLogPayload.elicitationRequest(object)), connection: connectionName)
-    }
-
-    /// Bridge 日志略过回答的文本分片, 其他连接按方法筛选活动和诊断消息
-    /// 这里仅决定是否写日志, 消息是否入队由连接用途决定
-    private func shouldRecordIncoming(_ object: [String: Any]?) -> Bool {
-        guard let object, let method = object["method"] as? String else { return true }
-        let kind = AppServerActivityProtocol.kind(for: method)
-        if isBridgeConnection {
-            return object["id"] != nil || kind != .replyProgress
-        }
-        if method == "error" || method == "warning" || method == "thread/tokenUsage/updated" || AccountChange(method: method) != nil {
-            return true
-        }
-        switch kind.category {
-        case .progress, .ignored: return false
-        case .state, .presentation: break
-        }
-        switch method {
-        case "item/started", "item/completed":
-            guard let params = object["params"] as? [String: Any],
-                  let item = params["item"] as? [String: Any], let type = item["type"] as? String else { return true }
-            return AppServerActivityProtocol.observes(itemType: type)
-        case "mcpServer/elicitation/request":
-            return (object["params"] as? [String: Any])?["mode"] as? String != "openai/userVerification"
-        default:
-            return true
-        }
+        guard let entry = logPolicy.received(data, object: object, privacy: logStorage.privacy) else { return }
+        logStorage.recordReceived(method: entry.method, payload: entry.payload, connection: logConnection)
     }
 
     private func controlMethod(_ opcode: UInt8) -> String {
@@ -609,25 +575,14 @@ final nonisolated class AppServerSession {
         }
     }
 
-    private func logPayload(_ data: Data, method: String, elicitation: @autoclosure () -> String = "{}") -> String {
-        if method == BridgeRPCRequest.Method.elicitation.rawValue {
-            return elicitation()
-        }
-        return isBridgeConnection ? BridgeLogPayload.text(data, method: method) : framePayload(data)
-    }
-
     private func finishResponseLog(_ id: UUID?, data: Data, object: [String: Any], method: String, threadID: String?) {
         guard let logStorage, let id else { return }
-        let text = !isBridgeConnection && logStorage.privacy.trackThreadsAndCheckRedaction(object, threadID: threadID, method: method) ? "{}" : logPayload(data, method: method)
+        let text = logPolicy.responsePayload(data, object: object, method: method, threadID: threadID, privacy: logStorage.privacy)
         if object["error"] != nil {
-            logStorage.failRequest(id, message: text, connection: connectionName)
+            logStorage.failRequest(id, message: text, connection: logConnection)
         } else {
-            logStorage.finishRequest(id, response: text, connection: connectionName)
+            logStorage.finishRequest(id, response: text, connection: logConnection)
         }
-    }
-
-    private func framePayload(_ data: Data) -> String {
-        String(data: data, encoding: .utf8) ?? "base64:" + data.base64EncodedString()
     }
 
     // MARK: - 套接字读写

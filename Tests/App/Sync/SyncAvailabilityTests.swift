@@ -55,7 +55,7 @@ struct SyncAvailabilityTests {
         try await waitUntil { settings.syncAvailability == .unavailable }
         let now = Date()
         settings.refreshAvailabilityIfNeeded(now: now.addingTimeInterval(30))
-        scheduler.requestMaintenance(allowsSync: true, trigger: .auto)
+        scheduler.requestMaintenance(trigger: .auto)
         #expect(queries == 1)
         #expect(synchronizations == 0)
 

@@ -13,7 +13,7 @@ struct AppServerLogFilterTests {
         let oldest = storage.beginRequest(method: quoted, payload: "{}")
         storage.recordFailure(message: "without method")
         for index in 0 ..< 9 {
-            storage.recordReceived(method: index.isMultiple(of: 2) ? "thread/read" : "account/read", payload: "{}", connection: "test")
+            storage.recordReceived(method: index.isMultiple(of: 2) ? "thread/read" : "account/read", payload: "{}", connection: .init("test"))
         }
         let methods = try await storage.methods()
         #expect(methods == ["account/read", quoted, "thread/read"])
@@ -35,7 +35,7 @@ struct AppServerLogFilterTests {
         #expect(try await storage.page().entries.count == 11)
 
         storage.finishRequest(oldest, response: "completed")
-        storage.recordReceived(method: "ignored", payload: "{}", connection: "test")
+        storage.recordReceived(method: "ignored", payload: "{}", connection: .init("test"))
         let changes = try await storage.changes(since: first.revision, methods: [quoted])
         #expect(changes.entries.map(\.id) == [oldest])
         #expect(changes.entries.first?.detail == "completed")
@@ -49,7 +49,7 @@ struct AppServerLogFilterTests {
         let storage = AppServerLogStore(directoryURL: directory.url)
         defer { await #expect(throws: Never.self) { try await storage.close() } }
         for index in 0 ..< 18 {
-            storage.recordReceived(method: index.isMultiple(of: 2) ? "selected" : "other", payload: "entry-\(index)", connection: "test")
+            storage.recordReceived(method: index.isMultiple(of: 2) ? "selected" : "other", payload: "entry-\(index)", connection: .init("test"))
         }
         let model = AppServerLogViewModel(storage: storage, pageSize: 3, maximumEntries: 6)
         model.setSelectedMethods(["selected"])
@@ -60,15 +60,15 @@ struct AppServerLogFilterTests {
         #expect(model.entries.count == 6)
         #expect(model.entries.allSatisfy { $0.method == "selected" })
         #expect(!model.hasMore)
-        storage.recordReceived(method: "selected", payload: "latest match", connection: "test")
-        storage.recordReceived(method: "other", payload: "latest other", connection: "test")
+        storage.recordReceived(method: "selected", payload: "latest match", connection: .init("test"))
+        storage.recordReceived(method: "other", payload: "latest other", connection: .init("test"))
         await model.refresh()
         #expect(model.entries.first?.detail != "latest match")
         await model.resumeFollowingLatest()
         #expect(model.entries.first?.detail == "latest match")
         #expect(model.entries.count == 3)
         #expect(model.hasMore)
-        storage.recordReceived(method: "other", payload: "ignored", connection: "test")
+        storage.recordReceived(method: "other", payload: "ignored", connection: .init("test"))
         await model.refresh()
         #expect(model.entries.count == 3)
         #expect(model.totalCount == 21)
@@ -78,7 +78,7 @@ struct AppServerLogFilterTests {
         await model.refresh()
         #expect(model.entries.isEmpty)
         #expect(!model.hasMore)
-        storage.recordReceived(method: "missing", payload: "first match", connection: "test")
+        storage.recordReceived(method: "missing", payload: "first match", connection: .init("test"))
         await model.refresh()
         #expect(model.entries.first?.detail == "first match")
 
@@ -98,9 +98,9 @@ struct AppServerLogFilterTests {
         let storage = AppServerLogStore(directoryURL: directory.url, now: { readGate.now() })
         defer { await #expect(throws: Never.self) { try await storage.close() } }
         defer { readGate.release() }
-        storage.recordReceived(method: "selected", payload: "oldest", connection: "test")
+        storage.recordReceived(method: "selected", payload: "oldest", connection: .init("test"))
         for _ in 0 ..< 6 {
-            storage.recordReceived(method: "other", payload: "{}", connection: "test")
+            storage.recordReceived(method: "other", payload: "{}", connection: .init("test"))
         }
         let model = AppServerLogViewModel(storage: storage, pageSize: 2)
         await model.refresh()
@@ -128,7 +128,7 @@ struct AppServerLogFilterTests {
         let storage = AppServerLogStore(directoryURL: directory.url)
         defer { await #expect(throws: Never.self) { try await storage.close() } }
         let corrupt = storage.beginRequest(method: "broken", payload: "{}")
-        storage.recordReceived(method: "healthy", payload: "{}", connection: "test")
+        storage.recordReceived(method: "healthy", payload: "{}", connection: .init("test"))
         _ = try await storage.page()
         var database: OpaquePointer?
         #expect(sqlite3_open(directory.url.appendingPathComponent(AppServerLogStore.databaseName).path, &database) == SQLITE_OK)

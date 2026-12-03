@@ -39,9 +39,14 @@ private struct SleepOperationResult {
 }
 
 private struct ClientLease {
-    var generation: UInt64
-    var isRequesting: Bool
-    var connectionIdentifier: UUID?
+    let generation: UInt64
+    let isRequesting: Bool
+    var attachment: Attachment
+
+    enum Attachment {
+        case connected(UUID)
+        case awaitingReconnect(token: UUID, workItem: DispatchWorkItem)
+    }
 }
 
 private enum SleepRestoreTrigger: String {
@@ -133,11 +138,6 @@ private final class PowerHelperSession: NSObject, CodexBarPowerHelperProtocol,
 }
 
 final class PowerHelperRuntime: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
-    private struct Watchdog {
-        let token: UUID
-        let workItem: DispatchWorkItem
-    }
-
     private let queue = DispatchQueue(label: CodexBarPowerHelperIPC.serviceIdentifier + ".state")
     private let ownershipStore: any OwnershipStoring
     private let wakeScheduler: PowerHelperWakeScheduler
@@ -147,7 +147,6 @@ final class PowerHelperRuntime: NSObject, NSXPCListenerDelegate, @unchecked Send
     private var lastCompletedUpdateIdentifier: String?
     private var connections = Set<UUID>()
     private var clients = [UUID: ClientLease]()
-    private var watchdogs = [UUID: Watchdog]()
     private var lastKnownSleepDisabled: Bool?
     private var ownershipTimer: DispatchSourceTimer?
     private var scheduledOwnershipCheckInterval: TimeInterval?
@@ -233,14 +232,16 @@ final class PowerHelperRuntime: NSObject, NSXPCListenerDelegate, @unchecked Send
                     reply(-1, currentSource().rawValue, lastKnownSleepDisabled ?? false)
                     return
                 }
+                if case let .awaitingReconnect(_, workItem) = currentLease.attachment {
+                    workItem.cancel()
+                }
             }
 
-            cancelWatchdog(for: clientIdentifier)
             let source = currentSource()
             clients[clientIdentifier] = ClientLease(
                 generation: generation,
                 isRequesting: requested,
-                connectionIdentifier: identifier
+                attachment: .connected(identifier)
             )
 
             let result: SleepOperationResult
@@ -406,21 +407,13 @@ final class PowerHelperRuntime: NSObject, NSXPCListenerDelegate, @unchecked Send
             }
 
             cancelAutoResetWakeSchedule(ifOwnedBy: identifier)
-            let droppedClients = clients.compactMap { clientIdentifier, lease in
-                lease.connectionIdentifier == identifier ? clientIdentifier : nil
-            }
-            for clientIdentifier in droppedClients {
-                guard var lease = clients[clientIdentifier] else {
-                    continue
-                }
-                guard lease.isRequesting else {
+            for (clientIdentifier, lease) in clients {
+                guard case let .connected(connection) = lease.attachment, connection == identifier else { continue }
+                if lease.isRequesting {
+                    keepDisconnectedLease(lease, for: clientIdentifier)
+                } else {
                     clients[clientIdentifier] = nil
-                    continue
                 }
-
-                lease.connectionIdentifier = nil
-                clients[clientIdentifier] = lease
-                scheduleWatchdog(for: clientIdentifier, generation: lease.generation)
             }
             scheduleOwnershipTimerIfNeeded()
         }
@@ -460,21 +453,12 @@ final class PowerHelperRuntime: NSObject, NSXPCListenerDelegate, @unchecked Send
         return kIOReturnSuccess
     }
 
-    private func scheduleWatchdog(for clientIdentifier: UUID, generation: UInt64) {
-        guard watchdogs[clientIdentifier] == nil else {
-            return
-        }
-
+    private func keepDisconnectedLease(_ lease: ClientLease, for clientIdentifier: UUID) {
         let token = UUID()
         let workItem = DispatchWorkItem { [weak self] in
-            guard let self, watchdogs[clientIdentifier]?.token == token else {
-                return
-            }
-            watchdogs[clientIdentifier] = nil
-            guard let lease = clients[clientIdentifier],
-                  lease.generation == generation,
-                  lease.isRequesting,
-                  lease.connectionIdentifier == nil else {
+            guard let self, let currentLease = clients[clientIdentifier],
+                  case let .awaitingReconnect(currentToken, _) = currentLease.attachment,
+                  currentToken == token else {
                 return
             }
 
@@ -483,15 +467,13 @@ final class PowerHelperRuntime: NSObject, NSXPCListenerDelegate, @unchecked Send
             _ = reconcileReleasedSleep(source: source, trigger: .connectionWatchdog)
             scheduleOwnershipTimerIfNeeded()
         }
-        watchdogs[clientIdentifier] = Watchdog(token: token, workItem: workItem)
+        var disconnectedLease = lease
+        disconnectedLease.attachment = .awaitingReconnect(token: token, workItem: workItem)
+        clients[clientIdentifier] = disconnectedLease
         queue.asyncAfter(
             deadline: .now() + CodexBarPowerHelperIPC.watchdogGraceSeconds,
             execute: workItem
         )
-    }
-
-    private func cancelWatchdog(for clientIdentifier: UUID) {
-        watchdogs.removeValue(forKey: clientIdentifier)?.workItem.cancel()
     }
 
     // MARK: - 所有权与睡眠切换
@@ -788,7 +770,7 @@ final class PowerHelperRuntime: NSObject, NSXPCListenerDelegate, @unchecked Send
         queue.async { [self] in
             if activeClientCount > 0 {
                 _ = reconcileRequestedSleep(logsExternalState: false)
-            } else if ownership.needsRestore, watchdogs.isEmpty {
+            } else if ownership.needsRestore {
                 _ = restoreOwnedSleep(trigger: .ownershipCheck)
             }
             if isAutoResetWakeCleanupPending {

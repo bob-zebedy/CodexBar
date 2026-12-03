@@ -72,14 +72,12 @@ enum ActivityFixtureBatch {
 
 extension ActivityMonitor {
     private static var fixtureRevision: UInt64 = 0
-    private static let fixtureReaderID = UUID()
     private static let fixtureRecoveryID = UUID()
 
     /// 展示和保护测试把任务图包装成 ActivityUpdate, 交给 ActivityMonitor 的 consume 方法
     func acceptFixtureGraph(_ graph: ActivityTaskGraph, phase: ActivityUpdate.Phase = .lifecycleChanged, transitions: [ActivityTransition] = []) {
         Self.fixtureRevision &+= 1
         consume(ActivityUpdate(
-            readerID: Self.fixtureReaderID,
             revision: Self.fixtureRevision,
             phase: phase,
             graph: graph,
@@ -87,7 +85,7 @@ extension ActivityMonitor {
             terminalEvents: graph.terminalEvents,
             backfilledTasks: graph.backfilledTasks,
             recoveryID: Self.fixtureRecoveryID
-        ))
+        ), generation: 0)
         self.graph.terminalEvents.removeAll()
         self.graph.backfilledTasks.removeAll()
     }

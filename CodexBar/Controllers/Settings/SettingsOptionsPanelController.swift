@@ -70,7 +70,6 @@ final class SettingsOptionsPanelController {
         }
     )
     private var panelResizeTask: Task<Void, Never>?
-    private var isEntryAnimationRunning = false
     private var acceptsContentResize = false
 
     init(
@@ -128,7 +127,6 @@ final class SettingsOptionsPanelController {
         }
         panelResizeTask?.cancel()
         panelResizeTask = nil
-        isEntryAnimationRunning = false
         acceptsContentResize = false
         // 原生输入框的焦点环不跟随内容层平移, 收起前结束编辑也避免下次展开恢复旧焦点
         panel?.makeFirstResponder(panel)
@@ -137,7 +135,7 @@ final class SettingsOptionsPanelController {
 
     private func scheduleResize() {
         // 面板隐藏时跳过测量, 也不用为已经收起的内容排队调整窗口
-        guard !resizesWithContent, panel?.isVisible == true, !isEntryAnimationRunning else {
+        guard !resizesWithContent, panel?.isVisible == true else {
             return
         }
 
@@ -199,14 +197,12 @@ final class SettingsOptionsPanelController {
 
         panel.level = window.level
         panelResizeTask?.cancel()
-        isEntryAnimationRunning = true
         acceptsContentResize = false
         presenter.present(panel, at: position, relativeTo: window) { [weak self] in
             guard let self else {
                 return
             }
 
-            isEntryAnimationRunning = false
             acceptsContentResize = true
             if resizesWithContent, let size = hostingController?.view.validFittingSize {
                 resizeFromContent(size)
@@ -251,7 +247,6 @@ final class SettingsOptionsPanelController {
               acceptsContentResize,
               let panel,
               panel.isVisible,
-              !isEntryAnimationRunning,
               size.width.isFinite, size.width > 0,
               size.height.isFinite, size.height > 0 else {
             return

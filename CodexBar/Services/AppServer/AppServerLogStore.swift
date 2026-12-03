@@ -32,8 +32,23 @@ final nonisolated class AppServerLogStore: @unchecked Sendable {
         var bodyBytes = 128 * 1024
         var pageEntries = 1000
 
-        func bodyLimit(for connection: String?) -> Int {
-            connection == BridgeControlConnection.connectionName ? bytes : bodyBytes
+        func bodyLimit(for retention: BodyRetention) -> Int {
+            retention == .storeCapacity ? bytes : bodyBytes
+        }
+    }
+
+    enum BodyRetention: Sendable {
+        case standard
+        case storeCapacity
+    }
+
+    struct Connection: Sendable {
+        let name: String
+        let bodyRetention: BodyRetention
+
+        init(_ name: String, bodyRetention: BodyRetention = .standard) {
+            self.name = name
+            self.bodyRetention = bodyRetention
         }
     }
 
@@ -99,25 +114,25 @@ final nonisolated class AppServerLogStore: @unchecked Sendable {
 
     // MARK: - 写入交互日志
 
-    func beginRequest(method: String, payload: String, connection: String? = nil, source: AppServerLogEntry.Source = .request) -> UUID {
-        let entry = AppServerLogEntry(id: UUID(), connection: connection, requestedAt: Date(), source: source, status: .pending, method: method, request: payload)
-        append(entry)
+    func beginRequest(method: String, payload: String, connection: Connection? = nil, source: AppServerLogEntry.Source = .request) -> UUID {
+        let entry = AppServerLogEntry(id: UUID(), connection: connection?.name, requestedAt: Date(), source: source, status: .pending, method: method, request: payload)
+        append(entry, bodyRetention: connection?.bodyRetention ?? .standard)
         return entry.id
     }
 
-    func finishRequest(_ id: UUID, response: String, connection: String? = nil) {
-        complete(id, status: .success, detail: response, connection: connection)
+    func finishRequest(_ id: UUID, response: String, connection: Connection? = nil) {
+        complete(id, status: .success, detail: response, bodyRetention: connection?.bodyRetention ?? .standard)
     }
 
-    func failRequest(_ id: UUID, message: String, connection: String? = nil) {
-        complete(id, status: .failure, detail: message, connection: connection)
+    func failRequest(_ id: UUID, message: String, connection: Connection? = nil) {
+        complete(id, status: .failure, detail: message, bodyRetention: connection?.bodyRetention ?? .standard)
     }
 
-    func recordSent(method: String, payload: String, connection: String? = nil, error: String? = nil) {
+    func recordSent(method: String, payload: String, connection: Connection? = nil, error: String? = nil) {
         let now = Date()
         append(AppServerLogEntry(
             id: UUID(),
-            connection: connection,
+            connection: connection?.name,
             requestedAt: now,
             respondedAt: now,
             source: .sent,
@@ -125,32 +140,32 @@ final nonisolated class AppServerLogStore: @unchecked Sendable {
             method: method,
             request: payload,
             detail: error
-        ))
+        ), bodyRetention: connection?.bodyRetention ?? .standard)
     }
 
     func recordFailure(
         method: String? = nil,
         message: String,
-        connection: String? = nil,
+        connection: Connection? = nil,
         source: AppServerLogEntry.Source = .local
     ) {
         append(AppServerLogEntry(
             id: UUID(),
-            connection: connection,
+            connection: connection?.name,
             requestedAt: Date(),
             source: source,
             status: .failure,
             method: method,
             request: nil,
             detail: message
-        ))
+        ), bodyRetention: connection?.bodyRetention ?? .standard)
     }
 
-    func recordReceived(method: String, payload: String, connection: String) {
+    func recordReceived(method: String, payload: String, connection: Connection) {
         let now = Date()
         append(AppServerLogEntry(
             id: UUID(),
-            connection: connection,
+            connection: connection.name,
             requestedAt: now,
             respondedAt: now,
             source: .received,
@@ -158,14 +173,14 @@ final nonisolated class AppServerLogStore: @unchecked Sendable {
             method: method,
             request: nil,
             detail: payload
-        ))
+        ), bodyRetention: connection.bodyRetention)
     }
 
     @discardableResult
-    func recordConnection(method: String, detail: String, connection: String, status: AppServerLogEntry.Status) -> UUID {
+    func recordConnection(method: String, detail: String, connection: Connection, status: AppServerLogEntry.Status) -> UUID {
         let entry = AppServerLogEntry(
             id: UUID(),
-            connection: connection,
+            connection: connection.name,
             requestedAt: Date(),
             source: .connection,
             status: status,
@@ -173,7 +188,7 @@ final nonisolated class AppServerLogStore: @unchecked Sendable {
             request: nil,
             detail: detail
         )
-        append(entry)
+        append(entry, bodyRetention: connection.bodyRetention)
         return entry.id
     }
 
@@ -238,18 +253,18 @@ final nonisolated class AppServerLogStore: @unchecked Sendable {
         }
     }
 
-    private func append(_ entry: AppServerLogEntry) {
-        let entry = entry.bounded(to: limits.bodyLimit(for: entry.connection))
+    private func append(_ entry: AppServerLogEntry, bodyRetention: BodyRetention) {
+        let entry = entry.bounded(to: limits.bodyLimit(for: bodyRetention))
         enqueue(cost: (entry.request?.utf8.count ?? 0) + (entry.detail?.utf8.count ?? 0)
             + (entry.method?.utf8.count ?? 0) + (entry.connection?.utf8.count ?? 0) + 1024) { storage in
                 try storage.transaction { try storage.save(entry, inserting: true) }
             }
     }
 
-    private func complete(_ id: UUID, status: AppServerLogEntry.Status, detail: String, connection: String?) {
+    private func complete(_ id: UUID, status: AppServerLogEntry.Status, detail: String, bodyRetention: BodyRetention) {
         let completed = Date()
         let originalBytes = detail.utf8.count
-        let limit = limits.bodyLimit(for: connection)
+        let limit = limits.bodyLimit(for: bodyRetention)
         let detail = AppServerLogEntry.truncated(detail, limit: limit)
         enqueue(cost: detail.utf8.count + 1024) { storage in
             try storage.transaction {
@@ -412,7 +427,7 @@ final nonisolated class AppServerLogStore: @unchecked Sendable {
         defer { sqlite3_finalize(statement) }
         try bind(entry.id.uuidString, to: statement, at: 1)
         try bind(entry.status.rawValue, to: statement, at: 2)
-        let data = try JSONEncoder().encode(entry.bounded(to: limits.bodyLimit(for: entry.connection)))
+        let data = try JSONEncoder().encode(entry)
         let bound = data.withUnsafeBytes { sqlite3_bind_blob(statement, 3, $0.baseAddress, Int32($0.count), Self.transient) }
         guard bound == SQLITE_OK else { throw failure() }
         _ = try step(statement)
@@ -529,11 +544,15 @@ final nonisolated class AppServerLogStore: @unchecked Sendable {
 
     private func transaction(_ operation: () throws -> Void) throws {
         try execute("BEGIN IMMEDIATE")
+        let previousRetentionCutoff = lastRetentionCutoff
+        let previouslyNeededCheckpoint = needsCheckpoint
         do {
             try operation()
             try execute("COMMIT")
         } catch {
             try? execute("ROLLBACK")
+            lastRetentionCutoff = previousRetentionCutoff
+            needsCheckpoint = previouslyNeededCheckpoint
             storedCount = (try? scalar("SELECT COUNT(*) FROM entries")) ?? storedCount
             storedBytes = (try? scalar("SELECT COALESCE(SUM(length(payload)), 0) FROM entries")) ?? storedBytes
             throw error

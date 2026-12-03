@@ -18,6 +18,40 @@ struct AppServerSessionTests {
         try server.finish()
     }
 
+    @Test(arguments: [true, false])
+    func notificationQueueUsesExplicitByteBudget(capped: Bool) throws {
+        let notification = Data(#"{"method":"probe/event","params":{}}"#.utf8)
+        let server = try SharedServerFixture { peer in
+            let request = try peer.readMessage()
+            try peer.sendRaw(notification)
+            try peer.sendRaw(notification)
+            if capped {
+                try peer.expectEOF()
+            } else {
+                try peer.reply(to: request, result: ["value": 7])
+            }
+        }
+        defer { server.close() }
+        let session = try AppServerSession(
+            socketURL: server.url, maximumQueuedNotificationBytes: capped ? notification.count : nil,
+            logStorage: nil, connectionName: capped ? "renamed" : "bridge"
+        )
+        defer { session.closeImmediately() }
+        if capped {
+            do {
+                let _: Value = try session.request("probe")
+                Issue.record("Expected the queued bytes to exceed their budget")
+            } catch AppServerError.serverConnectionClosed {}
+            #expect(!session.isOpen)
+        } else {
+            let response: Value = try session.request("probe")
+            #expect(response.value == 7)
+            #expect(try session.nextEvent() == notification)
+            #expect(try session.nextEvent() == notification)
+        }
+        try server.finish()
+    }
+
     @Test(arguments: [false, true])
     func oversizedMessageClosesSocketBeforeReadingBody(fragmented: Bool) throws {
         let limit = fragmented ? 1024 : 64 * 1024 * 1024

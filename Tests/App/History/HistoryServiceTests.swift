@@ -42,7 +42,7 @@ struct HistoryServiceTests {
         _ = try await fixture.history.rebuildData(for: [fixture.date], synchronize: true)
         let updated = try #require(await fixture.database.activityDataRecords().first)
         #expect(updated.recordID == previous.recordID)
-        let counts = try #require(try ActivityDataRecordCodec.remoteDailyRecord(from: updated)?.activityData)
+        let counts = try #require(try ActivityDataRecordCodec.remoteDailyRecord(from: updated)?.activityData.counts)
         #expect(counts.eventCount == 1)
         #expect(counts.turnStartedCount == 0)
         #expect(counts.toolStartedCount == 1)

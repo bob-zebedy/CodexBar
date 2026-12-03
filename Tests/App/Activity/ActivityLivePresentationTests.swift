@@ -628,7 +628,7 @@ struct ActivityLivePresentationTests {
         #expect(try summary(reducer).planCompleted == 1)
         #expect(try summary(reducer).planTotal == 1)
         #expect(try summary(reducer).waiting == nil)
-        #expect(reducer.tokenUsageTurns.isEmpty)
+        #expect(reducer.pendingTokenUsageByTurn.isEmpty)
     }
 
     @Test(arguments: [

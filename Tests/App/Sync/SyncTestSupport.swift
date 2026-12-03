@@ -12,7 +12,7 @@ enum SyncTestFixtures {
 
     static func activityDataEventCount(_ record: CKRecord?) throws -> Int? {
         guard let record else { return nil }
-        return try ActivityDataRecordCodec.remoteDailyRecord(from: record)?.activityData.eventCount
+        return try ActivityDataRecordCodec.remoteDailyRecord(from: record)?.activityData.counts.eventCount
     }
 
     static func counts(_ input: Int64) -> TokenUsage {

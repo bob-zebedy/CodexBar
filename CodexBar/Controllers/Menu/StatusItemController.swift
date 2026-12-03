@@ -21,6 +21,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private let autoResetSettings: AutoResetSettings
     private let keepAliveController: KeepAliveController
     private let appUpdater: AppUpdater
+    private let onSyncChanged: (Bool) -> Void
+    private let onRebuildHistoryData: SyncScheduler.RebuildHandler
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let popover = NSPopover()
     private let menuSurfaceVisibility = MenuSurfaceVisibilityState()
@@ -58,30 +60,15 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         notificationSettings: notificationSettings,
         autoResetSettings: autoResetSettings,
         protectionSettings: activityMonitor.protectionSettings,
-        keepAliveController: keepAliveController
-    ) { [weak self] in
-        self?.statusItem.button?.window?.screen
-    } onSyncChanged: { [weak self] _ in
-        // setEnabled 在回调前已更新属性, 此时可以读取新值
-        self?.syncScheduler.requestSync(trigger: .settings)
-    } onRebuildHistoryData: { [weak self] dateKeys, completion in
-        guard let self else {
-            completion(.failure(CancellationError()))
-            return
-        }
-        syncScheduler.requestRebuild(for: dateKeys, completion: completion)
-    }
+        keepAliveController: keepAliveController,
+        screenProvider: { [weak self] in self?.statusItem.button?.window?.screen },
+        onSyncChanged: onSyncChanged,
+        onRebuildHistoryData: onRebuildHistoryData
+    )
 
     private lazy var logWindowController = LogWindowController(mainPanelSettings: mainPanelSettings) { [weak self] in
         self?.statusItem.button?.window?.screen
     }
-
-    private lazy var syncScheduler = SyncScheduler(
-        viewModel: historyViewModel,
-        syncActivation: { [weak self] in
-            self?.syncActivation ?? .syncOff
-        }
-    )
 
     private lazy var menuSurfaceFadeCoordinator = MenuSurfaceFadeCoordinator(
         contentViewProvider: { [weak self] in
@@ -132,7 +119,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         notificationSettings: NotificationSettings,
         autoResetSettings: AutoResetSettings,
         keepAliveController: KeepAliveController,
-        appUpdater: AppUpdater
+        appUpdater: AppUpdater,
+        onSyncChanged: @escaping (Bool) -> Void,
+        onRebuildHistoryData: @escaping SyncScheduler.RebuildHandler
     ) {
         self.viewModel = viewModel
         self.historyViewModel = historyViewModel
@@ -150,6 +139,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         self.autoResetSettings = autoResetSettings
         self.keepAliveController = keepAliveController
         self.appUpdater = appUpdater
+        self.onSyncChanged = onSyncChanged
+        self.onRebuildHistoryData = onRebuildHistoryData
         super.init()
     }
 
@@ -161,7 +152,6 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         configureGlobalHotKey()
         // CombineLatest 在订阅时就会发出当前值, 第一次回调会画出初始图标
         observeViewModel()
-        observeSyncState()
     }
 
     func uninstall() {
@@ -171,7 +161,6 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         statusIconRefreshTask?.cancel()
         statusIconHostingView?.removeFromSuperview()
         statusIconHostingView = nil
-        syncScheduler.cancel()
         setAuxiliaryWindowKeyFocus(true)
         globalHotKeySettings.configureRegistration(nil)
         globalHotKeyController.uninstall()
@@ -342,16 +331,6 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         }
         .store(in: &cancellables)
 
-        viewModel.$autoRefreshCountdownStartedAt
-            .compactMap(\.self)
-            .sink { [weak self] _ in
-                guard let self else {
-                    return
-                }
-                refreshHistory(performMaintenance: true)
-            }
-            .store(in: &cancellables)
-
         mainPanelSettings.$layout
             .sink { [weak self] layout in
                 guard let self else {
@@ -366,18 +345,6 @@ final class StatusItemController: NSObject, NSMenuDelegate {
                 if !layout.isVisible(.usage) {
                     heatmapDetailPanelController.hide(immediate: true)
                 }
-            }
-            .store(in: &cancellables)
-    }
-
-    private func observeSyncState() {
-        syncSettings.$syncAvailability
-            .removeDuplicates()
-            // 同步调度会回读设置, 等可用性提交后再处理恢复
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] availability in
-                guard let self, availability == syncSettings.syncAvailability else { return }
-                syncScheduler.requestSync(trigger: .settings)
             }
             .store(in: &cancellables)
     }
@@ -593,7 +560,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             guard let self, isActiveMenuSurfaceVisible else { return }
             menuSurfaceState = .shown
             // 展开完成后再刷新共享状态, 避免主面板与设置窗口在淡入期间一起重算
-            refreshHistory(performMaintenance: false)
+            historyViewModel.refreshIfNeeded()
             viewModel.refreshIfNeeded(trigger: .panelOpen)
         }
     }
@@ -827,25 +794,6 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private func setAuxiliaryWindowKeyFocus(_ allowsKeyFocus: Bool) {
         settingsWindowController.setAllowsKeyFocus(allowsKeyFocus)
         logWindowController.setAllowsKeyFocus(allowsKeyFocus)
-    }
-
-    // MARK: - 刷新与同步
-
-    private func refreshHistory(performMaintenance: Bool) {
-        if performMaintenance {
-            syncSettings.refreshAvailabilityIfNeeded()
-            // 额度刷新完成后触发统计维护, 沿用本次刷新的触发来源
-            syncScheduler.requestMaintenance(
-                allowsSync: true,
-                trigger: viewModel.lastRefreshTrigger
-            )
-        } else {
-            historyViewModel.refreshIfNeeded()
-        }
-    }
-
-    private var syncActivation: SyncActivation {
-        syncSettings.activation()
     }
 
     // MARK: - 侧边面板

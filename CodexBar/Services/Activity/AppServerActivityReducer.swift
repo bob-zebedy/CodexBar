@@ -19,7 +19,7 @@ nonisolated struct AppServerActivityReducer {
     private var seenEvents: [String: Date] = [:]
     private var approvals: [String: ActivityTurnReference] = [:]
     private var waitingSince: [String: Date] = [:]
-    private(set) var tokenUsageTurns: [ActivityTurnReference: TokenUsage] = [:]
+    private(set) var pendingTokenUsageByTurn: [ActivityTurnReference: TokenUsage] = [:]
     private var isTokenUsageRecordingEnabled = true
 
     mutating func setTokenUsageRecordingEnabled(_ enabled: Bool) {
@@ -81,8 +81,11 @@ nonisolated struct AppServerActivityReducer {
         tokenUsagePositions[snapshot.threadID] = snapshot.position
         for (turnID, usage) in snapshot.turns {
             let key = reference(snapshot.threadID, turnID)
-            tokenUsageTurns[key] = usage
-            states[key]?.tokenUsage = usage
+            if states[key] != nil {
+                states[key]?.tokenUsage = usage
+            } else {
+                pendingTokenUsageByTurn[key] = usage
+            }
         }
     }
 
@@ -333,7 +336,7 @@ nonisolated struct AppServerActivityReducer {
         threadLastObserved = threadLastObserved.filter { retainedThreads.contains($0.key) }
         subagentContexts = subagentContexts.filter { retainedThreads.contains($0.key) || retained.contains($0.value.parentTurn) }
         tokenUsagePositions = tokenUsagePositions.filter { retainedThreads.contains($0.key) }
-        tokenUsageTurns = tokenUsageTurns.filter { retained.contains($0.key) }
+        pendingTokenUsageByTurn = pendingTokenUsageByTurn.filter { retained.contains($0.key) }
         waitingSince = waitingSince.filter { retainedThreads.contains($0.key) }
         approvals = approvals.filter { states[$0.value]?.terminal == nil && states[$0.value] != nil }
     }
@@ -472,7 +475,7 @@ nonisolated struct AppServerActivityReducer {
             contextObservedAt: now, rootTurnID: turn.rootTurnId.flatMap { $0.isEmpty ? nil : $0 } ?? previous?.rootTurnID,
             rootThreadID: nil,
             parentThreadID: threads[threadID]?.parentThreadID,
-            tokenUsage: previous?.tokenUsage ?? tokenUsageTurns[reference],
+            tokenUsage: previous?.tokenUsage ?? pendingTokenUsageByTurn.removeValue(forKey: reference),
             isHistoricalTerminal: previous?.terminal == nil ? historical : previous?.isHistoricalTerminal ?? historical,
             isWaitingApproval: previous?.isWaitingApproval, approvalChangedAt: previous?.approvalChangedAt
         )

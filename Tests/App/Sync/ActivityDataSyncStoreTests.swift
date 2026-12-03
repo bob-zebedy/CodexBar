@@ -31,7 +31,7 @@ struct ActivityDataSyncStoreTests {
         updated.lastPrunedDate = "2026-10-05"
         try store.saveState(updated)
         #expect(try store.load().cursor == Data("previous cursor".utf8))
-        let daily = SyncedActivityData(date: "2026-10-05", eventCount: 2, projectCounts: [:], modelCounts: [:])
+        let daily = SyncedActivityData(date: "2026-10-05", counts: .init(eventCount: 2))
         let record = try ActivityDataSyncRecord(deviceID: "device", activityData: daily, recordName: "activityData_device_2026-10-05")
         let uploadedAt = StorageJSON.storageDate(Date())
         try store.saveConfirmedRecords([record], lastUploadAt: uploadedAt)
@@ -99,7 +99,7 @@ struct ActivityDataSyncStoreTests {
         json["cursor"] = Data("previous cursor".utf8).base64EncodedString()
         let original = try JSONSerialization.data(withJSONObject: json)
         try original.write(to: url)
-        let daily = SyncedActivityData(date: "2026-10-05", eventCount: 2, projectCounts: [:], modelCounts: [:])
+        let daily = SyncedActivityData(date: "2026-10-05", counts: .init(eventCount: 2))
         let record = try ActivityDataSyncRecord(
             deviceID: "device", activityData: daily, updatedAt: Date(timeIntervalSince1970: .infinity),
             recordName: "activityData_device_2026-10-05"

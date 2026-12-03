@@ -131,7 +131,8 @@ nonisolated struct AppServerWebSocketTests {
             received = try fast.nextEvent(waitIfEmpty: false)
         } while received == nil && deadline > .now
         try #require(received == approval)
-        try fast.sendResponse(["id": .integer(7), "result": ["decision": "decline"]], method: method)
+        let approvalReply: BridgeJSON = ["id": .integer(7), "result": ["decision": "decline"]]
+        try fast.sendMessage(approvalReply.data(), method: method, logText: "")
         let response: [String: Bool] = try slow.request("probe")
         #expect(response["ok"] == true)
         #expect(try slow.nextEvent(waitIfEmpty: false) == event)
@@ -279,9 +280,9 @@ nonisolated struct AppServerWebSocketTests {
         try server.finish()
     }
 
-    @Test(arguments: ["account", "bridge"], [true, false])
+    @Test(arguments: [AppServerLogPolicy.monitoring, .bridge], [true, false])
     @concurrent
-    func logsPeerCloseOnceAndKeepsBridgeReasonPrivate(connection: String, initiatedLocally: Bool) async throws {
+    func logsPeerCloseOnceUsingExplicitPolicy(policy: AppServerLogPolicy, initiatedLocally: Bool) async throws {
         let directory = try TestDirectory()
         defer { try? directory.remove() }
         let storage = AppServerLogStore(directoryURL: directory.url)
@@ -298,7 +299,8 @@ nonisolated struct AppServerWebSocketTests {
             try peer.expectEOF()
         }
         defer { server.close() }
-        let session = try AppServerSession(socketURL: server.url, logStorage: storage, connectionName: connection)
+        let label = policy == .bridge ? "renamed" : "bridge"
+        let session = try AppServerSession(socketURL: server.url, logStorage: storage, connectionName: label, logPolicy: policy)
         if !initiatedLocally {
             do {
                 _ = try session.nextEvent()
@@ -314,7 +316,8 @@ nonisolated struct AppServerWebSocketTests {
         let incoming = try #require(frames.first(where: \.isReceived)?.detail)
         #expect(incoming.contains("code=1012"))
         #expect(!incoming.contains("\n"))
-        #expect(incoming.contains("restarting") == (connection != "bridge"))
+        #expect(incoming.contains("restarting") == (policy == .monitoring))
+        #expect(frames.allSatisfy { $0.connection == label })
         let closed = entries.filter { $0.method == "connection/closed" }
         #expect(closed.map(\.detail) == [initiatedLocally ? LogFields.joined(server.url.path, "Close reply received") : server.url.path])
     }

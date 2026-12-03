@@ -1,11 +1,29 @@
 import Foundation
 
-nonisolated struct SyncedActivityData: Codable, Equatable {
-    static let schemaVersion = 1
-    var schemaVersion = Self.schemaVersion
+nonisolated struct SyncedActivityData: Equatable {
     var aggregationVersion = AggregationVersion.activityData
-
     let date: String
+    var counts = ActivityDataCounts()
+
+    var metrics: ActivityDataMetrics {
+        ActivityDataMetrics(
+            startDate: date,
+            threadCount: counts.threadCount,
+            turnCount: counts.turnCount,
+            toolStartedCount: counts.toolStartedCount ?? 0,
+            toolCompletedCount: counts.toolCompletedCount ?? 0,
+            approvalRequestedCount: counts.approvalRequestedCount ?? 0,
+            compactionStartedCount: counts.compactionStartedCount ?? 0,
+            compactionCompletedCount: counts.compactionCompletedCount ?? 0,
+            subagentStartedCount: counts.subagentStartedCount ?? 0,
+            subagentEndedCount: counts.subagentEndedCount ?? 0,
+            modelCounts: counts.modelCounts,
+            turnAbortedCount: counts.turnAbortedCount ?? 0
+        )
+    }
+}
+
+nonisolated struct ActivityDataCounts: Codable, Equatable {
     var eventCount: Int?
     var turnStartedCount: Int?
     var turnCompletedCount: Int?
@@ -19,29 +37,21 @@ nonisolated struct SyncedActivityData: Codable, Equatable {
     var subagentEndedCount: Int?
     var threadCount: Int?
     var turnCount: Int?
-    var projectCounts: [String: Int]
-    var modelCounts: [String: Int]
+    var projectCounts: [String: Int] = [:]
+    var modelCounts: [String: Int] = [:]
 
-    var metrics: ActivityDataMetrics {
-        ActivityDataMetrics(
-            startDate: date,
-            threadCount: threadCount,
-            turnCount: turnCount,
-            toolStartedCount: toolStartedCount ?? 0,
-            toolCompletedCount: toolCompletedCount ?? 0,
-            approvalRequestedCount: approvalRequestedCount ?? 0,
-            compactionStartedCount: compactionStartedCount ?? 0,
-            compactionCompletedCount: compactionCompletedCount ?? 0,
-            subagentStartedCount: subagentStartedCount ?? 0,
-            subagentEndedCount: subagentEndedCount ?? 0,
-            modelCounts: modelCounts,
-            turnAbortedCount: turnAbortedCount ?? 0
-        )
+    var hasNonnegativeCounts: Bool {
+        let totals = [
+            eventCount, turnStartedCount, turnCompletedCount, turnAbortedCount, toolStartedCount,
+            toolCompletedCount, approvalRequestedCount, compactionStartedCount, compactionCompletedCount,
+            subagentStartedCount, subagentEndedCount, threadCount, turnCount
+        ]
+        return totals.compactMap(\.self).allSatisfy { $0 >= 0 }
+            && projectCounts.values.allSatisfy { $0 >= 0 }
+            && modelCounts.values.allSatisfy { $0 >= 0 }
     }
 
     private enum CodingKeys: String, CodingKey {
-        case schemaVersion, aggregationVersion
-        case date
         case eventCount
         case turnStartedCount
         case turnCompletedCount
@@ -60,22 +70,12 @@ nonisolated struct SyncedActivityData: Codable, Equatable {
     }
 }
 
-extension SyncedActivityData {
-    nonisolated init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        try self.init(
-            schemaVersion: container.decode(Int.self, forKey: .schemaVersion),
-            aggregationVersion: container.decode(Int.self, forKey: .aggregationVersion),
-            date: container.decode(String.self, forKey: .date), countsFrom: decoder
-        )
+nonisolated extension ActivityDataCounts {
+    init(from decoder: Decoder) throws {
+        try self.init(from: decoder, requiresBreakdown: true)
     }
 
-    nonisolated init(schemaVersion: Int, aggregationVersion: Int, date: String, countsFrom decoder: Decoder) throws {
-        self.schemaVersion = schemaVersion
-        try StorageVersion.require(schemaVersion, current: Self.schemaVersion, name: "ActivityDataAggregate")
-        self.aggregationVersion = aggregationVersion
-        try AggregationVersion.require(aggregationVersion, current: AggregationVersion.activityData, name: "activityData")
-        self.date = date
+    init(from decoder: Decoder, requiresBreakdown: Bool) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         eventCount = try container.decodeIfPresent(Int.self, forKey: .eventCount)
         turnStartedCount = try container.decodeIfPresent(Int.self, forKey: .turnStartedCount)
@@ -90,13 +90,16 @@ extension SyncedActivityData {
         subagentEndedCount = try container.decodeIfPresent(Int.self, forKey: .subagentEndedCount)
         threadCount = try container.decodeIfPresent(Int.self, forKey: .threadCount)
         turnCount = try container.decodeIfPresent(Int.self, forKey: .turnCount)
-        projectCounts = try container.decodeIfPresent([String: Int].self, forKey: .projectCounts) ?? [:]
-        modelCounts = try container.decodeIfPresent([String: Int].self, forKey: .modelCounts) ?? [:]
+        if requiresBreakdown {
+            projectCounts = try container.decode([String: Int].self, forKey: .projectCounts)
+            modelCounts = try container.decode([String: Int].self, forKey: .modelCounts)
+        } else {
+            projectCounts = try container.decodeIfPresent([String: Int].self, forKey: .projectCounts) ?? [:]
+            modelCounts = try container.decodeIfPresent([String: Int].self, forKey: .modelCounts) ?? [:]
+        }
     }
-}
 
-nonisolated extension SyncedActivityData {
-    func encodeCounts(to encoder: Encoder) throws {
+    func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(eventCount, forKey: .eventCount)
         try container.encode(turnStartedCount, forKey: .turnStartedCount)
@@ -114,21 +117,10 @@ nonisolated extension SyncedActivityData {
         try container.encode(projectCounts, forKey: .projectCounts)
         try container.encode(modelCounts, forKey: .modelCounts)
     }
-
-    var counts: some Encodable {
-        Counts(aggregate: self)
-    }
-
-    private struct Counts: Encodable {
-        let aggregate: SyncedActivityData
-
-        func encode(to encoder: Encoder) throws {
-            try aggregate.encodeCounts(to: encoder)
-        }
-    }
 }
 
 nonisolated struct ActivityDataSyncRecord: SyncCacheRecord {
+    private static let schemaVersion = 1
     let deviceID: String
     let activityData: SyncedActivityData
     var updatedAt: Date?
@@ -156,14 +148,17 @@ nonisolated struct ActivityDataSyncRecord: SyncCacheRecord {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         do {
+            let deviceID = try container.decode(String.self, forKey: .deviceID)
+            let schemaVersion = try container.decode(Int.self, forKey: .schemaVersion)
+            let aggregationVersion = try container.decode(Int.self, forKey: .aggregationVersion)
+            let date = try container.decode(String.self, forKey: .date)
+            try StorageVersion.require(schemaVersion, current: Self.schemaVersion, name: "ActivityDataAggregate")
+            try AggregationVersion.require(aggregationVersion, current: AggregationVersion.activityData, name: "activityData")
+            // 旧版缓存可能省略分组字段, 读取时保留空映射的缺省值
+            let counts = try ActivityDataCounts(from: container.superDecoder(forKey: .activityData), requiresBreakdown: false)
             try self.init(
-                deviceID: container.decode(String.self, forKey: .deviceID),
-                activityData: SyncedActivityData(
-                    schemaVersion: container.decode(Int.self, forKey: .schemaVersion),
-                    aggregationVersion: container.decode(Int.self, forKey: .aggregationVersion),
-                    date: container.decode(String.self, forKey: .date),
-                    countsFrom: container.superDecoder(forKey: .activityData)
-                ),
+                deviceID: deviceID,
+                activityData: SyncedActivityData(aggregationVersion: aggregationVersion, date: date, counts: counts),
                 updatedAt: container.decodeIfPresent(Date.self, forKey: .updatedAt),
                 recordName: container.decode(String.self, forKey: .recordName)
             )
@@ -178,13 +173,13 @@ nonisolated struct ActivityDataSyncRecord: SyncCacheRecord {
 
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(activityData.schemaVersion, forKey: .schemaVersion)
+        try container.encode(Self.schemaVersion, forKey: .schemaVersion)
         try container.encode(activityData.aggregationVersion, forKey: .aggregationVersion)
         try container.encode(deviceID, forKey: .deviceID)
         try container.encode(date, forKey: .date)
         try container.encode(recordName, forKey: .recordName)
         try container.encode(updatedAt, forKey: .updatedAt)
-        try activityData.encodeCounts(to: container.superEncoder(forKey: .activityData))
+        try container.encode(activityData.counts, forKey: .activityData)
     }
 
     private enum CodingKeys: String, CodingKey {

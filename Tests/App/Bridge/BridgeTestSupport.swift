@@ -55,7 +55,8 @@ final nonisolated class BridgeFixture: BridgeUpstream, @unchecked Sendable {
         lock.withLock { captured }
     }
 
-    func call(_ method: String, _ params: BridgeJSON) throws -> BridgeJSON {
+    func call(_ method: String, _ fields: [String: BridgeJSON]) throws -> BridgeJSON {
+        let params = BridgeJSON.object(fields)
         try beforeCall(method, params)
         switch method {
         case "thread/start", "thread/resume":

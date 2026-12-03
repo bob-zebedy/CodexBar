@@ -233,21 +233,23 @@ nonisolated struct ActivityDataAggregate: Codable, Equatable {
         SyncedActivityData(
             aggregationVersion: aggregationVersion,
             date: date,
-            eventCount: eventCount,
-            turnStartedCount: turnStartedCount,
-            turnCompletedCount: turnCompletedCount,
-            turnAbortedCount: turnAbortedCount,
-            toolStartedCount: toolStartedCount,
-            toolCompletedCount: toolCompletedCount,
-            approvalRequestedCount: approvalRequestedCount,
-            compactionStartedCount: compactionStartedCount,
-            compactionCompletedCount: compactionCompletedCount,
-            subagentStartedCount: subagentStartedCount,
-            subagentEndedCount: subagentEndedCount,
-            threadCount: syncedThreadCount,
-            turnCount: syncedTurnCount,
-            projectCounts: projectCounts,
-            modelCounts: modelCounts
+            counts: ActivityDataCounts(
+                eventCount: eventCount,
+                turnStartedCount: turnStartedCount,
+                turnCompletedCount: turnCompletedCount,
+                turnAbortedCount: turnAbortedCount,
+                toolStartedCount: toolStartedCount,
+                toolCompletedCount: toolCompletedCount,
+                approvalRequestedCount: approvalRequestedCount,
+                compactionStartedCount: compactionStartedCount,
+                compactionCompletedCount: compactionCompletedCount,
+                subagentStartedCount: subagentStartedCount,
+                subagentEndedCount: subagentEndedCount,
+                threadCount: syncedThreadCount,
+                turnCount: syncedTurnCount,
+                projectCounts: projectCounts,
+                modelCounts: modelCounts
+            )
         )
     }
 

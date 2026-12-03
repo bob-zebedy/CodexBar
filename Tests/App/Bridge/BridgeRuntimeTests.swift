@@ -669,45 +669,119 @@ struct BridgeRuntimeTests {
     }
 
     @Test(.tags(.integration))
-    func waitTimeoutRuleIsVisibleInToolDiscoveryAndInErrors() async throws {
+    func publishedToolSchemasDescribeStructuredResults() async throws {
         let preferences = try TestPreferences()
         defer { preferences.remove() }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let runtime = try preferences.makeBridgeRuntime(in: directory, connect: { BridgeFixture() })
         try await runtime.setEnabled(true)
-        let token = try await runtime.createConfigurationToken(name: "reader")
+        let token = try await runtime.createConfigurationToken(name: "writer", writable: true)
         let output = BridgeFixtureOutput()
         let peer = BridgePeer(runtime: runtime, output: { try await output.write($0) })
         func send(_ message: BridgeJSON) async throws {
             try await peer.accept(message.data())
         }
         try await send(["credential": .string(token)])
-        try await send(["jsonrpc": "2.0", "id": .integer(1), "method": "initialize", "params": ["protocolVersion": "2025-11-25"]])
+        try await send(["jsonrpc": "2.0", "id": .integer(1), "method": "initialize", "params": [
+            "protocolVersion": "2025-11-25", "capabilities": ["elicitation": ["form": [:]]]
+        ]])
         try await send(["jsonrpc": "2.0", "method": "notifications/initialized"])
         try await send(["jsonrpc": "2.0", "id": .integer(2), "method": "tools/list"])
         let discovery = try await output.wait { $0["id"] == .integer(2) }
         #expect(await runtime.configurations.first?.usageCount == 0)
         var updates = try await runtime.configurationUpdates().makeAsyncIterator()
-        let tools = discovery["result"]["tools"].elements
-        let wait = try #require(tools.first { $0["name"] == "codex_wait" })
+        let tools = try Dictionary(uniqueKeysWithValues: discovery["result"]["tools"].elements.map { tool in
+            try (#require(tool["name"].text), tool)
+        })
+        #expect(tools.count == BridgeTool.allCases.count)
+        #expect(tools.values.allSatisfy { $0["outputSchema"]["type"] == "object" })
+        let wait = try #require(tools["codex_wait"])
         let timeout = wait["inputSchema"]["properties"]["timeoutSeconds"]
         #expect(timeout["type"] == "integer" && timeout["minimum"] == .integer(0) && timeout["maximum"] == .integer(30) && timeout["default"] == .integer(30))
         let help = try #require(timeout["description"].text)
         #expect(help.contains("integer from 0 to 30") && help.contains("Defaults to 30"))
 
-        try await send(["jsonrpc": "2.0", "id": .integer(3), "method": "tools/call", "params": [
-            "name": "codex_wait", "arguments": ["taskId": "test", "timeoutSeconds": .integer(35)]
-        ]])
-        let reply = try await output.wait { $0["id"] == .integer(3) }
-        let error = reply["result"]["structuredContent"]
+        func call(_ tool: BridgeTool, id: Int, arguments: BridgeJSON, expectsError: Bool = false) async throws -> BridgeJSON {
+            try await send(["jsonrpc": "2.0", "id": .integer(id), "method": "tools/call", "params": [
+                "name": .string(tool.rawValue), "arguments": arguments
+            ]])
+            if tool == .respond {
+                let form = try await output.wait { $0["method"] == "elicitation/create" }
+                try await send(["jsonrpc": "2.0", "id": form["id"], "result": ["action": "accept", "content": ["decision": "allow_once"]]])
+            }
+            let response = try await output.wait { $0["id"] == .integer(id) }
+            let result = response["result"]
+            let body = result["structuredContent"]
+            let definition = try #require(tools[tool.rawValue])
+            #expect(result["isError"] == .bool(expectsError))
+            #expect(matchesOutputSchema(body, definition["outputSchema"]), "\(tool.rawValue): \(body)")
+            return body
+        }
+
+        let error = try await call(.wait, id: 3, arguments: ["taskId": "test", "timeoutSeconds": .integer(35)], expectsError: true)
         #expect(error["error"] == "invalid_argument" && error["message"].text?.contains("integer from 0 to 30") == true)
-        #expect(await runtime.configurations.first?.usageCount == 1)
-        try await send(["jsonrpc": "2.0", "id": .integer(4), "method": "tools/call", "params": ["name": "codex_list", "arguments": [:]]])
-        let listed = try await output.wait { $0["id"] == .integer(4) }
-        #expect(listed["result"]["isError"] == .bool(false))
-        #expect(await updates.next()?.first?.usageCount == 2)
+        let workspace = BridgeJSON.string(CodexPaths.canonicalPath(directory.path))
+        let started = try await call(.start, id: 4, arguments: [
+            "workspace": workspace, "prompt": "review", "operationId": "start"
+        ])
+        let task = started["taskId"]
+        let turn = started["turnId"]
+        try await runtime.receive([
+            "method": "item/commandExecution/requestApproval", "id": .integer(44),
+            "params": ["threadId": task, "turnId": turn, "itemId": "command", "command": "pwd", "cwd": workspace]
+        ])
+        let waiting = try await call(.wait, id: 5, arguments: ["taskId": task, "timeoutSeconds": .integer(0)])
+        try #require(waiting["status"] == "waiting")
+        #expect(waiting["pendingRequests"].elements.count == 1)
+        let responded = try await call(.respond, id: 6, arguments: waiting["nextAction"]["arguments"])
+        #expect(responded["status"] == "submitted")
+        let replied = try await call(.reply, id: 7, arguments: ["taskId": task, "turnId": turn, "message": "clarify", "operationId": "reply"])
+        #expect(replied["turnId"] == turn)
+        let listed = try await call(.list, id: 8, arguments: [:])
+        #expect(listed["tasks"].elements.first?["taskId"] == task)
+        let interrupted = try await call(.interrupt, id: 9, arguments: ["taskId": task, "turnId": turn])
+        #expect(interrupted["status"] == "interrupt_requested")
+        #expect(await updates.next()?.first?.usageCount == 7)
         await peer.close()
+        await runtime.shutdown()
+    }
+
+    /// 覆盖工具返回 Schema 使用的关键字, 事件允许附带类型特有的字段
+    private func matchesOutputSchema(_ value: BridgeJSON, _ schema: BridgeJSON) -> Bool {
+        let allowedTypes = schema["type"].text.map { [$0] } ?? schema["type"].elements.compactMap(\.text)
+        let valueTypes: [String] = switch value {
+        case .object: ["object"]
+        case .array: ["array"]
+        case .string: ["string"]
+        case .integer: ["integer", "number"]
+        case .number: ["number"]
+        case .bool: ["boolean"]
+        case .null: ["null"]
+        }
+        if !allowedTypes.isEmpty, !allowedTypes.contains(where: valueTypes.contains) {
+            return false
+        }
+        if case let .array(choices) = schema["enum"], !choices.contains(value) {
+            return false
+        }
+        if case let .array(alternatives) = schema["anyOf"], !alternatives.contains(where: { matchesOutputSchema(value, $0) }) {
+            return false
+        }
+        if let fields = value.fields {
+            if !schema["required"].elements.compactMap(\.text).allSatisfy({ fields[$0] != nil }) {
+                return false
+            }
+            for (key, fieldSchema) in schema["properties"].fields ?? [:] {
+                if let field = fields[key], !matchesOutputSchema(field, fieldSchema) {
+                    return false
+                }
+            }
+        }
+        if case let .array(elements) = value, let items = schema["items"].fields {
+            return elements.allSatisfy { matchesOutputSchema($0, .object(items)) }
+        }
+        return true
     }
 
     @Test(.tags(.integration))

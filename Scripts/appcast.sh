@@ -15,7 +15,6 @@ DMG_PATH="${1:-}"
 APPCAST_PATH="${APPCAST_PATH:-${PROJECT_DIR}/appcast.xml}"
 DOWNLOAD_BASE_URL="${DOWNLOAD_BASE_URL:-https://codexbar.zabrian.app/download}"
 RELEASE_NOTES_BASE_URL="${RELEASE_NOTES_BASE_URL:-https://codexbar.zabrian.app/changelog}"
-MINIMUM_SYSTEM_VERSION="${MINIMUM_SYSTEM_VERSION:-15.0}"
 INCLUDE_RELEASE_NOTES="${INCLUDE_RELEASE_NOTES:-1}"
 SIGN_UPDATE="${SIGN_UPDATE:-}"
 
@@ -39,7 +38,7 @@ Environment:
                            The browser upgrade link appends #${UPGRADE_GUIDE_VERSION}-Guide.
                            Defaults to https://codexbar.zabrian.app/changelog.
   INCLUDE_RELEASE_NOTES   Set to 0 to omit sparkle:releaseNotesLink.
-  MINIMUM_SYSTEM_VERSION  Defaults to 15.0.
+  MINIMUM_SYSTEM_VERSION  Defaults to LSMinimumSystemVersion from the App in the DMG.
   SIGN_UPDATE             Optional path to Sparkle's sign_update tool.
 USAGE
 }
@@ -148,12 +147,18 @@ APP_PATH="$(find_single App d '*.app' Apps 'package a single App:' "${MOUNT_POIN
 INFO_PLIST="${APP_PATH}/Contents/Info.plist"
 SHORT_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${INFO_PLIST}" 2>/dev/null || true)"
 BUILD_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "${INFO_PLIST}" 2>/dev/null || true)"
+MINIMUM_SYSTEM_VERSION="${MINIMUM_SYSTEM_VERSION:-$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "${INFO_PLIST}" 2>/dev/null || true)}"
 PRODUCT_NAME="$(basename "${APP_PATH}" .app)"
 diskutil eject "${MOUNT_POINT}" >/dev/null
 DMG_MOUNTED=0
 
 if [[ -z "${SHORT_VERSION}" || -z "${BUILD_VERSION}" ]]; then
     echo "error: unable to read CFBundleShortVersionString or CFBundleVersion" >&2
+    exit 1
+fi
+
+if [[ -z "${MINIMUM_SYSTEM_VERSION}" ]]; then
+    echo "error: unable to read LSMinimumSystemVersion from the App in the DMG" >&2
     exit 1
 fi
 

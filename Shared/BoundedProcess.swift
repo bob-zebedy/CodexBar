@@ -7,6 +7,8 @@ nonisolated enum BoundedProcess {
     enum OutputMode: Sendable {
         case merged
         case separate
+        case standardOutput
+        case inherited
     }
 
     struct Configuration: Sendable {
@@ -16,6 +18,7 @@ nonisolated enum BoundedProcess {
         var drainTimeout: TimeInterval = 0.25
         /// 排队和启动也占用这段时间, 运行进程和读取剩余输出共用同一截止时间
         var deadline: ContinuousClock.Instant?
+        var maximumOutputBytes = 64 * 1024
     }
 
     enum Completion: Equatable, Sendable {
@@ -108,7 +111,8 @@ nonisolated enum BoundedProcess {
         isCancelled: () -> Bool
     ) -> Result {
         guard !isCancelled() else { return Result(completion: .cancelled) }
-        guard [timeout, configuration.gracefulTimeout, configuration.killTimeout, configuration.drainTimeout].allSatisfy(\.isFinite) else {
+        guard [timeout, configuration.gracefulTimeout, configuration.killTimeout, configuration.drainTimeout].allSatisfy(\.isFinite),
+              configuration.maximumOutputBytes >= 0 else {
             return Result(completion: .invalidConfiguration)
         }
         if let deadline = configuration.deadline, ContinuousClock.now >= deadline {
@@ -119,15 +123,17 @@ nonisolated enum BoundedProcess {
         process.executableURL = executable
         process.arguments = arguments
         process.environment = environment
-        let readers = configuration.outputMode == .merged ? [PipeReader()] : [PipeReader(), PipeReader()]
+        let outputReader = configuration.outputMode == .inherited ? nil : PipeReader(limit: configuration.maximumOutputBytes)
+        let errorReader = configuration.outputMode == .separate ? PipeReader(limit: configuration.maximumOutputBytes) : nil
+        let readers = [outputReader, errorReader].compactMap(\.self)
         defer { readers.forEach { $0.close() } }
         for reader in readers {
             if let error = reader.configure() {
                 return Result(completion: .ioFailed(error))
             }
         }
-        process.standardOutput = readers[0].pipe
-        process.standardError = readers.last!.pipe
+        process.standardOutput = outputReader?.pipe
+        process.standardError = (configuration.outputMode == .merged ? outputReader : errorReader)?.pipe
         guard !isCancelled() else { return Result(completion: .cancelled) }
         do {
             try process.run()
@@ -229,7 +235,7 @@ nonisolated enum BoundedProcess {
             let running = process.isRunning
             return Result(
                 completion: completion ?? .exited,
-                standardOutput: readers[0].output,
+                standardOutput: readers.first?.output ?? Output(reachedEOF: true),
                 standardError: readers.count == 2 ? readers[1].output : Output(reachedEOF: true),
                 terminationStatus: running ? nil : process.terminationStatus,
                 terminationReason: running ? nil : process.terminationReason,
@@ -244,9 +250,14 @@ nonisolated enum BoundedProcess {
     private final class PipeReader {
         let pipe = Pipe()
         var output = Output()
+        private let limit: Int
         private var writerClosed = false
         private var readFailed = false
         private var buffer = [UInt8](repeating: 0, count: 8192)
+
+        init(limit: Int) {
+            self.limit = limit
+        }
 
         func configure() -> Int32? {
             let descriptor = pipe.fileHandleForReading.fileDescriptor
@@ -260,7 +271,7 @@ nonisolated enum BoundedProcess {
             for _ in 0 ..< 8 {
                 let count = Darwin.read(pipe.fileHandleForReading.fileDescriptor, &buffer, buffer.count)
                 if count > 0 {
-                    let kept = min(count, 65536 - output.data.count)
+                    let kept = min(count, limit - output.data.count)
                     output.data.append(contentsOf: buffer.prefix(kept))
                     if kept < count {
                         output.isTruncated = true

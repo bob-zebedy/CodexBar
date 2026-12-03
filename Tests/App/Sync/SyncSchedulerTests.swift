@@ -2,6 +2,34 @@ import Foundation
 import Testing
 
 struct SyncSchedulerTests {
+    @Test func disablingSyncDuringCooldownKeepsPeriodicMaintenance() async throws {
+        var active = true
+        var syncRuns = 0
+        var localRuns: [LogTrigger] = []
+        let scheduler = SyncScheduler(
+            syncActivation: { active ? .active : .syncOff },
+            maintenance: { synchronize, trigger in
+                if synchronize {
+                    syncRuns += 1
+                } else {
+                    localRuns.append(trigger)
+                }
+                return nil
+            },
+            rebuild: { _, _ in throw CancellationError() }
+        )
+        defer { scheduler.cancel() }
+        scheduler.requestSync(trigger: .manual)
+        try #require(try await waitForCondition(timeout: .milliseconds(500), pollInterval: .milliseconds(5)) { syncRuns == 1 })
+
+        scheduler.requestMaintenance(trigger: .auto)
+        active = false
+        scheduler.requestSync(trigger: .settings)
+        try #require(try await waitForCondition(timeout: .milliseconds(500), pollInterval: .milliseconds(5)) { !localRuns.isEmpty })
+        #expect(localRuns == [.auto])
+        #expect(syncRuns == 1)
+    }
+
     @Test func cancellingSyncDoesNotReviveOldTaskAfterReenable() async throws {
         var active = true
         var starts = 0

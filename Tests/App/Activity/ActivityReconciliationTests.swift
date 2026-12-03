@@ -17,9 +17,7 @@ struct ActivityReconciliationTests {
             activityDataDirectoryURL: directory.url
         )
         let recovery = UUID()
-        let readerID = UUID()
         monitor.consume(ActivityUpdate(
-            readerID: readerID,
             revision: 1,
             phase: .bootstrapStart,
             graph: ActivityTaskGraph(),
@@ -27,13 +25,12 @@ struct ActivityReconciliationTests {
             terminalEvents: [],
             backfilledTasks: [],
             recoveryID: recovery
-        ))
+        ), generation: 0)
         #expect(monitor.activeRecoveryID == recovery)
         if restarted {
             monitor.beginProtectionRecovery()
         }
         monitor.consume(ActivityUpdate(
-            readerID: readerID,
             revision: 2,
             phase: .bootstrapEnd,
             graph: ActivityTaskGraph(),
@@ -41,7 +38,7 @@ struct ActivityReconciliationTests {
             terminalEvents: [],
             backfilledTasks: [],
             recoveryID: recovery
-        ))
+        ), generation: 0)
         #expect(monitor.isProtectionRecoveryInProgress == restarted)
         monitor.stop()
     }
@@ -74,7 +71,7 @@ struct ActivityReconciliationTests {
             activityDataRecorder: ActivityDataRecorder(directoryURL: directory.url),
             reconciliationClock: { clock.withLock { $0 } },
             onBatch: { update in
-                monitor.consume(update)
+                monitor.consume(update, generation: 0)
                 if case .bootstrapEnd = update.phase {
                     ready = true
                 }

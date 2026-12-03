@@ -52,7 +52,7 @@ extension BridgeRuntime {
         }
         params["threadId"] = .string(record.id)
         params["excludeTurns"] = .bool(true)
-        let result = try call("thread/resume", .object(params))
+        let result = try call("thread/resume", params)
         guard result["thread"]["id"].text == record.id else { throw BridgeFailure("invalid_thread") }
         // 已加载的线程可能沿用旧权限, 下一轮开始前需要核对实际生效的权限
         let policyMatches = (try? configuration.permissions.validate(result, workspace: record.workspace)) != nil
@@ -148,7 +148,7 @@ extension BridgeRuntime {
         var visited = Set<String>()
         repeat {
             try budget.check()
-            let page = try reader.call("thread/turns/list", .object(params))
+            let page = try reader.call("thread/turns/list", params)
             try budget.check()
             let turns = page["data"].elements
             switch lookup {
@@ -291,7 +291,7 @@ extension BridgeRuntime {
         if let receipt = try store.reserve(key, digest: submission.argumentsDigest, task: nil) {
             return receipt
         }
-        let response = try deliver("thread/start", .object(options), key: key, task: nil, route: route)
+        let response = try deliver("thread/start", options, key: key, task: nil, route: route)
         guard let id = response["thread"]["id"].text, !id.isEmpty else { throw BridgeFailure("outcome_unknown") }
         privacy.register(id)
         if let registry {
@@ -416,7 +416,7 @@ extension BridgeRuntime {
         guard reply["action"] == "accept", reply["content"]["decision"] == "confirm" else { throw BridgeFailure("interactive_start_declined") }
     }
 
-    private func deliver(_ method: String, _ params: BridgeJSON, key: BridgeOperationKey, task: String?, route: BridgeFormCapabilities, question: Bool = false) throws -> BridgeJSON {
+    private func deliver(_ method: String, _ params: [String: BridgeJSON], key: BridgeOperationKey, task: String?, route: BridgeFormCapabilities, question: Bool = false) throws -> BridgeJSON {
         do {
             return try exchange(method, params, route: route)
         } catch let failure as BridgeFailure where ["codex_rejected", "unsupported_capability"].contains(failure.code) {
@@ -482,7 +482,7 @@ extension BridgeRuntime {
         } else if let receipt = try store.reserve(operation, digest: digest, task: id) {
             return receipt
         }
-        let response = try deliver(target == nil ? "turn/start" : "turn/steer", .object(params), key: operation, task: id, route: owner, question: question != nil)
+        let response = try deliver(target == nil ? "turn/start" : "turn/steer", params, key: operation, task: id, route: owner, question: question != nil)
         let turn: String
         let cursorPosition: Int
         var updatedTask: BridgeTaskRecord?

@@ -289,7 +289,8 @@ final nonisolated class HistoryDatabase {
         return values
     }
 
-    func pendingActivityDataDates() throws -> [String] {
+    /// 等待重算的日期仍可显示旧汇总, 上传时跳过这些日期
+    func pendingActivityDataDates(collectAggregate: (ActivityDataAggregate) -> Void = { _ in }) throws -> [String] {
         var dates: [String] = []
         try query("""
         SELECT days.date, aggregates.activityData,
@@ -299,9 +300,12 @@ final nonisolated class HistoryDatabase {
         ORDER BY days.date
         """) { row in
             let aggregate = try? StorageJSON.decoder.decode(ActivityDataAggregate.self, from: Self.data(row, at: 1))
-            if let aggregate, aggregate.aggregationVersion == AggregationVersion.activityData,
-               aggregate.position >= sqlite3_column_int64(row, 2) {
-                return
+            if let aggregate {
+                collectAggregate(aggregate)
+                if aggregate.aggregationVersion == AggregationVersion.activityData,
+                   aggregate.position >= sqlite3_column_int64(row, 2) {
+                    return
+                }
             }
             dates.append(Self.text(row, at: 0))
         }

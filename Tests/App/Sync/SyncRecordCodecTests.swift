@@ -11,13 +11,13 @@ struct SyncRecordCodecTests {
             "toolCompletedCount": 7, "approvalRequestedCount": 8, "compactionStartedCount": 9,
             "compactionCompletedCount": 10, "subagentStartedCount": 11, "subagentEndedCount": 12
         ]
-        var fields: [String: Any] = counts
-        fields["schemaVersion"] = 1
-        fields["aggregationVersion"] = 1
-        fields["date"] = "2026-09-15"
-        let aggregate = try JSONDecoder().decode(
-            SyncedActivityData.self, from: JSONSerialization.data(withJSONObject: fields)
-        )
+        let cacheFields: [String: Any] = [
+            "schemaVersion": 1, "aggregationVersion": 1, "date": "2026-09-15",
+            "deviceID": "device-a", "recordName": "activityData_device-a_2026-09-15", "activityData": counts
+        ]
+        let cached = try JSONDecoder().decode(ActivityDataSyncRecord.self, from: JSONSerialization.data(withJSONObject: cacheFields))
+        let aggregate = cached.activityData
+        #expect(aggregate.counts.projectCounts.isEmpty && aggregate.counts.modelCounts.isEmpty)
         let record = CKRecord(recordType: "ActivityData", recordID: CKRecord.ID(recordName: "activityData_device-a_2026-09-15"))
         try ActivityDataRecordCodec.apply(aggregate, deviceID: "device-a", to: record)
         #expect(Set(record.allKeys()) == [
@@ -25,6 +25,9 @@ struct SyncRecordCodecTests {
         ])
         let payload = try #require(record["activityData"] as? Data)
         let encodedCounts = try #require(JSONSerialization.jsonObject(with: payload) as? [String: Any])
+        let reencodedCache = try #require(JSONSerialization.jsonObject(with: StorageJSON.stableEncoder.encode(cached)) as? [String: Any])
+        #expect(try JSONSerialization.data(withJSONObject: #require(reencodedCache["activityData"]), options: [.sortedKeys])
+            == JSONSerialization.data(withJSONObject: encodedCounts, options: [.sortedKeys]))
         #expect(Set(encodedCounts.keys) == Set(counts.keys).union(["eventCount", "projectCounts", "modelCounts"]))
         for (name, count) in counts {
             #expect(encodedCounts[name] as? Int == count)
@@ -35,16 +38,21 @@ struct SyncRecordCodecTests {
         #expect(restored.activityData == aggregate)
 
         var changed = aggregate
-        changed.turnAbortedCount = nil
-        changed.toolStartedCount = 0
+        changed.counts.turnAbortedCount = nil
+        changed.counts.toolStartedCount = 0
         try ActivityDataRecordCodec.apply(changed, deviceID: "device-a", to: record)
         let changedData = try #require(record["activityData"] as? Data)
         let changedCounts = try #require(JSONSerialization.jsonObject(with: changedData) as? [String: Any])
         #expect(changedCounts["turnAbortedCount"] is NSNull)
         #expect(changedCounts["toolStartedCount"] as? Int == 0)
         let missing = try #require(try ActivityDataRecordCodec.remoteDailyRecord(from: record))
-        #expect(missing.activityData.turnAbortedCount == nil)
-        #expect(missing.activityData.toolStartedCount == 0)
+        #expect(missing.activityData.counts.turnAbortedCount == nil)
+        #expect(missing.activityData.counts.toolStartedCount == 0)
+
+        record["activityData"] = Data(#"{"projectCounts":{}}"#.utf8) as CKRecordValue
+        #expect(throws: DecodingError.self) { try ActivityDataRecordCodec.remoteDailyRecord(from: record) }
+        record["activityData"] = Data(#"{"projectCounts":{},"modelCounts":{},"turnCount":-1}"#.utf8) as CKRecordValue
+        #expect(throws: StorageCompatibilityError.incompleteSource) { try ActivityDataRecordCodec.remoteDailyRecord(from: record) }
     }
 
     @Test(arguments: [nil, ""]) func cloudActivityDataRejectsMissingDevice(deviceID: String?) {
@@ -58,11 +66,7 @@ struct SyncRecordCodecTests {
     }
 
     @Test func cloudAndCachedActivityDataRejectMismatchedIdentity() throws {
-        let daily = SyncedActivityData(
-            date: "2026-09-15",
-            projectCounts: [:],
-            modelCounts: [:]
-        )
+        let daily = SyncedActivityData(date: "2026-09-15")
         let record = CKRecord(recordType: "ActivityData", recordID: CKRecord.ID(recordName: "activityData_other_2026-09-15"))
         try ActivityDataRecordCodec.apply(daily, deviceID: "device", to: record)
         #expect(throws: ActivityDataSyncError.self) { try ActivityDataRecordCodec.remoteDailyRecord(from: record) }

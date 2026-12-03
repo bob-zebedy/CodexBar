@@ -465,7 +465,7 @@ struct AppServerLogTests {
         let storage = AppServerLogStore(directoryURL: directory.url)
         defer { await #expect(throws: Never.self) { try await storage.close() } }
         for index in 0 ..< 625 {
-            let id = storage.beginRequest(method: "probe/\(index)", payload: "{\"secret\":\"unchanged\",\"index\":\(index)}", connection: "activity")
+            let id = storage.beginRequest(method: "probe/\(index)", payload: "{\"secret\":\"unchanged\",\"index\":\(index)}", connection: .init("activity"))
             storage.finishRequest(id, response: " response \(index)\n")
         }
         let page = try await storage.page(limit: 100)
@@ -600,16 +600,17 @@ struct AppServerLogTests {
 // MARK: - 日志容量与回到最新页
 
 extension AppServerLogTests {
-    @Test(arguments: [131072, 131073])
-    func defaultBodyLimitPreservesLargePayloadsAndTruncatesOverflow(bodyBytes: Int) async throws {
+    @Test(arguments: [131072, 131073], [AppServerLogStore.BodyRetention.standard, .storeCapacity])
+    func bodyLimitFollowsRetentionPolicy(bodyBytes: Int, retention: AppServerLogStore.BodyRetention) async throws {
         let directory = try TestDirectory()
         defer { try? directory.remove() }
         let storage = AppServerLogStore(directoryURL: directory.url)
         defer { await #expect(throws: Never.self) { try await storage.close() } }
         let payload = String(repeating: "a", count: bodyBytes - 4) + "🙂"
-        let id = storage.beginRequest(method: "large/request", payload: payload)
-        storage.finishRequest(id, response: payload)
-        storage.recordReceived(method: "large/event", payload: payload, connection: "activity")
+        let connection = AppServerLogStore.Connection(retention == .standard ? "bridge" : "renamed", bodyRetention: retention)
+        let id = storage.beginRequest(method: "large/request", payload: payload, connection: connection)
+        storage.finishRequest(id, response: payload, connection: connection)
+        storage.recordReceived(method: "large/event", payload: payload, connection: connection)
         try await storage.close()
 
         let reopened = AppServerLogStore(directoryURL: directory.url)
@@ -623,7 +624,7 @@ extension AppServerLogTests {
             (event.detail, event.detailOriginalBytes)
         ] {
             let text = try #require(text)
-            if bodyBytes <= 128 * 1024 {
+            if retention == .storeCapacity || bodyBytes <= 128 * 1024 {
                 #expect(text == payload)
                 #expect(originalBytes == nil)
             } else {
@@ -854,7 +855,7 @@ extension AppServerLogTests {
         defer { await #expect(throws: Never.self) { try await storage.close() } }
         storage.recordSent(method: "initialized", payload: "{}")
         storage.recordSent(method: "websocket/pong", payload: "ping", error: "disconnected")
-        storage.recordReceived(method: "turn/completed", payload: #"{"status":"failed"}"#, connection: "activity")
+        storage.recordReceived(method: "turn/completed", payload: #"{"status":"failed"}"#, connection: .init("activity"))
         storage.recordFailure(method: "activity/storage", message: "disk full")
         let entries = try await storage.page().entries
         #expect(entries.first { $0.method == "initialized" }?.source == .sent)
@@ -872,12 +873,12 @@ extension AppServerLogTests {
         defer { try? directory.remove() }
         let storage = AppServerLogStore(directoryURL: directory.url)
         defer { await #expect(throws: Never.self) { try await storage.close() } }
-        let attempt = storage.recordConnection(method: "connection/open", detail: "socket", connection: "activity", status: .pending)
+        let attempt = storage.recordConnection(method: "connection/open", detail: "socket", connection: .init("activity"), status: .pending)
         #expect(try await storage.page().entries.first?.status == .pending)
         storage.finishRequest(attempt, response: "socket")
         let handshake = storage.beginRequest(method: "websocket/handshake", payload: "GET /", source: .connection)
         storage.failRequest(handshake, message: "handshake failed")
-        storage.recordConnection(method: "connection/closed", detail: "socket", connection: "activity", status: .information)
+        storage.recordConnection(method: "connection/closed", detail: "socket", connection: .init("activity"), status: .information)
         let entries = try await storage.page().entries
         #expect(entries.allSatisfy { $0.source == .connection })
         #expect(entries.first { $0.id == attempt }?.status == .success)

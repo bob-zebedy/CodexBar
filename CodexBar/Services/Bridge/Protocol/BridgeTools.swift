@@ -29,44 +29,22 @@ nonisolated enum BridgeTool: String, CaseIterable {
     case interrupt = "codex_interrupt"
     case list = "codex_list"
 
-    private var description: String {
-        switch self {
-        case .start: "Use when the user asks Codex to work on a new task in a workspace directory. Reuse operationId when retrying. Call codex_wait with the returned cursor."
-        case .wait:
-            "Read turn progress. Follow nextAction even after completion. Show formRequired instructions to the user. Call again with nextCursor as after while the turn is running or hasMore is true."
-                + " On cursor_expired, discard previously collected result text and process this page's result and events."
-                + " Honor retryAfterSeconds and report history_unavailable. After an outcome_unknown submission, check again with taskId only. A later turn alone cannot confirm delivery."
-        case .reply: "Send instructions to the active turn or start a follow-up turn. Reuse operationId on retry. Call codex_wait with the returned cursor."
-        case .respond: "Open a pending question or approval in this client's MCP form. Submit the answer through the form. Pass any returned cursor to codex_wait."
-        case .interrupt: "Request interruption of one specific turn. Check codex_wait for the confirmed outcome."
-        case .list: "Find tasks created with the current Bridge token, optionally filtering by workspace and latest turn status."
-        }
-    }
-
-    private var fields: (required: [Field], optional: [Field]) {
-        switch self {
-        case .start: ([.workspace, .prompt, .operationID], [.interactive])
-        case .wait: ([.taskID], [.turnID, .after, .timeoutSeconds])
-        case .reply: ([.taskID, .message, .operationID], [.turnID])
-        case .respond: ([.taskID, .requestID], [.locale])
-        case .interrupt: ([.taskID, .turnID], [])
-        case .list: ([], [.workspace, .status, .cursor])
-        }
-    }
-
     var definition: BridgeJSON {
-        let (required, optional) = fields
-        let properties = Dictionary(uniqueKeysWithValues: (required + optional).map { ($0.rawValue, $0.schema(for: self)) })
-        return ["name": .string(rawValue), "description": .string(description), "inputSchema": [
-            "type": "object", "properties": .object(properties), "required": .array(required.map { .string($0.rawValue) }), "additionalProperties": .bool(false)
-        ]]
+        let declaration = declaration
+        let properties = Dictionary(uniqueKeysWithValues: declaration.inputs.map { ($0.rawValue, $0.schema(for: self)) })
+        return [
+            "name": .string(rawValue),
+            "description": .string(declaration.description),
+            "inputSchema": Self.objectSchema(properties, required: declaration.required.map(\.rawValue), keywords: ["additionalProperties": .bool(false)]),
+            "outputSchema": declaration.outputSchema
+        ]
     }
 
     func parse(_ args: BridgeJSON) throws -> BridgeCommand {
-        let (required, optional) = fields
-        let allowed = Set((required + optional).map(\.rawValue))
+        let declaration = declaration
+        let allowed = Set(declaration.inputs.map(\.rawValue))
         guard let values = args.fields, values.keys.allSatisfy(allowed.contains) else { throw BridgeFailure("invalid_arguments") }
-        if let missing = required.first(where: { values[$0.rawValue] == nil }) {
+        if let missing = declaration.required.first(where: { values[$0.rawValue] == nil }) {
             throw BridgeFailure("invalid_argument", missing.rawValue)
         }
         func text(_ field: Field) throws -> String {
@@ -101,8 +79,181 @@ nonisolated enum BridgeTool: String, CaseIterable {
             return try .wait(task: text(.taskID), turn: optionalText(.turnID), after: optionalText(.after), seconds: seconds ?? Field.waitRange.upperBound)
         }
     }
+}
 
-    private enum Field: String {
+// MARK: - 工具声明
+
+private nonisolated extension BridgeTool {
+    nonisolated struct Declaration: Sendable {
+        let description: String
+        let required: [Field]
+        let optional: [Field]
+        let outputSchema: BridgeJSON
+
+        var inputs: [Field] {
+            required + optional
+        }
+    }
+
+    var declaration: Declaration {
+        switch self {
+        case .start: Self.startDeclaration
+        case .wait: Self.waitDeclaration
+        case .reply: Self.replyDeclaration
+        case .respond: Self.respondDeclaration
+        case .interrupt: Self.interruptDeclaration
+        case .list: Self.listDeclaration
+        }
+    }
+
+    static let submissionReceiptSchema = resultSchema([
+        "taskId": fieldSchema("ID of the task."),
+        "turnId": fieldSchema("ID of the turn that received the prompt or message."),
+        "cursor": fieldSchema("Pass as after to codex_wait with the returned taskId and turnId.")
+    ], required: ["taskId", "turnId", "cursor"])
+
+    static let startDeclaration = Declaration(
+        description: "Use when the user asks Codex to work on a new task in a workspace directory. Reuse operationId when retrying. Call codex_wait with the returned cursor.",
+        required: [.workspace, .prompt, .operationID],
+        optional: [.interactive],
+        outputSchema: submissionReceiptSchema
+    )
+
+    static let replyDeclaration = Declaration(
+        description: "Send instructions to the active turn or start a follow-up turn. Reuse operationId on retry. Call codex_wait with the returned cursor.",
+        required: [.taskID, .message, .operationID],
+        optional: [.turnID],
+        outputSchema: submissionReceiptSchema
+    )
+
+    static let waitDeclaration = Declaration(
+        description: "Read turn progress. Follow nextAction even after completion. Show formRequired instructions to the user. Call again with nextCursor as after while the turn is running or hasMore is true."
+            + " On cursor_expired, discard previously collected result text and process this page's result and events."
+            + " Honor retryAfterSeconds and report history_unavailable. After an outcome_unknown submission, check again with taskId only. A later turn alone cannot confirm delivery.",
+        required: [.taskID],
+        optional: [.turnID, .after, .timeoutSeconds],
+        outputSchema: resultSchema([
+            "taskId": fieldSchema("ID of the task."),
+            "turnId": fieldSchema("ID of the turn described by this page."),
+            "status": enumSchema("Current status of the turn. A blocking question or approval can report waiting.", BridgeTurnStatus.allCases.map(\.rawValue)),
+            "events": fieldSchema("One page of progress events. The other fields depend on each event's type.", type: "array", keywords: [
+                "items": objectSchema([
+                    "type": fieldSchema("Type of progress event."),
+                    "summary": fieldSchema("Short progress text, when available.")
+                ], required: ["type"])
+            ]),
+            "nextCursor": fieldSchema("Pass as after to codex_wait for the same task and turn."),
+            "hasMore": fieldSchema("Whether more events, answer text, or history recovery remain to be read.", type: "boolean"),
+            "pendingRequests": fieldSchema("Open questions and approvals for this turn.", type: "array", keywords: [
+                "items": objectSchema([
+                    "requestId": fieldSchema("ID of the question or approval."),
+                    "kind": enumSchema("Whether the request is an approval or needs input.", ["approval", "input"]),
+                    "summary": fieldSchema("Summary of what the request asks the user to do."),
+                    "status": enumSchema("Present when delivery of a previous response could not be confirmed.", ["outcome_unknown"])
+                ], required: ["requestId", "kind", "summary"])
+            ]),
+            "freshness": enumSchema("Whether this page reflects current state or history is still being reconciled.", ["current", "reconciling"]),
+            "retryAfterSeconds": fieldSchema("Delay in seconds before calling codex_wait again, when returned.", type: "integer"),
+            "warning": enumSchema("cursor_expired means previously collected answer text must be discarded before reading this page.", ["cursor_expired"]),
+            "result": fieldSchema("One page of final answer text for a completed turn. Append pages in cursor order. Null means no text was returned on this page.", type: ["string", "null"]),
+            "resultAvailable": fieldSchema("Whether final answer text is available for the completed turn.", type: "boolean"),
+            "resultWarning": enumSchema("Reason the result or its history could not be read.", ["history_unavailable", "result_too_large"]),
+            "pendingRequestWarning": enumSchema("Some questions are deferred because the pending request capacity was reached.", ["question_capacity_reached"]),
+            "failureMessage": fieldSchema("Error reported for a failed turn, when available."),
+            "nextAction": objectSchema([
+                "tool": enumSchema("Tool to call for the next question or approval.", ["codex_respond"]),
+                "arguments": objectSchema([
+                    "taskId": fieldSchema("Task that owns the request."),
+                    "requestId": fieldSchema("Request to present to the user.")
+                ], required: ["taskId", "requestId"])
+            ], required: ["tool", "arguments"]),
+            "formRequired": fieldSchema("Instructions to show the user when the next request requires a capability or handoff the client cannot provide.")
+        ], required: ["taskId", "turnId", "status", "events", "nextCursor", "hasMore", "pendingRequests", "freshness"])
+    )
+
+    static let respondDeclaration = Declaration(
+        description: "Open a pending question or approval in this client's MCP form. Submit the answer through the form. Pass any returned cursor to codex_wait.",
+        required: [.taskID, .requestID],
+        optional: [.locale],
+        outputSchema: resultSchema([
+            "status": enumSchema("Whether the response was submitted or the user dismissed a non-blocking question. Use codex_wait to confirm the outcome.", ["submitted", "dismissed"]),
+            "requestId": fieldSchema("ID of the question or approval."),
+            "taskId": fieldSchema("Task ID when the response is sent as a task message."),
+            "turnId": fieldSchema("Turn that received the response when it was sent as a task message."),
+            "cursor": fieldSchema("Pass as after to codex_wait with the returned taskId and turnId. When absent, continue with the previous codex_wait nextCursor.")
+        ], required: ["status", "requestId"])
+    )
+
+    static let interruptDeclaration = Declaration(
+        description: "Request interruption of one specific turn. Check codex_wait for the confirmed outcome.",
+        required: [.taskID, .turnID],
+        optional: [],
+        outputSchema: resultSchema([
+            "status": enumSchema(
+                "interrupt_requested means the request was sent. Otherwise this is the turn's confirmed terminal status.",
+                ["interrupt_requested"] + BridgeTurnStatus.allCases.filter(\.isTerminal).map(\.rawValue)
+            ),
+            "turnId": fieldSchema("ID of the target turn when the interruption request was sent.")
+        ], required: ["status"])
+    )
+
+    static let listDeclaration = Declaration(
+        description: "Find tasks created with the current Bridge token, optionally filtering by workspace and latest turn status.",
+        required: [],
+        optional: [.workspace, .status, .cursor],
+        outputSchema: resultSchema([
+            "tasks": fieldSchema("One page of tasks from the current Bridge token.", type: "array", keywords: [
+                "items": objectSchema([
+                    "taskId": fieldSchema("ID of the task."),
+                    "workspace": fieldSchema("Absolute path to the task's workspace on the Mac running CodexBar."),
+                    "title": fieldSchema("Title recorded for the task."),
+                    "turnId": fieldSchema("Latest turn ID, or null before a turn is known.", type: ["string", "null"]),
+                    "status": enumSchema("Status of the latest turn.", BridgeTurnStatus.allCases.map(\.rawValue)),
+                    "updatedAt": fieldSchema("Last update time in Unix seconds.", type: "number")
+                ], required: ["taskId", "workspace", "title", "turnId", "status", "updatedAt"])
+            ]),
+            "nextCursor": fieldSchema("Pass as cursor to codex_list with the same token and filters. Null marks the last page.", type: ["string", "null"])
+        ], required: ["tasks", "nextCursor"])
+    )
+
+    // MARK: - JSON Schema 构造
+
+    static func resultSchema(_ successProperties: [String: BridgeJSON], required: [String]) -> BridgeJSON {
+        var properties = successProperties
+        properties["error"] = fieldSchema("Bridge error code when the tool call fails.")
+        properties["message"] = fieldSchema("Details about the error.")
+        return objectSchema(properties, keywords: [
+            "anyOf": [
+                ["required": .array(required.map(BridgeJSON.string))],
+                ["required": ["error", "message"]]
+            ]
+        ])
+    }
+
+    static func fieldSchema(_ description: String, type: BridgeJSON = "string", keywords: [String: BridgeJSON] = [:]) -> BridgeJSON {
+        var schema = keywords
+        schema["type"] = type
+        schema["description"] = .string(description)
+        return .object(schema)
+    }
+
+    static func enumSchema(_ description: String, _ values: [String]) -> BridgeJSON {
+        fieldSchema(description, keywords: ["enum": .array(values.map(BridgeJSON.string))])
+    }
+
+    static func objectSchema(_ properties: [String: BridgeJSON], required: [String]? = nil, keywords: [String: BridgeJSON] = [:]) -> BridgeJSON {
+        var schema = keywords
+        schema["type"] = "object"
+        schema["properties"] = .object(properties)
+        schema["required"] = required.map { .array($0.map(BridgeJSON.string)) }
+        return .object(schema)
+    }
+}
+
+// MARK: - 输入参数
+
+private nonisolated extension BridgeTool {
+    enum Field: String, Sendable {
         case taskID = "taskId"
         case turnID = "turnId"
         case requestID = "requestId"
@@ -148,18 +299,16 @@ nonisolated enum BridgeTool: String, CaseIterable {
         func schema(for tool: BridgeTool) -> BridgeJSON {
             let description = description(for: tool)
             if self == .interactive {
-                return ["type": "boolean", "description": .string(description), "default": .bool(false)]
+                return BridgeTool.fieldSchema(description, type: "boolean", keywords: ["default": .bool(false)])
             }
             if self == .timeoutSeconds {
-                return [
-                    "type": "integer",
-                    "description": .string(description),
+                return BridgeTool.fieldSchema(description, type: "integer", keywords: [
                     "minimum": .integer(Self.waitRange.lowerBound),
                     "maximum": .integer(Self.waitRange.upperBound),
                     "default": .integer(Self.waitRange.upperBound)
-                ]
+                ])
             }
-            return ["type": "string", "description": .string("\(description) Use 1 to \(maxBytes) UTF-8 bytes."), "minLength": .integer(1)]
+            return BridgeTool.fieldSchema("\(description) Use 1 to \(maxBytes) UTF-8 bytes.", keywords: ["minLength": .integer(1)])
         }
     }
 }

@@ -20,12 +20,6 @@ final class KeepAliveController: ObservableObject {
     @Published private(set) var hasBattery = true
     /// 带滞回的低电量阻断状态, 随供电方式和电量恢复而解除
     @Published private(set) var isLowBatteryActive = false
-    /// 汇总防睡眠可用性, 阈值开关和电池状态, 供设置面板统一判断低电量选项是否可用
-    @Published private(set) var isLowBatteryProtectionEnabled = false
-    /// 防睡眠可用且已设置时长上限时为 true
-    /// 只在可用性变化时发布, 避免单纯调整时长触发通知面板重算高度
-    @Published private(set) var isMaximumDurationEnabled = false
-
     /// 由 sleepBlockReason 派生, 表示当前优先处理的阻断原因是否为低电量
     @Published private(set) var isLowBatteryBlocking = false
     /// 从 sleepBlockReason 派生子面板入口是否可用, 与防睡眠阻断规则保持一致
@@ -59,6 +53,14 @@ final class KeepAliveController: ObservableObject {
     /// 时长上限的状态转发给 UI, 使调用方不必知道 limiter 的存在
     var maximumDuration: MaximumDuration {
         durationLimiter.duration
+    }
+
+    var isLowBatteryProtectionEnabled: Bool {
+        isEnabled && hasBattery && lowBatteryThreshold != .off
+    }
+
+    var isMaximumDurationEnabled: Bool {
+        isEnabled && maximumDuration != .unlimited
     }
 
     var hasReachedMaximumDuration: Bool {
@@ -287,8 +289,6 @@ final class KeepAliveController: ObservableObject {
 
     func setMaximumDuration(_ duration: MaximumDuration) {
         durationLimiter.setDuration(duration)
-        // limiter 只在本轮累计过时长时回调, 因此必须在这里更新派生值, 不能等待 reconcileSleepState
-        publishNotificationDependencies()
     }
 
     /// 开关关闭时, 等待任务不计入活动任务数, 沿用 noTasks 判定
@@ -352,9 +352,6 @@ final class KeepAliveController: ObservableObject {
         if reading != .unreadable {
             assign(reading.hasBattery, to: \.hasBattery)
         }
-        // 电池状态可能单独变化, 不能等到低电量阻断状态变化后才刷新派生值
-        publishNotificationDependencies()
-
         // 保护关闭后立即清除状态, 不受电量读数是否有效影响
         guard let threshold = lowBatteryThreshold.percent else {
             assign(false, to: \.isLowBatteryActive)
@@ -715,21 +712,6 @@ final class KeepAliveController: ObservableObject {
     private func publishDerivedState(blockReason: SleepBlockReason?) {
         assign(blockReason == .lowBattery, to: \.isLowBatteryBlocking)
         assign(Self.allowsOptions(blockReason), to: \.canShowOptions)
-        publishNotificationDependencies()
-    }
-
-    /// 通知选项是否可用取决于用户开关, 电量和时长上限
-    /// 用户改设置或电池状态变化时, 都在这里重新判断哪些通知选项可用
-    private func publishNotificationDependencies() {
-        let isKeepAliveUsable = isEnabled
-        assign(
-            isKeepAliveUsable && hasBattery && lowBatteryThreshold != .off,
-            to: \.isLowBatteryProtectionEnabled
-        )
-        assign(
-            isKeepAliveUsable && maximumDuration != .unlimited,
-            to: \.isMaximumDurationEnabled
-        )
     }
 
     /// 缺少必要依赖时隐藏设置入口

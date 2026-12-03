@@ -93,7 +93,7 @@ struct BridgePermissionsTests {
         #expect(config["permissions.codexbar-bridge"]["filesystem"][extra] == "write")
         #expect(config["permissions.codexbar-bridge"]["filesystem"][CodexPaths.canonicalPath(bridge.path)] == "none")
         #expect(config["permissions.codexbar-bridge"]["network"]["enabled"] == .bool(false))
-        let result = try fixture.call("thread/start", .object(options))
+        let result = try fixture.call("thread/start", options)
         try permissions.validate(result, workspace: workspace)
         var mismatch = permissions
         mismatch.writableRoots = []
@@ -106,13 +106,13 @@ struct BridgePermissionsTests {
         let full = try permissions.threadOptions(workspace: workspace, protectedDirectories: [CodexPaths.canonicalPath(bridge.path)])
         #expect(full["sandbox"] == "danger-full-access" && full["config"] == nil)
         #expect(permissions.effectiveNetwork == .allow)
-        try permissions.validate(fixture.call("thread/start", .object(full)), workspace: workspace)
+        try permissions.validate(fixture.call("thread/start", full), workspace: workspace)
         permissions.sandbox = .readOnly
         #expect(permissions.effectiveNetwork == .deny)
         permissions.network = .allow
         let reader = try permissions.threadOptions(workspace: workspace, protectedDirectories: [CodexPaths.canonicalPath(bridge.path)])
         #expect(reader["config"]?["permissions.codexbar-bridge"]["filesystem"][extra] == .null)
-        try permissions.validate(fixture.call("thread/start", .object(reader)), workspace: workspace)
+        try permissions.validate(fixture.call("thread/start", reader), workspace: workspace)
     }
 
     @Test(.tags(.integration)) func reorderingWritableRootsKeepsActiveTurnAndPendingApprovals() async throws {

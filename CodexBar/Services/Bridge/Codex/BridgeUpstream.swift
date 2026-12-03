@@ -44,7 +44,7 @@ nonisolated struct BridgeFormCapabilities: OptionSet, Hashable, Sendable {
 }
 
 nonisolated protocol BridgeUpstream: AnyObject {
-    func call(_ method: String, _ params: BridgeJSON) throws -> BridgeJSON
+    func call(_ method: String, _ params: [String: BridgeJSON]) throws -> BridgeJSON
     func pollEvent() throws -> BridgeJSON?
     func answer(_ method: BridgeRPCRequest.Method, id: BridgeJSON, result: BridgeJSON) throws
     func reject(_ method: String, id: BridgeJSON) throws
@@ -53,7 +53,8 @@ nonisolated protocol BridgeUpstream: AnyObject {
 }
 
 final nonisolated class BridgeControlConnection: BridgeUpstream {
-    static let connectionName = "bridge"
+    private static let connectionName = "bridge"
+    private static let logPolicy = AppServerLogPolicy.bridge
     static let maximumMessageSize = 8 * 1024 * 1024
     private let session: AppServerSession
 
@@ -63,13 +64,15 @@ final nonisolated class BridgeControlConnection: BridgeUpstream {
         } else {
             [:]
         }
-        session = try AppServerSession(socketURL: socket, retainsNotifications: purpose != .history, logStorage: logs, connectionName: Self.connectionName, maximumMessageSize: Self.maximumMessageSize)
+        session = try AppServerSession(
+            socketURL: socket, retainsNotifications: purpose != .history, maximumQueuedNotificationBytes: Self.maximumMessageSize,
+            logStorage: logs, connectionName: Self.connectionName, logPolicy: Self.logPolicy, maximumMessageSize: Self.maximumMessageSize
+        )
         try session.initialize(clientName: "codexbar_bridge", minimumVersion: CodexVersionReader.minimumAppServerVersion, extensions: extensions)
     }
 
-    func call(_ method: String, _ params: BridgeJSON) throws -> BridgeJSON {
-        let object = try params.fields?.mapValues { try $0.rpcParameter() }
-            ?? (JSONSerialization.jsonObject(with: params.data()) as? [String: Any] ?? [:])
+    func call(_ method: String, _ params: [String: BridgeJSON]) throws -> BridgeJSON {
+        let object = try params.mapValues { try $0.rpcParameter() }
         return try session.request(method, params: object)
     }
 
@@ -79,12 +82,20 @@ final nonisolated class BridgeControlConnection: BridgeUpstream {
     }
 
     func answer(_ method: BridgeRPCRequest.Method, id: BridgeJSON, result: BridgeJSON) throws {
-        try session.sendResponse(["id": id, "result": result], method: method.rawValue)
+        try sendResponse(["id": id, "result": result], method: method.rawValue)
     }
 
     func reject(_ method: String, id: BridgeJSON) throws {
         let response: BridgeJSON = ["id": id, "error": ["code": .integer(-32601), "message": "Unsupported Bridge request"]]
-        try session.sendResponse(response, method: method)
+        try sendResponse(response, method: method)
+    }
+
+    private func sendResponse(_ response: BridgeJSON, method: String) throws {
+        let payload = try response.data()
+        try session.sendMessage(
+            payload, method: method,
+            logText: Self.logPolicy.payload(payload, method: method, elicitation: BridgeLogPayload.elicitationResponse(response))
+        )
     }
 
     func close(waitForPeer: Bool = true) {

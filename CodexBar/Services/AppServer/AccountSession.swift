@@ -22,6 +22,7 @@ nonisolated enum AccountChange: Sendable {
 final nonisolated class AccountSession {
     private let transport: AppServerSession
     private let timeout: TimeInterval
+    private let pendingChanges: PendingChanges
     private var unsupportedMethods: Set<String> = []
 
     var isOpen: Bool {
@@ -29,7 +30,12 @@ final nonisolated class AccountSession {
     }
 
     init(socketURL: URL, timeout: TimeInterval = 20, logStorage: AppServerLogStore?) throws {
-        transport = try AppServerSession(socketURL: socketURL, retainsNotifications: false, logStorage: logStorage, connectionName: "account")
+        let pendingChanges = PendingChanges()
+        transport = try AppServerSession(
+            socketURL: socketURL, retainsNotifications: false, observeNotification: pendingChanges.record,
+            logStorage: logStorage, connectionName: "account"
+        )
+        self.pendingChanges = pendingChanges
         self.timeout = timeout
     }
 
@@ -43,19 +49,22 @@ final nonisolated class AccountSession {
 
     /// 与请求共用所属 actor, 空闲读取不会与响应读取并发
     func pollChanges() throws -> AccountChange? {
+        defer { pendingChanges.value = nil }
         let deadline = ContinuousClock.now.advanced(by: .milliseconds(50))
         for _ in 0 ..< 32 {
             guard ContinuousClock.now < deadline, try transport.nextEvent() != nil else { break }
         }
-        return transport.takeAccountChange()
+        return pendingChanges.value
     }
 
     func close() {
         transport.close()
+        pendingChanges.value = nil
     }
 
     func closeImmediately() {
         transport.closeImmediately()
+        pendingChanges.value = nil
     }
 
     func perform<Response>(_ request: AppServerRequest<Response>) throws -> Response {
@@ -81,6 +90,16 @@ final nonisolated class AccountSession {
                 unsupportedMethods.insert(request.method)
             }
             throw error
+        }
+    }
+
+    private final class PendingChanges {
+        var value: AccountChange?
+
+        func record(_ method: String) {
+            if let change = AccountChange(method: method) {
+                value = change.merging(value)
+            }
         }
     }
 }

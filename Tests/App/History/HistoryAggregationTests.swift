@@ -51,9 +51,9 @@ struct HistoryAggregationTests {
         var second = first
         second.projectCounts = Dictionary(uniqueKeysWithValues: first.projectCounts.sorted { $0.key > $1.key })
         let local = try StorageJSON.stableEncoder.encode(first)
-        let synced = try StorageJSON.stableEncoder.encode(first.syncedAggregate)
+        let synced = try StorageJSON.stableEncoder.encode(record(first))
         #expect(try local == StorageJSON.stableEncoder.encode(second))
-        #expect(try synced == StorageJSON.stableEncoder.encode(second.syncedAggregate))
+        #expect(try synced == StorageJSON.stableEncoder.encode(record(second)))
         for data in [local, synced] {
             let text = try #require(String(bytes: data, encoding: .utf8))
             #expect(text.contains("/projects/a"))
@@ -61,7 +61,7 @@ struct HistoryAggregationTests {
             #expect(!text.contains(#"\/"#))
         }
         #expect(try StorageJSON.decoder.decode(ActivityDataAggregate.self, from: local) == first)
-        #expect(try StorageJSON.decoder.decode(SyncedActivityData.self, from: synced) == first.syncedAggregate)
+        #expect(try StorageJSON.decoder.decode(ActivityDataSyncRecord.self, from: synced).activityData == first.syncedAggregate)
         let syncedFields = try #require(JSONSerialization.jsonObject(with: synced) as? [String: Any])
         #expect(syncedFields["position"] == nil)
     }
@@ -119,10 +119,10 @@ struct HistoryAggregationTests {
         #expect(aggregate.turnAbortedCount == nil)
         #expect(aggregate.turnCompletedCount == 0)
         let local = try JSONDecoder().decode(ActivityDataAggregate.self, from: StorageJSON.stableEncoder.encode(aggregate))
-        let synced = try JSONDecoder().decode(SyncedActivityData.self, from: StorageJSON.stableEncoder.encode(aggregate.syncedAggregate))
+        let synced = try StorageJSON.decoder.decode(ActivityDataSyncRecord.self, from: StorageJSON.stableEncoder.encode(record(aggregate)))
         #expect(local == aggregate)
-        #expect(synced.turnAbortedCount == nil)
-        #expect(synced.turnCompletedCount == 0)
+        #expect(synced.activityData.counts.turnAbortedCount == nil)
+        #expect(synced.activityData.counts.turnCompletedCount == 0)
     }
 
     @Test func completionEventsCannotStandInForUniqueTurnCounts() throws {
@@ -130,9 +130,9 @@ struct HistoryAggregationTests {
         aggregate.normalizeIdentifierStorage(retainsIdentifiers: false)
         #expect(aggregate.turnCount == nil)
         #expect(aggregate.metrics.turnCount == nil)
-        let synced = try JSONDecoder().decode(SyncedActivityData.self, from: StorageJSON.stableEncoder.encode(aggregate.syncedAggregate))
-        #expect(synced.turnCount == nil)
-        #expect(synced.metrics.turnCount == nil)
+        let synced = try StorageJSON.decoder.decode(ActivityDataSyncRecord.self, from: StorageJSON.stableEncoder.encode(record(aggregate)))
+        #expect(synced.activityData.counts.turnCount == nil)
+        #expect(synced.activityData.metrics.turnCount == nil)
     }
 
     @Test func eventPairsAndIdentifiersAreCountedWithoutDoubleCounting() {
@@ -203,8 +203,9 @@ struct HistoryAggregationTests {
     @Test func syncExportContainsCountsWithoutRawTaskIdentifiers() throws {
         var accumulator = makeAccumulator()
         accumulator.record(TestFixtures.event())
-        let data = try StorageJSON.stableEncoder.encode(accumulator.finalized(identifierStorage: .retained).syncedAggregate)
-        let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let data = try StorageJSON.stableEncoder.encode(record(accumulator.finalized(identifierStorage: .retained)))
+        let envelope = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let object = try #require(envelope["activityData"] as? [String: Any])
         #expect(object["threadIDs"] == nil)
         #expect(object["sourceCheckpoint"] == nil)
         #expect(object["turnIDs"] == nil)
@@ -246,14 +247,14 @@ struct HistoryMergeTests {
         #expect(result.activityData.first?.turnCount == 4)
     }
 
-    private func record(_ aggregate: ActivityDataAggregate, device: String = "device") throws -> ActivityDataSyncRecord {
-        try ActivityDataSyncRecord(
-            deviceID: device, activityData: aggregate.syncedAggregate,
-            recordName: ActivityDataSyncRecord.recordName(deviceID: device, date: aggregate.date)
-        )
-    }
-
     private func snapshot(_ local: ActivityDataAggregate, _ remote: [ActivityDataSyncRecord]) -> HistorySnapshot {
         HistorySnapshot(localActivityDataAggregates: [local], syncedActivityDataRecords: remote, currentDeviceID: "device")
     }
+}
+
+private func record(_ aggregate: ActivityDataAggregate, device: String = "device") throws -> ActivityDataSyncRecord {
+    try ActivityDataSyncRecord(
+        deviceID: device, activityData: aggregate.syncedAggregate,
+        recordName: ActivityDataSyncRecord.recordName(deviceID: device, date: aggregate.date)
+    )
 }

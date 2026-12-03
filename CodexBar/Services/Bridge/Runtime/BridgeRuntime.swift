@@ -809,12 +809,12 @@ actor BridgeRuntime {
         return readEvent ? 0.005 : 0.05
     }
 
-    func call(_ method: String, _ params: BridgeJSON) throws -> BridgeJSON {
+    func call(_ method: String, _ params: [String: BridgeJSON]) throws -> BridgeJSON {
         try Task.checkCancellation()
-        return try exchange(method, params, route: route(for: params["threadId"].text))
+        return try exchange(method, params, route: route(for: params["threadId"]?.text))
     }
 
-    func exchange(_ method: String, _ params: BridgeJSON, route: BridgeFormCapabilities) throws -> BridgeJSON {
+    func exchange(_ method: String, _ params: [String: BridgeJSON], route: BridgeFormCapabilities) throws -> BridgeJSON {
         let connection = try open(route)
         do {
             return try AppServerRequestBudget.$finishesCurrentExchange.withValue(true) {

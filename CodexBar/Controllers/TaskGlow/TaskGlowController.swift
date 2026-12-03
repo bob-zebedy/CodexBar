@@ -17,7 +17,7 @@ final class TaskGlowController {
     private var scheduledExpiration: Date?
     private var hidePanelsTask: Task<Void, Never>?
     private var preview: TaskGlowPreviewPresentation?
-    private var playback: TaskGlowPlayback?
+    private var resumedPlayback: TaskGlowPlayback?
     private var isSystemSleeping = false
     private var isDisplaySleeping = false
     private var isSessionActive = true
@@ -65,12 +65,9 @@ final class TaskGlowController {
                 }
                 self.appearance = appearance
                 motionClock.setAnimationSpeed(appearance.animationSpeed)
-                if preview != nil {
-                    preview?.setAnimationSpeed(appearance.animationSpeed, now: Date())
-                    playback = preview?.playback
-                    if preview?.state == .running, let playback {
-                        motionClock.restart(at: playback.mediaStart)
-                    }
+                preview?.setAnimationSpeed(appearance.animationSpeed, now: Date())
+                if let preview, preview.state == .running {
+                    motionClock.restart(at: preview.playback.mediaStart)
                 }
                 refreshPresentation()
             }
@@ -135,7 +132,7 @@ final class TaskGlowController {
         presentation.refresh(now: now, terminalDuration: appearance.terminalDuration)
         presentation.suspend(now: now)
         let playback = makePlayback(now: now)
-        self.playback = playback
+        resumedPlayback = nil
         preview = TaskGlowPreviewPresentation(
             role: role, isColorPreview: request != .enabled,
             playback: playback, speed: appearance.animationSpeed
@@ -153,7 +150,7 @@ final class TaskGlowController {
         guard preview != nil else { return }
         preview = nil
         let playback = makePlayback(now: Date())
-        self.playback = playback
+        resumedPlayback = playback
         presentation.resume(now: playback.startsAt)
         motionClock.restart(at: playback.mediaStart)
         refreshPresentation()
@@ -161,7 +158,7 @@ final class TaskGlowController {
 
     private func cancelPreview() {
         preview = nil
-        playback = nil
+        resumedPlayback = nil
         presentation.resume(now: Date())
     }
 
@@ -259,7 +256,7 @@ final class TaskGlowController {
                 appearance: appearance,
                 terminalPresentation: preview == nil ? presentation.terminal : preview?.terminal,
                 repeatsMotion: preview == nil,
-                playback: playback
+                playback: preview?.playback ?? resumedPlayback
             )
             if !panel.isVisible {
                 panel.orderFrontRegardless()

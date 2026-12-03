@@ -237,6 +237,30 @@ struct HistoryDatabaseStoreTests {
         try await store.access { try $0.execute("INSERT INTO connection_probe VALUES (1)") }
     }
 
+    @Test func historySnapshotReadsCommittedAggregatesDuringReservedWrite() async throws {
+        let directory = try TestDirectory()
+        defer { await #expect(throws: Never.self) { try await directory.removeAfterClosingHistory() } }
+        let now = Date()
+        let date = HistoryStorage.dateKey(for: now)
+        let store = HistoryDatabaseStore.shared(in: directory.url)
+        let sync = SyncService(directoryURL: directory.url, isEnabled: { false })
+        let history = HistoryService(directoryURL: directory.url, syncService: sync)
+        try await ActivityDataRecorder(directoryURL: directory.url).record(event: Self.event(at: now))
+        try await store.access { database in
+            _ = try database.aggregateActivityData(date: date)
+            try database.execute("PRAGMA busy_timeout = 0")
+        }
+        let external = try HistoryDatabase(directoryURL: directory.url)
+        try external.execute("BEGIN IMMEDIATE")
+        defer { try? external.execute("ROLLBACK") }
+        try external.execute("DELETE FROM aggregates")
+
+        let snapshot = await history.loadSnapshot()
+        #expect(snapshot.isActivityDataComplete)
+        #expect(snapshot.activityData.map(\.startDate) == [date])
+        #expect(snapshot.activityData.first?.turnCount == 1)
+    }
+
     private static func event(at date: Date) -> ActivityDataRecord {
         ActivityDataRecord(
             timestamp: date, name: ActivityDataEventKind.turnStarted.rawValue, origin: .main,

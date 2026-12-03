@@ -468,7 +468,7 @@ extension SyncRecoveryTests {
         #expect(reduced.tokenUsageByDate?[date] == SyncTestFixtures.counts(950))
         #expect(await database.activityDataRecords().count == 2)
         let saved = try #require(try await database.records(for: [activityDataID], desiredKeys: nil)[activityDataID]?.get())
-        #expect(try ActivityDataRecordCodec.remoteDailyRecord(from: saved)?.activityData.turnCount == 1)
+        #expect(try ActivityDataRecordCodec.remoteDailyRecord(from: saved)?.activityData.counts.turnCount == 1)
     }
 
     @Test func dailyTokenUsageReplaceOneDeviceDateIncludingDecreasesAndZero() async throws {

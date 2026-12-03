@@ -476,9 +476,9 @@ private final nonisolated class Connection: BridgeUpstream, @unchecked Sendable 
         self.backend = backend
     }
 
-    func call(_ method: String, _ params: BridgeJSON) throws -> BridgeJSON {
+    func call(_ method: String, _ params: [String: BridgeJSON]) throws -> BridgeJSON {
         if method == "turn/start" {
-            starts.withLock { $0.append(params["threadId"]) }
+            starts.withLock { $0.append(params["threadId"] ?? .null) }
         }
         return try backend.call(method, params)
     }

@@ -10,7 +10,6 @@ nonisolated struct ActivityUpdate {
         case lifecycleChanged
     }
 
-    let readerID: UUID
     let revision: UInt64
     let phase: Phase
     let graph: ActivityTaskGraph
@@ -33,7 +32,6 @@ actor AppServerActivityReader {
     private static let ignoredThreadSources: Set<String> = ["thread_title"]
 
     private var taskGraph = ActivityTaskGraph()
-    private let readerID = UUID()
     private var revision: UInt64 = 0
     private var latestUpdate: ActivityUpdate?
     private var isReconciliationComplete = false
@@ -325,7 +323,7 @@ actor AppServerActivityReader {
             throw CancellationError()
         } catch {
             if writerRetryAfter == .distantPast {
-                logStorage?.recordFailure(method: "activity/storage", message: error.localizedDescription, connection: "activity")
+                logStorage?.recordFailure(method: "activity/storage", message: error.localizedDescription, connection: .init("activity"))
             }
             writerRetryAfter = Date().addingTimeInterval(1)
         }
@@ -334,7 +332,7 @@ actor AppServerActivityReader {
     private func recover(from error: Error, generation current: Int, recordsFailure: Bool) async {
         guard generation == current, isRunning else { return }
         if recordsFailure {
-            logStorage?.recordFailure(method: "activity/connection", message: error.localizedDescription, connection: "activity")
+            logStorage?.recordFailure(method: "activity/connection", message: error.localizedDescription, connection: .init("activity"))
         }
         // 后续协议错误不能丢掉前面已取得的有效结果, 存储失败时保留队列供下一轮重试
         try? await publishPendingUpdates(generation: current)
@@ -884,7 +882,7 @@ actor AppServerActivityReader {
                 } else {
                     error.localizedDescription
                 }
-                logStorage.recordFailure(method: "activity/backfill", message: message, connection: "activity/backfill")
+                logStorage.recordFailure(method: "activity/backfill", message: message, connection: .init("activity/backfill"))
             }
         }
     }
@@ -1187,7 +1185,7 @@ actor AppServerActivityReader {
         } catch {
             guard generation == current, isRunning else { return }
             if tokenUsageRetryAfter == .distantPast {
-                logStorage?.recordFailure(method: "activity/storage", message: error.localizedDescription, connection: "activity")
+                logStorage?.recordFailure(method: "activity/storage", message: error.localizedDescription, connection: .init("activity"))
             }
             tokenUsageRetryAfter = Date().addingTimeInterval(1)
         }
@@ -1235,7 +1233,6 @@ actor AppServerActivityReader {
         taskGraph.backfilledTasks.removeAll(keepingCapacity: true)
         revision &+= 1
         let update = ActivityUpdate(
-            readerID: readerID,
             revision: revision,
             phase: phase,
             graph: taskGraph,
@@ -1291,7 +1288,7 @@ actor AppServerActivityReader {
         stateChanged = true
         reducer.invalidateThread(id)
         if firstFailure {
-            logStorage?.recordFailure(method: method, message: "Invalid payload for thread \(id)", connection: "activity")
+            logStorage?.recordFailure(method: method, message: "Invalid payload for thread \(id)", connection: .init("activity"))
         }
     }
 
@@ -1311,7 +1308,7 @@ actor AppServerActivityReader {
 
     private func recordStorageFailure(_ error: Error) {
         if storageRetryAfter == .distantPast {
-            logStorage?.recordFailure(method: "activity/storage", message: error.localizedDescription, connection: "activity")
+            logStorage?.recordFailure(method: "activity/storage", message: error.localizedDescription, connection: .init("activity"))
         }
         storageRetryAfter = Date().addingTimeInterval(1)
     }

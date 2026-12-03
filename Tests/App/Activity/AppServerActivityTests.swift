@@ -93,7 +93,6 @@ struct AppServerActivityTests {
         {"threadId":"main","turnId":"turn","itemId":"command"}
         """, id: 1), now: now)
         reducer.applyTokenUsage(TokenUsageThreadSnapshot(threadID: "main", position: 1, turns: ["turn": TestFixtures.tokenUsage(10)]))
-        let tokens = reducer.tokenUsageTurns
         let later = now.addingTimeInterval(30)
         let events = try reducer.consume(message(method, params: """
         {"threadId":"main","turnId":"turn","itemId":"item","delta":"Test response"}
@@ -103,7 +102,7 @@ struct AppServerActivityTests {
         #expect(state.isWaitingApproval == true)
         #expect(state.approvalChangedAt == now)
         #expect(events.isEmpty)
-        #expect(reducer.tokenUsageTurns == tokens)
+        #expect(reducer.pendingTokenUsageByTurn.isEmpty)
         #expect(state.tokenUsage?.totalTokens == 10)
     }
 
@@ -122,7 +121,7 @@ struct AppServerActivityTests {
         #expect(AppServerActivityProtocol.kind(for: method).category == .ignored)
         #expect(state.lastProgressAt == now)
         #expect(events.isEmpty)
-        #expect(reducer.tokenUsageTurns.isEmpty)
+        #expect(state.tokenUsage == nil && reducer.pendingTokenUsageByTurn.isEmpty)
     }
 
     @Test(arguments: ["agentMessage", "reasoning", "userMessage", "plan", "subAgentActivity"])
@@ -647,7 +646,7 @@ extension AppServerActivityTests {
         let completed = ActivityTurn(id: "turn", status: .completed, completedAt: now)
         _ = try reducer.reconcile(thread: thread(), turns: [completed], now: now)
         reducer.maintain(loadedThreads: [], now: now.addingTimeInterval(2 * 86400))
-        #expect(reducer.tokenUsageTurns.isEmpty)
+        #expect(reducer.states.isEmpty && reducer.pendingTokenUsageByTurn.isEmpty)
     }
 }
 

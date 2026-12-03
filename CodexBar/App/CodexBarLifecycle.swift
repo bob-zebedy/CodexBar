@@ -22,6 +22,10 @@ final class CodexBarLifecycle: NSObject, NSApplicationDelegate {
         activityMonitor: activityMonitor
     )
     let syncSettings = SyncSettings()
+    private lazy var syncScheduler = SyncScheduler(viewModel: historyViewModel) { [syncSettings] in
+        syncSettings.activation()
+    }
+
     let globalHotKeySettings = GlobalHotKeySettings()
     let menuBarIndicatorSettings = MenuBarIndicatorSettings()
     let appearanceSettings = AppearanceSettings()
@@ -34,6 +38,7 @@ final class CodexBarLifecycle: NSObject, NSApplicationDelegate {
 
     private var statusItemController: StatusItemController?
     private var appearanceObserver: AnyCancellable?
+    private var historyObservers = Set<AnyCancellable>()
     private var appearanceTransition: AppearanceTransition?
     private var taskGlowController: TaskGlowController?
     private var notificationService: NotificationService?
@@ -48,26 +53,8 @@ final class CodexBarLifecycle: NSObject, NSApplicationDelegate {
         AppProcessDiagnostics.install()
         Task { await BridgeHost.shared.restoreAtLaunch() }
         configureAppearance()
-        let controller = StatusItemController(
-            viewModel: viewModel,
-            historyViewModel: historyViewModel,
-            tuiNotificationSettings: tuiNotificationSettings,
-            activityMonitor: activityMonitor,
-            syncSettings: syncSettings,
-            globalHotKeySettings: globalHotKeySettings,
-            desktopLaunchSettings: desktopLaunchSettings,
-            menuBarIndicatorSettings: menuBarIndicatorSettings,
-            appearanceSettings: appearanceSettings,
-            mainPanelSettings: mainPanelSettings,
-            serviceStatusMonitor: serviceStatusMonitor,
-            taskGlowSettings: taskGlowSettings,
-            notificationSettings: notificationSettings,
-            autoResetSettings: autoResetSettings,
-            keepAliveController: keepAliveController,
-            appUpdater: appUpdater
-        )
-        controller.install()
-        statusItemController = controller
+        let controller = installStatusItem()
+        observeHistoryMaintenance()
 
         let notificationService = NotificationService(
             settings: notificationSettings,
@@ -130,6 +117,61 @@ final class CodexBarLifecycle: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func installStatusItem() -> StatusItemController {
+        let controller = StatusItemController(
+            viewModel: viewModel,
+            historyViewModel: historyViewModel,
+            tuiNotificationSettings: tuiNotificationSettings,
+            activityMonitor: activityMonitor,
+            syncSettings: syncSettings,
+            globalHotKeySettings: globalHotKeySettings,
+            desktopLaunchSettings: desktopLaunchSettings,
+            menuBarIndicatorSettings: menuBarIndicatorSettings,
+            appearanceSettings: appearanceSettings,
+            mainPanelSettings: mainPanelSettings,
+            serviceStatusMonitor: serviceStatusMonitor,
+            taskGlowSettings: taskGlowSettings,
+            notificationSettings: notificationSettings,
+            autoResetSettings: autoResetSettings,
+            keepAliveController: keepAliveController,
+            appUpdater: appUpdater,
+            onSyncChanged: { [weak self] _ in
+                self?.syncScheduler.requestSync(trigger: .settings)
+            },
+            onRebuildHistoryData: { [weak self] dateKeys, completion in
+                guard let self else {
+                    completion(.failure(CancellationError()))
+                    return
+                }
+                syncScheduler.requestRebuild(for: dateKeys, completion: completion)
+            }
+        )
+        controller.install()
+        statusItemController = controller
+        return controller
+    }
+
+    private func observeHistoryMaintenance() {
+        viewModel.$autoRefreshCountdownStartedAt
+            .compactMap(\.self)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                syncSettings.refreshAvailabilityIfNeeded()
+                syncScheduler.requestMaintenance(trigger: viewModel.lastRefreshTrigger)
+            }
+            .store(in: &historyObservers)
+
+        syncSettings.$syncAvailability
+            .removeDuplicates()
+            // 同步调度会回读设置, 等可用性提交后再处理恢复
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] availability in
+                guard let self, availability == syncSettings.syncAvailability else { return }
+                syncScheduler.requestSync(trigger: .settings)
+            }
+            .store(in: &historyObservers)
+    }
+
     private func configureAppearance() {
         NSApplication.shared.appearance = appearanceSettings.theme.appearance
         appearanceTransition = AppearanceTransition { [weak self] in
@@ -161,6 +203,8 @@ final class CodexBarLifecycle: NSObject, NSApplicationDelegate {
         terminationPreparationTask = nil
         AppProcessDiagnostics.recordCleanExit()
         statusItemController?.uninstall()
+        historyObservers.removeAll()
+        syncScheduler.cancel()
         autoResetController?.stop()
         keepAliveController.stop()
         taskGlowController?.stop()

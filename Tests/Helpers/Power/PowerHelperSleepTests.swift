@@ -91,6 +91,32 @@ struct PowerHelperSleepTests {
         #expect(fixture.system.values.withLock { $0.ownershipAtWrite } == [.owned, .restoring])
     }
 
+    @Test func reconnectKeepsTheLeaseAndOnlyTheLastReleaseRestoresSleep() async throws {
+        let fixture = try PowerHelperFixture(disabled: false)
+        #expect(await fixture.request(true, generation: 1).sleepDisabled)
+
+        fixture.connection.invalidationHandler?()
+        let connection = TestConnection()
+        try #require(fixture.runtime.listener(NSXPCListener.anonymous(), shouldAcceptNewConnection: connection))
+        let session = try #require(connection.exportedObject as? any CodexBarPowerHelperProtocol)
+        let other = UUID().uuidString
+        func request(_ requested: Bool, clientID: String, generation: UInt64) async -> Bool {
+            await withCheckedContinuation { continuation in
+                session.setSleepPreventionRequested(requested, clientSessionID: clientID, generation: generation) { code, _, disabled in
+                    #expect(code == 0)
+                    continuation.resume(returning: disabled)
+                }
+            }
+        }
+
+        #expect(await request(true, clientID: fixture.clientID, generation: 1))
+        fixture.connection.invalidationHandler?()
+        #expect(await request(true, clientID: other, generation: 1))
+        #expect(await request(false, clientID: fixture.clientID, generation: 2))
+        #expect(await !request(false, clientID: other, generation: 2))
+        #expect(fixture.system.values.withLock { $0.writes } == [true, false])
+    }
+
     @Test func externalSleepSettingIsNeitherClaimedNorRestored() async throws {
         let fixture = try PowerHelperFixture(disabled: true)
         let acquired = await fixture.request(true, generation: 1)
