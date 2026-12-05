@@ -6742,13 +6742,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Automatically use banked resets that are about to expire"
+            "value" : "Automatically try to use expiring banked resets. At least one covered limit must have less than 80% remaining"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "自动使用即将过期的留存重置"
+            "value" : "自动尝试使用即将过期的留存重置。其覆盖的额度中，至少一项剩余低于 80% 才能使用"
           }
         }
       }
