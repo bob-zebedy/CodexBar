@@ -35,10 +35,9 @@ struct AppSettingsView: View {
     @State private var themeAnchorProvider = ScreenFrameProvider()
     @State private var rebuildableDates = [String]()
     @State private var selectedRebuildRange: RebuildDateRange?
-    @State private var isShowingRebuildConfirmation = false
     @State private var isRebuildingHistoryData = false
     @State private var rebuildResult: RebuildResult?
-    @State private var powerHelperFeatureConfirmation: PowerHelperFeatureConfirmation?
+    @State private var confirmation = DestructiveConfirmationPresenter()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -100,8 +99,7 @@ struct AppSettingsView: View {
         .onReceive(NotificationCenter.default.publisher(for: .settingsWindowDidOpen)) { _ in
             loginItemSettings.refresh()
             selectedRebuildRange = nil
-            isShowingRebuildConfirmation = false
-            powerHelperFeatureConfirmation = nil
+            confirmation.dismiss()
             rebuildResult = nil
         }
         .onChange(of: selectedTab) { _, _ in
@@ -128,17 +126,7 @@ struct AppSettingsView: View {
 
             onContentHeightChanged(pageHeight + Metrics.windowChromeHeight)
         }
-        .alert(
-            LocalizedStringResource("history.rebuild.confirmation.title", defaultValue: "\(selectedRebuildDateKeys.count, specifier: "%lld")"),
-            isPresented: $isShowingRebuildConfirmation
-        ) {
-            Button("common.action.cancel", role: .cancel) {}
-            Button("history.rebuild.action", role: .destructive) {
-                rebuildHistoryData()
-            }
-        } message: {
-            Text(LocalizedStringResource("history.rebuild.confirmation.message", defaultValue: "\(selectedRebuildRange?.displayText ?? "")"))
-        }
+        .destructiveConfirmation(confirmation)
         .alert(
             rebuildResult?.title ?? LocalizedStringResource("history.rebuild.result.completed"),
             isPresented: Binding(
@@ -154,28 +142,6 @@ struct AppSettingsView: View {
             Button("common.action.close", role: .cancel) {}
         } message: { result in
             Text(verbatim: result.message)
-        }
-        .alert(
-            powerHelperFeatureConfirmation?.title ?? Text(verbatim: ""),
-            isPresented: Binding(
-                get: { powerHelperFeatureConfirmation != nil },
-                set: {
-                    if !$0 {
-                        powerHelperFeatureConfirmation = nil
-                    }
-                }
-            ),
-            presenting: powerHelperFeatureConfirmation
-        ) { feature in
-            Button("common.action.enable", role: .destructive) {
-                switch feature {
-                case .autoReset: autoResetSettings.setEnabled(true)
-                case .keepAlive: keepAliveController.setEnabled(true)
-                }
-            }
-            Button("common.action.cancel", role: .cancel) {}
-        } message: { feature in
-            Text(verbatim: feature.message(powerHelperStatus: keepAliveController.powerHelperStatus))
         }
     }
 }
@@ -514,9 +480,14 @@ private extension AppSettingsView {
                     get: { autoResetSettings.isEnabled },
                     set: { enabled in
                         if enabled {
-                            powerHelperFeatureConfirmation = .autoReset
+                            requestPowerHelperConfirmation(
+                                title: String(localized: "auto-reset.confirmation.title"),
+                                details: String(localized: "auto-reset.confirmation.message")
+                            ) {
+                                autoResetSettings.setEnabled(true)
+                            }
                         } else {
-                            autoResetSettings.setEnabled(enabled)
+                            autoResetSettings.setEnabled(false)
                         }
                     }
                 )
@@ -582,7 +553,12 @@ private extension AppSettingsView {
                     get: { keepAliveController.isEnabled },
                     set: { enabled in
                         if enabled {
-                            powerHelperFeatureConfirmation = .keepAlive
+                            requestPowerHelperConfirmation(
+                                title: String(localized: "keep-alive.confirmation.title"),
+                                details: String(localized: "keep-alive.confirmation.message")
+                            ) {
+                                keepAliveController.setEnabled(true)
+                            }
                         } else {
                             keepAliveController.setEnabled(false)
                         }
@@ -602,6 +578,23 @@ private extension AppSettingsView {
             }
             .animation(Metrics.statusAnimation, value: caption)
             .animation(Metrics.statusAnimation, value: keepAliveController.isEnabled)
+    }
+
+    func requestPowerHelperConfirmation(title: String, details: String, onConfirm: @escaping () -> Void) {
+        let message = switch keepAliveController.powerHelperStatus {
+        case .notRegistered, .notFound:
+            "\(String(localized: "power-helper.status.install-and-authorize"))\n\(details)"
+        case .requiresApproval:
+            "\(String(localized: "power-helper.status.installed-needs-authorization"))\n\(details)"
+        case .enabled:
+            details
+        }
+        confirmation.present(
+            title: title,
+            message: message,
+            actionTitle: String(localized: "common.action.enable"),
+            onConfirm: onConfirm
+        )
     }
 
     func settingsStatusCaptionRow(_ caption: SettingsStatusCaption, isCurrent: Bool) -> some View {
@@ -776,13 +769,11 @@ private extension AppSettingsView {
                     .controlSize(.small)
                     .frame(minWidth: RebuildLayoutMetrics.actionMinimumWidth)
             } else {
-                Button("history.rebuild.action") {
-                    isShowingRebuildConfirmation = true
-                }
-                .controlSize(.small)
-                .font(SettingsRowMetrics.controlFont)
-                .frame(minWidth: RebuildLayoutMetrics.actionMinimumWidth)
-                .disabled(selectedRebuildDateKeys.isEmpty)
+                Button("history.rebuild.action", action: requestHistoryRebuild)
+                    .controlSize(.small)
+                    .font(SettingsRowMetrics.controlFont)
+                    .frame(minWidth: RebuildLayoutMetrics.actionMinimumWidth)
+                    .disabled(selectedRebuildDateKeys.isEmpty)
             }
         }
         .frame(height: RebuildLayoutMetrics.controlHeight)
@@ -808,8 +799,19 @@ private extension AppSettingsView {
         refreshRebuildableDates()
     }
 
-    func rebuildHistoryData() {
+    func requestHistoryRebuild() {
         let dateKeys = selectedRebuildDateKeys
+        guard let range = selectedRebuildRange, !dateKeys.isEmpty else { return }
+        confirmation.present(
+            title: String(localized: "history.rebuild.confirmation.title", defaultValue: "\(dateKeys.count, specifier: "%lld")"),
+            message: String(localized: "history.rebuild.confirmation.message", defaultValue: "\(range.displayText)"),
+            actionTitle: String(localized: "history.rebuild.action")
+        ) {
+            rebuildHistoryData(for: dateKeys)
+        }
+    }
+
+    func rebuildHistoryData(for dateKeys: [String]) {
         guard !dateKeys.isEmpty, !isRebuildingHistoryData else {
             return
         }

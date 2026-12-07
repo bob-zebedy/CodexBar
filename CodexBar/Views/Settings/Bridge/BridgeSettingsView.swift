@@ -6,7 +6,7 @@ struct BridgeSettingsView: View {
     @State private var listState = ConfigurationListState.loading
     @State private var loadAttempt = 0
     @State private var page = Page.configurations
-    @State private var configurationToDelete: BridgeConfiguration?
+    @State private var deletionConfirmation = DestructiveConfirmationPresenter()
     @State private var busy = false
     @State private var errorMessage: String?
 
@@ -65,28 +65,7 @@ struct BridgeSettingsView: View {
         }
         .background(Color(nsColor: .windowBackgroundColor))
         .disabled(busy)
-        .alert(
-            Text("bridge.configuration.delete.confirmation.title \(configurationToDelete?.name ?? "")"),
-            isPresented: Binding(
-                get: { configurationToDelete != nil },
-                set: {
-                    if !$0 {
-                        configurationToDelete = nil
-                    }
-                }
-            ),
-            presenting: configurationToDelete
-        ) { configuration in
-            Button("common.action.cancel", role: .cancel) {}
-            Button("bridge.configuration.delete.action", role: .destructive) {
-                perform {
-                    try await host.deleteConfiguration(configuration.id)
-                    navigate(to: .configurations)
-                }
-            }
-        } message: { _ in
-            Text("bridge.configuration.delete.confirmation.message")
-        }
+        .destructiveConfirmation(deletionConfirmation)
         .environment(\.bridgeListening, listening)
         .task {
             for await value in await host.listeningUpdates() {
@@ -104,7 +83,7 @@ struct BridgeSettingsView: View {
                     configurations: configurations,
                     showDetails: { navigate(to: .detail($0)) },
                     editConfiguration: { navigate(to: .editor($0)) },
-                    requestDeletion: { configurationToDelete = $0 }
+                    requestDeletion: requestDeletion
                 )
             }
         case let .editor(configuration):
@@ -152,15 +131,30 @@ struct BridgeSettingsView: View {
                 }
                 .buttonStyle(.borderedProminent)
             case let .detail(configuration):
-                Button("bridge.configuration.delete.action", systemImage: "trash", role: .destructive) { configurationToDelete = configuration }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.red)
-                    .fixedSize()
+                Button("bridge.configuration.delete.action", systemImage: "trash", role: .destructive) {
+                    requestDeletion(configuration)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.red)
+                .fixedSize()
             case .editor:
                 EmptyView()
             }
         }
         .frame(minHeight: 26)
+    }
+
+    private func requestDeletion(_ configuration: BridgeConfiguration) {
+        deletionConfirmation.present(
+            title: String(localized: "bridge.configuration.delete.confirmation.title \(configuration.name)"),
+            message: String(localized: "bridge.configuration.delete.confirmation.message"),
+            actionTitle: String(localized: "bridge.configuration.delete.action")
+        ) {
+            perform {
+                try await host.deleteConfiguration(configuration.id)
+                navigate(to: .configurations)
+            }
+        }
     }
 
     private func navigate(to nextPage: Page) {

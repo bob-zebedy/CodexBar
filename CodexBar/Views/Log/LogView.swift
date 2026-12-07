@@ -20,7 +20,7 @@ struct LogView: View {
     let mainPanelSettings: MainPanelSettings
     @State private var preview = LogPreviewPresentation()
     @State private var scrollPosition = ScrollPosition(idType: UUID.self, edge: .top)
-    @State private var isShowingClearConfirmation = false
+    @State private var clearConfirmation = DestructiveConfirmationPresenter()
 
     var body: some View {
         // 本轮绘制用同一份日志列表
@@ -58,10 +58,7 @@ struct LogView: View {
             FullLogTextView(item: item)
                 .onDisappear { preview.dismiss(item) }
         }
-        .onDisappear {
-            isShowingClearConfirmation = false
-            preview.cancel()
-        }
+        .onDisappear { preview.cancel() }
         .contentAnimations(settings: mainPanelSettings)
     }
 
@@ -86,25 +83,26 @@ struct LogView: View {
             LogMethodFilter(viewModel: viewModel)
                 .frame(maxWidth: .infinity)
 
-            Button {
-                isShowingClearConfirmation = true
-            } label: {
+            Button(action: requestClearConfirmation) {
                 Label("common.action.clear", systemImage: "trash")
             }
             .controlSize(.small)
             .font(LogTypography.controlFont)
             .disabled((viewModel.totalCount == 0 && viewModel.entries.isEmpty) || viewModel.isLoading)
-            .alert("log.clear.confirmation.title", isPresented: $isShowingClearConfirmation) {
-                Button("common.action.cancel", role: .cancel) {}
-                Button("common.action.clear", role: .destructive) {
-                    Task { await viewModel.clear() }
-                }
-            } message: {
-                Text("log.clear.confirmation.message")
-            }
+            .destructiveConfirmation(clearConfirmation)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
+    }
+
+    private func requestClearConfirmation() {
+        clearConfirmation.present(
+            title: String(localized: "log.clear.confirmation.title"),
+            message: String(localized: "log.clear.confirmation.message"),
+            actionTitle: String(localized: "common.action.clear")
+        ) {
+            Task { await viewModel.clear() }
+        }
     }
 
     private var emptyState: some View {

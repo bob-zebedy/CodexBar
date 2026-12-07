@@ -6,6 +6,20 @@
         <description>CodexBar appcast feed</description>
         <language>zh-CN</language>
         <item>
+            <title>CodexBar 5.3.2</title>
+            <sparkle:version>680</sparkle:version>
+            <sparkle:shortVersionString>5.3.2</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:minimumAutoupdateVersion>200</sparkle:minimumAutoupdateVersion>
+            <sparkle:informationalUpdate><sparkle:belowVersion>200</sparkle:belowVersion></sparkle:informationalUpdate>
+            <link xml:lang="en-US">https://codexbar.zabrian.app/changelog?lang=en-US#5.0.0-Guide</link>
+            <link xml:lang="zh-CN">https://codexbar.zabrian.app/changelog?lang=zh-CN#5.0.0-Guide</link>
+            <sparkle:releaseNotesLink xml:lang="en-US">https://codexbar.zabrian.app/changelog?lang=en-US#5.3.2</sparkle:releaseNotesLink>
+            <sparkle:releaseNotesLink xml:lang="zh-CN">https://codexbar.zabrian.app/changelog?lang=zh-CN#5.3.2</sparkle:releaseNotesLink>
+            <pubDate>Mon, 07 Dec 2026 10:15:37 +0800</pubDate>
+            <enclosure url="https://codexbar.zabrian.app/download/CodexBar-v5.3.2.dmg" sparkle:edSignature="WbHAKDmSWaDej47lGmzUW50PRzRzv971O1aQyYpa4IG3DSlfcvpZmD55U3wuFNlNM8yQ/9Xq+VXzhoKp+PbgBQ==" length="12962816" type="application/octet-stream"/>
+        </item>
+        <item>
             <title>CodexBar 5.3.1</title>
             <sparkle:version>660</sparkle:version>
             <sparkle:shortVersionString>5.3.1</sparkle:shortVersionString>
