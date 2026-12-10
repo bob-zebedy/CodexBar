@@ -144,7 +144,7 @@ struct StorageRetentionTests {
         _ = try directory.write(StorageJSON.stableEncoder.encode(tokenUsageCache), to: "Sync/tokenUsage.json")
         let sync = SyncService(directoryURL: directory.url, isEnabled: { false })
         let service = HistoryService(directoryURL: directory.url, syncService: sync)
-        _ = await service.loadSnapshotWithMaintenance(synchronize: false, trigger: .manual)
+        _ = await service.refreshSnapshotWithMaintenance(synchronize: false, trigger: .manual)
         let activityData = try Data(contentsOf: directory.url.appendingPathComponent("Sync/activityData.json"))
         let activityDataCache = try StorageJSON.decoder.decode(ActivityDataSyncCache.self, from: activityData)
         #expect(activityDataCache.sortedRecords.map(\.date) == [retainedKey])

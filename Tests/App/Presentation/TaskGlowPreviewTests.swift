@@ -86,7 +86,7 @@ struct TaskGlowPreviewTests {
             effort: nil, terminatedAt: time(10.2), duration: 60, threadID: "terminated-thread"
         )
         let snapshot = ActivitySnapshot(
-            waitingTasks: [], runningTasks: [], recentCompletions: completed(at: 0).recentCompletions,
+            approvalWaitingTasks: [], runningTasks: [], recentCompletions: completed(at: 0).recentCompletions,
             recentTerminations: [termination]
         )
         update(&state, snapshot: snapshot, at: 10.2)
@@ -222,7 +222,7 @@ struct TaskGlowPreviewTests {
             id: UUID(), projectName: nil, modelName: nil,
             effort: nil, completedAt: time(seconds), duration: 60, threadID: "completed-thread"
         )
-        return ActivitySnapshot(waitingTasks: [], runningTasks: [], recentCompletions: [completion], recentTerminations: [])
+        return ActivitySnapshot(approvalWaitingTasks: [], runningTasks: [], recentCompletions: [completion], recentTerminations: [])
     }
 
     private func active(waiting: Bool = false) -> ActivitySnapshot {
@@ -232,7 +232,7 @@ struct TaskGlowPreviewTests {
             stateChangedAt: now, activeSubagentCount: nil, threadID: "active-thread"
         )
         return ActivitySnapshot(
-            waitingTasks: waiting ? [task] : [], runningTasks: waiting ? [] : [task], recentCompletions: [], recentTerminations: []
+            approvalWaitingTasks: waiting ? [task] : [], runningTasks: waiting ? [] : [task], recentCompletions: [], recentTerminations: []
         )
     }
 }

@@ -7,15 +7,15 @@ struct BridgeInteractionPolicyTests {
         let directory = try TestDirectory()
         defer { try? directory.remove() }
         let path = directory.url.appendingPathComponent("registry")
-        let writer = BridgeInteractiveThreads(directory: path)
-        let reader = BridgeLogPrivacy(interactive: BridgeInteractiveThreads(directory: path))
+        let writer = BridgeInteractiveThreadRegistry(directory: path)
+        let reader = BridgeLogPrivacy(interactive: BridgeInteractiveThreadRegistry(directory: path))
         func thread(_ id: String, preview: String, source: Any = "appServer") -> [String: Any] {
             ["params": ["thread": ["id": id, "sessionId": id, "source": source, "threadSource": "user", "preview": preview]]]
         }
         try writer.prepare()
         #expect(reader.trackThreadsAndCheckRedaction(thread("private", preview: "")))
         try writer.record("private")
-        let restarted = BridgeLogPrivacy(interactive: BridgeInteractiveThreads(directory: path))
+        let restarted = BridgeLogPrivacy(interactive: BridgeInteractiveThreadRegistry(directory: path))
         #expect(restarted.trackThreadsAndCheckRedaction(["params": ["threadId": "private"]]))
         #expect(restarted.trackThreadsAndCheckRedaction(["params": ["thread": ["id": "child", "sessionId": "private", "parentThreadId": "private"]]]))
         #expect(restarted.trackThreadsAndCheckRedaction(["params": ["threadId": "child"]]))
@@ -52,8 +52,8 @@ struct BridgeInteractionPolicyTests {
     func ordinaryDescendantsFollowTheirParentsInEitherOrder(parentFirst: Bool) throws {
         let directory = try TestDirectory()
         defer { try? directory.remove() }
-        let writer = BridgeInteractiveThreads(directory: directory.url)
-        let reader = BridgeLogPrivacy(interactive: BridgeInteractiveThreads(directory: directory.url))
+        let writer = BridgeInteractiveThreadRegistry(directory: directory.url)
+        let reader = BridgeLogPrivacy(interactive: BridgeInteractiveThreadRegistry(directory: directory.url))
         let root: [String: Any] = ["id": "root", "source": "cli", "threadSource": "user", "preview": "Ordinary conversation"]
         let child: [String: Any] = ["id": "child", "parentThreadId": "root", "sessionId": "root"]
         let grandchild: [String: Any] = ["id": "grandchild", "parentThreadId": "child", "sessionId": "root"]
@@ -92,14 +92,14 @@ struct BridgeInteractionPolicyTests {
         try await withThrowingTaskGroup(of: Void.self) { group in
             for id in ["first", "second", "first"] {
                 group.addTask {
-                    let registry = BridgeInteractiveThreads(directory: path)
+                    let registry = BridgeInteractiveThreadRegistry(directory: path)
                     try registry.prepare()
                     try registry.record(id)
                 }
             }
             try await group.waitForAll()
         }
-        let roots = BridgeInteractiveThreads(directory: path)
+        let roots = BridgeInteractiveThreadRegistry(directory: path)
         #expect(roots.contains("first") && roots.contains("second") && !roots.contains("other"))
         #expect(try FileManager.default.contentsOfDirectory(atPath: path.path).count == 2)
     }
@@ -323,7 +323,7 @@ struct BridgeInteractionPolicyTests {
             ]]
             connection.events.withLock { $0.append(form) }
         }
-        _ = await runtime.tick()
+        _ = await runtime.pollAndReconcile()
         for (receipt, connection) in [(richTask, rich), (basicTask, basic)] {
             let state = try await runtime.execute(.wait, args: ["taskId": receipt["taskId"], "timeoutSeconds": .integer(0)], configurationID: owner)
             _ = try await runtime.respond(state["nextAction"]["arguments"], configurationID: owner, response: ["action": "accept", "content": ["x": receipt["taskId"]]])

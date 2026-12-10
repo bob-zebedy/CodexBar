@@ -229,9 +229,9 @@ struct UsageHeatmapGrid: View {
                 activeTransition = nil
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: AppearanceTransition.didChangeNotification)) { notification in
+        .onReceive(NotificationCenter.default.publisher(for: WindowAppearanceTransition.didChangeNotification)) { notification in
             guard isMenuHostPresented, let window = notification.object as? NSWindow, window === frameProvider.window,
-                  appearanceTrackingID != nil || (selection != nil && AppearanceTransition.isActive(in: window)) else { return }
+                  appearanceTrackingID != nil || (selection != nil && WindowAppearanceTransition.isActive(in: window)) else { return }
             appearanceTrackingID = UUID()
         }
         .onChange(of: days.map { $0?.id }) { _, _ in
@@ -333,7 +333,7 @@ struct UsageHeatmapGrid: View {
                     scheduleDeactivate()
                 }
             }
-            guard AppearanceTransition.isActive(in: window) else { return }
+            guard WindowAppearanceTransition.isActive(in: window) else { return }
             try? await Task.sleep(for: .milliseconds(16))
         }
     }

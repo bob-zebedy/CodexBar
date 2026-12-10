@@ -60,7 +60,7 @@ struct PowerHelperManagerClientTests {
         let data = try reply(.requiresApproval, errorDomain: SMAppServiceErrorDomain, errorCode: 1)
         let status = try PowerHelperManagerClient.status(from: data, command: .register)
         #expect(status == .requiresApproval)
-        #expect(KeepAliveController.PowerHelperStatus(status).isRegisteredOrAwaitingApproval)
+        #expect(KeepAliveController.PowerHelperRegistrationStatus(status).isRegisteredOrAwaitingApproval)
     }
 
     @Test(arguments: [

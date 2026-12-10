@@ -30,7 +30,7 @@ struct ActivityUpdateTests {
         if scenario == "replaced" {
             _ = try reducer.consume(approvalRequest(id: "second", at: now.addingTimeInterval(-1)), now: now.addingTimeInterval(-1))
         } else if scenario == "unknown" {
-            reducer.states[child]?.isWaitingApproval = nil
+            reducer.states[child]?.isWaitingForApproval = nil
             reducer.states[child]?.approvalChangedAt = nil
             reducer.states[child]?.pendingApprovals.removeAll()
         } else if scenario == "ended" {
@@ -44,7 +44,7 @@ struct ActivityUpdateTests {
         let task = try #require(graph.tasks[.init(thread: "thread-a", turn: "turn-a")])
         let expectsWaiting = ["pending", "replaced", "unknown"].contains(scenario)
         #expect(graph.pendingSubagentEvents.isEmpty)
-        #expect((task.state == .waitingApproval) == expectsWaiting)
+        #expect((task.state == .waitingForApproval) == expectsWaiting)
         #expect(transitions.count == (expectsWaiting ? 1 : 0))
         if expectsWaiting {
             guard case let .waiting(published, since) = try #require(transitions.first) else {
@@ -74,7 +74,7 @@ struct ActivityUpdateTests {
         let before = try #require(graph.tasks[key]?.snapshot)
         let child = ActivityTurnReference(threadID: "child", turnID: "child-turn")
         if coverage == "unknown" {
-            reducer.states[child]?.isWaitingApproval = nil
+            reducer.states[child]?.isWaitingForApproval = nil
             reducer.states[child]?.approvalChangedAt = nil
             reducer.states[child]?.pendingApprovals.removeAll()
         }
@@ -84,7 +84,7 @@ struct ActivityUpdateTests {
         ]
         let updated = graph.update(events: progress, source: .live, lifecycle: lifecycle(reducer, at: now, verifiesChild: coverage != "unavailable"))
         #expect(updated.isEmpty)
-        #expect(graph.tasks[key]?.state == .waitingApproval)
+        #expect(graph.tasks[key]?.state == .waitingForApproval)
         #expect(graph.tasks[key]?.snapshot.stateChangedAt == before.stateChangedAt)
         #expect(graph.tasks[key]?.snapshot.approvalActionText == before.approvalActionText)
     }
@@ -96,7 +96,7 @@ struct ActivityUpdateTests {
         {"id":"sibling","source":{"subAgent":{"thread_spawn":{"parent_thread_id":"thread-a"}}},"status":{"type":"active"}}
         """)
         var turn = ActivityTurn(id: "sibling-turn", status: .running, startedAt: now.addingTimeInterval(-10))
-        turn.rootTurnId = "turn-a"
+        turn.rootTurnID = "turn-a"
         _ = reducer.reconcile(thread: sibling, turns: [turn], now: now)
         var graph = ActivityTaskGraph()
         _ = graph.update(events: [TestFixtures.event(at: now.addingTimeInterval(-60))], source: .bootstrap, lifecycle: lifecycle(reducer, at: now))
@@ -107,7 +107,7 @@ struct ActivityUpdateTests {
         _ = reducer.consume(resolved, now: now)
         #expect(graph.update(events: [], source: .bootstrap, lifecycle: lifecycle(reducer, at: now)).isEmpty)
         let task = try #require(graph.tasks[.init(thread: "thread-a", turn: "turn-a")])
-        #expect(task.state == .waitingApproval)
+        #expect(task.state == .waitingForApproval)
         #expect(task.displayedApproval?.requestedAt == now.addingTimeInterval(-1))
         #expect(task.executions[.init(agentThreadID: "child", turnID: "child-turn")]?.approval == nil)
         #expect(task.executions[.init(agentThreadID: "sibling", turnID: "sibling-turn")]?.approval != nil)
@@ -121,7 +121,7 @@ struct ActivityUpdateTests {
         let events = try reducer.consume(approvalRequest(id: "first", at: now.addingTimeInterval(-2)), now: now.addingTimeInterval(-2))
         #expect(graph.update(events: events, source: .bootstrap, lifecycle: lifecycle(reducer, at: now, verifiesChild: false)).isEmpty)
         #expect(graph.update(events: [], source: .bootstrap, lifecycle: lifecycle(reducer, at: now)).isEmpty)
-        #expect(graph.tasks.values.first?.state == .waitingApproval)
+        #expect(graph.tasks.values.first?.state == .waitingForApproval)
     }
 
     @Test func monitorRejectsStaleReaderGenerationsAndNonIncreasingRevisions() throws {
@@ -258,7 +258,7 @@ struct ActivityUpdateTests {
         defer { release.signal() }
         let entered = Mutex(false)
         let now = Date()
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             try peer.completeInitialization()
             var round = 0
             while let request = try? peer.readMessage() {
@@ -435,7 +435,7 @@ struct ActivityUpdateTests {
         defer { observation.cancel() }
         monitor.consume(update(graph, revision: 1, transitions: transitions), generation: 0)
         #expect(published.count == (scenario == "live" ? 1 : 0))
-        #expect(monitor.snapshot.waitingTasks.isEmpty)
+        #expect(monitor.snapshot.approvalWaitingTasks.isEmpty)
         #expect(monitor.snapshot.blockingWaitingTaskIDs.count == 1)
         #expect(monitor.snapshot.keepAliveTaskIDs.waiting == monitor.snapshot.blockingWaitingTaskIDs)
         _ = try reducer.consume(resolvedRequest(id: "input"), now: now)
@@ -468,7 +468,7 @@ struct ActivityUpdateTests {
         """)
         for (thread, id, offset) in [(root, "turn-a", -60.0), (child, "child-turn", -10.0)] {
             var turn = ActivityTurn(id: id, status: .running, startedAt: now.addingTimeInterval(offset))
-            turn.rootTurnId = "turn-a"
+            turn.rootTurnID = "turn-a"
             _ = reducer.reconcile(thread: thread, turns: [turn], now: now)
         }
         return reducer

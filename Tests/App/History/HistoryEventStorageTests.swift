@@ -2,7 +2,7 @@ import Foundation
 import Testing
 
 @Suite(.tags(.integration))
-struct AppServerEventStorageTests {
+struct HistoryEventStorageTests {
     private let now = TestFixtures.now
 
     @Test func activityDataStorageSeparatesProtocolContextFromBusinessFields() throws {
@@ -14,7 +14,7 @@ struct AppServerEventStorageTests {
             itemKind: "started", requestID: "request", turnStatus: .running,
             turnStartedAt: now, turnCompletedAt: now.addingTimeInterval(1), duration: 1
         )
-        let data = try AppServerEventRecord(activityData: event, recordedAt: now).jsonLineData()
+        let data = try HistoryEventRecord(activityData: event, recordedAt: now).jsonLineData()
         let record = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
         #expect(Set(record.keys) == ["schemaVersion", "recordedAt", "context", "activityData"])
         let context = try #require(record["context"] as? [String: Any])
@@ -31,7 +31,7 @@ struct AppServerEventStorageTests {
             "timestamp", "name", "origin", "cwd", "toolName", "model", "effort",
             "threadID", "turnID", "agentThreadID"
         ])
-        let decoded = try AppServerEventRecord.decode(from: data)
+        let decoded = try HistoryEventRecord.decode(from: data)
         #expect(decoded.activityData == event)
         #expect(decoded.context?.threadID == "child")
         #expect(decoded.activityData?.threadID == "root")
@@ -43,11 +43,11 @@ struct AppServerEventStorageTests {
 
     @Test func eventRequiresSupportedVersionAndExactlyOnePayload() throws {
         let observation = TestFixtures.tokenUsageObservation(at: now, tokenUsage: .zero)
-        let tokenData = try AppServerEventRecord(tokenUsage: observation, recordedAt: now).jsonLineData()
+        let tokenData = try HistoryEventRecord(tokenUsage: observation, recordedAt: now).jsonLineData()
         let tokenRecord = try #require(JSONSerialization.jsonObject(with: tokenData) as? [String: Any])
         let activityData = try StorageJSON.stableEncoder.encode(TestFixtures.event(.toolStarted))
         var future = tokenRecord
-        future["schemaVersion"] = AppServerEventRecord.schemaVersion + 1
+        future["schemaVersion"] = HistoryEventRecord.schemaVersion + 1
         var mixed = tokenRecord
         mixed["activityData"] = try JSONSerialization.jsonObject(with: activityData)
         var empty = tokenRecord
@@ -55,7 +55,7 @@ struct AppServerEventStorageTests {
         for (scenario, record, errorPath) in [("future version", future, ["schemaVersion"]), ("both payloads", mixed, []), ("no payload", empty, [])] {
             let data = try JSONSerialization.data(withJSONObject: record)
             do {
-                _ = try AppServerEventRecord.decode(from: data)
+                _ = try HistoryEventRecord.decode(from: data)
                 Issue.record("Accepted invalid event: \(scenario)")
             } catch let DecodingError.dataCorrupted(context) {
                 #expect(context.codingPath.map(\.stringValue) == errorPath, "\(scenario)")
@@ -65,12 +65,12 @@ struct AppServerEventStorageTests {
 
     @Test func tokenUsageStorageUsesTokenUsageWithoutDuplicatingKind() throws {
         let observation = TestFixtures.tokenUsageObservation(at: now, tokenUsage: .zero)
-        let record = AppServerEventRecord(tokenUsage: observation, recordedAt: now)
+        let record = HistoryEventRecord(tokenUsage: observation, recordedAt: now)
         let data = try record.jsonLineData()
         let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
         #expect(Set(object.keys) == ["schemaVersion", "recordedAt", "tokenUsage"])
         #expect(record.kind.rawValue == "tokenUsage")
-        #expect(try AppServerEventRecord.decode(from: data).tokenUsage == observation)
+        #expect(try HistoryEventRecord.decode(from: data).tokenUsage == observation)
     }
 
     @Test func timestampsUseIntegerMillisecondsAcrossJournalAndSyncCache() throws {
@@ -81,11 +81,11 @@ struct AppServerEventStorageTests {
             method: "turn/started", threadID: "thread", turnStartedAt: timestamp,
             turnCompletedAt: timestamp, duration: 0.4567
         )
-        let data = try AppServerEventRecord(activityData: event, recordedAt: timestamp).jsonLineData()
+        let data = try HistoryEventRecord(activityData: event, recordedAt: timestamp).jsonLineData()
         let text = try #require(String(data: data, encoding: .utf8))
         #expect(text.contains("\"recordedAt\":\(expected),"))
         #expect(text.contains("\"turnStartedAt\":\(expected)}"))
-        let decoded = try AppServerEventRecord.decode(from: data)
+        let decoded = try HistoryEventRecord.decode(from: data)
         #expect(decoded.recordedAt == Date(timeIntervalSince1970: Double(expected) / 1000))
         #expect(decoded.context?.duration == 0.4567)
 

@@ -128,16 +128,16 @@
         {
           "target": "CodexBarPowerHelperTests",
           "inclusions": [
-            "Helpers/Power/PowerHelperSleepTests.swift",
-            "Helpers/Power/PowerHelperTestSupport.swift",
-            "Helpers/Power/PowerHelperUpdateTests.swift",
+            "PowerHelper/PowerHelperSleepTests.swift",
+            "PowerHelper/PowerHelperTestSupport.swift",
+            "PowerHelper/PowerHelperUpdateTests.swift",
           ],
         }, {
           "target": "CodexBarTests",
           "exclusions": [
-            "Helpers/Power/PowerHelperSleepTests.swift",
-            "Helpers/Power/PowerHelperTestSupport.swift",
-            "Helpers/Power/PowerHelperUpdateTests.swift",
+            "PowerHelper/PowerHelperSleepTests.swift",
+            "PowerHelper/PowerHelperTestSupport.swift",
+            "PowerHelper/PowerHelperUpdateTests.swift",
           ],
         },
       ],

@@ -10,7 +10,7 @@ nonisolated struct ActivityDataRecorder: Sendable {
 
     func record(event: ActivityDataRecord) async throws {
         guard event.id != nil else { return }
-        _ = try await database.access { try $0.append(AppServerEventRecord(activityData: event)) }
+        _ = try await database.access { try $0.append(HistoryEventRecord(activityData: event)) }
     }
 
     func record(events: [ActivityDataRecord]) async throws {

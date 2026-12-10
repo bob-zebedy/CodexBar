@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 @MainActor
-final class HoldToConfirmButtonProgress: NSView {
+final class HoldToConfirmButtonOverlay: NSView {
     private static let clock = SuspendingClock()
     private static let frameInterval = Duration.milliseconds(16)
     private static let crossfadeDuration = Duration.milliseconds(130)
@@ -113,7 +113,7 @@ final class HoldToConfirmButtonProgress: NSView {
                 while !Task.isCancelled, self?.advancePress() == true {
                     try await Self.clock.sleep(for: Self.frameInterval)
                 }
-                guard !Task.isCancelled, self?.press.isConfirmed == true,
+                guard !Task.isCancelled, self?.press.hasCompletedHold == true,
                       let checkmarkAnimation = self?.showConfirmationFeedback() else { return }
 
                 let feedbackStartedAt = Self.clock.now
@@ -239,7 +239,7 @@ struct HoldToConfirmPress {
         case ready
         case holding(SuspendingClock.Instant)
         case retracting(startedAt: SuspendingClock.Instant, initialProgress: Double)
-        case confirmed
+        case holdCompleted
     }
 
     private static let holdDuration = Duration.seconds(1)
@@ -252,8 +252,8 @@ struct HoldToConfirmPress {
         return true
     }
 
-    var isConfirmed: Bool {
-        guard case .confirmed = phase else { return false }
+    var hasCompletedHold: Bool {
+        guard case .holdCompleted = phase else { return false }
         return true
     }
 
@@ -263,7 +263,7 @@ struct HoldToConfirmPress {
             break
         case let .retracting(startedAt, initialProgress):
             progress = Self.retractionProgress(from: initialProgress, startedAt: startedAt, at: time)
-        case .holding, .confirmed:
+        case .holding, .holdCompleted:
             return false
         }
         let retainedDuration = Self.holdDuration * progress
@@ -282,7 +282,7 @@ struct HoldToConfirmPress {
         case let .holding(startedAt):
             let elapsed = startedAt.duration(to: time)
             if elapsed >= Self.holdDuration {
-                phase = .confirmed
+                phase = .holdCompleted
                 progress = 1
                 return false
             }
@@ -295,7 +295,7 @@ struct HoldToConfirmPress {
                 return false
             }
             return true
-        case .ready, .confirmed:
+        case .ready, .holdCompleted:
             return false
         }
     }

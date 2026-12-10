@@ -5,7 +5,7 @@ import Testing
 @Suite(.tags(.integration), .timeLimit(.minutes(1)))
 struct AppServerRequestBudgetTests {
     @Test func expiredBudgetNeverSendsRequest() async throws {
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             var byte: UInt8 = 0
             #expect(Darwin.read(peer.descriptor, &byte, 1) == 0)
         }
@@ -27,7 +27,7 @@ struct AppServerRequestBudgetTests {
     @Test func requestBudgetBoundsPartialFrameRead() async throws {
         let release = DispatchSemaphore(value: 0)
         defer { release.signal() }
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             _ = try peer.readMessage()
             var header: [UInt8] = [0x81, 100, 123]
             #expect(Darwin.write(peer.descriptor, &header, header.count) == header.count)
@@ -61,7 +61,7 @@ struct AppServerRequestBudgetTests {
     }
 
     @Test func expiredCreditIsRejectedBeforeConsumeEvenWithRemainingRequestBudget() async throws {
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             try peer.completeInitialization()
             for _ in 0 ..< 2 {
                 let account = try peer.readMessage()

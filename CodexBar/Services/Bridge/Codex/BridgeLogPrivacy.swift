@@ -3,7 +3,7 @@ import Foundation
 /// 识别 Bridge 线程, 供其他连接隐藏日志中的消息内容, 业务仍处理原始消息
 final nonisolated class BridgeLogPrivacy: @unchecked Sendable {
     static let shared = BridgeLogPrivacy(interactive: .shared)
-    let interactive: BridgeInteractiveThreads?
+    let interactive: BridgeInteractiveThreadRegistry?
     private static let limit = 8192
     private let lock = NSLock()
     private var privateThreads = Set<String>()
@@ -12,12 +12,12 @@ final nonisolated class BridgeLogPrivacy: @unchecked Sendable {
     private var children: [String: Set<String>] = [:]
     private var linkCount = 0
     private var rootsAtLineageLimit: Set<String>?
-    private var registryRevision: BridgeInteractiveThreads.Revision?
+    private var registryRevision: BridgeInteractiveThreadRegistry.Revision?
     private var cachedRedactions: [String: Bool] = [:]
     private var saturated = false
     private var restoring = false
 
-    init(interactive: BridgeInteractiveThreads? = nil) {
+    init(interactive: BridgeInteractiveThreadRegistry? = nil) {
         self.interactive = interactive
     }
 
@@ -169,7 +169,7 @@ final nonisolated class BridgeLogPrivacy: @unchecked Sendable {
         cachedRedactions.removeAll(keepingCapacity: true)
     }
 
-    private func shouldRedact(_ id: String, registry: BridgeInteractiveThreads?) -> Bool {
+    private func shouldRedact(_ id: String, registry: BridgeInteractiveThreadRegistry?) -> Bool {
         if let cached = cachedRedactions[id] {
             return cached
         }
@@ -181,7 +181,7 @@ final nonisolated class BridgeLogPrivacy: @unchecked Sendable {
         return redacts
     }
 
-    private func checkMarkersAndLineage(_ id: String, registry: BridgeInteractiveThreads?) -> Bool {
+    private func checkMarkersAndLineage(_ id: String, registry: BridgeInteractiveThreadRegistry?) -> Bool {
         var visiting = Set<String>()
         var checked = Set<String>()
         var pending = [(id: id, leaving: false)]
@@ -238,7 +238,7 @@ final nonisolated class BridgeLogPrivacy: @unchecked Sendable {
             if let requestThread, requestThread != id, privateThreads.contains(requestThread) {
                 return true
             }
-            var registry: BridgeInteractiveThreads?
+            var registry: BridgeInteractiveThreadRegistry?
             if let interactive {
                 switch interactive.availability {
                 case .absent:

@@ -4,13 +4,13 @@ import SwiftUI
 
 /// 热力图 hover 详情控制器, 负责左右贴边定位和抽屉式切换动画
 @MainActor
-final class HeatmapPanelController {
+final class HeatmapDetailPanelController {
     private let mainPanelSettings: MainPanelSettings
-    private let contentHost = SidePanelContentHost<HeatmapDetailView>(
-        initialSize: HeatmapDetailView.panelSize,
+    private let contentHost = SidePanelContentHost<HeatmapDetailPanelView>(
+        initialSize: HeatmapDetailPanelView.panelSize,
         ignoresMouseEvents: true,
         sizingOptions: [.preferredContentSize],
-        cornerRadius: HeatmapDetailView.panelCornerRadius
+        cornerRadius: HeatmapDetailPanelView.panelCornerRadius
     )
     private lazy var drawerAnimator = SidePanelDrawerAnimator(
         contentViewProvider: { [weak self] in
@@ -124,7 +124,7 @@ final class HeatmapPanelController {
             attach(panel, to: menuSurfaceWindow)
         }
 
-        let panelSize = HeatmapDetailView.panelSize
+        let panelSize = HeatmapDetailPanelView.panelSize
         let position = panelPosition(
             for: panelSize,
             relativeTo: menuSurfaceWindow,
@@ -310,8 +310,8 @@ final class HeatmapPanelController {
 
     private func updateContent(_ context: UsageHeatmapHoverContext) {
         contentHost.updateContent(
-            HeatmapDetailView(context: context, mainPanelSettings: mainPanelSettings),
-            size: HeatmapDetailView.panelSize
+            HeatmapDetailPanelView(context: context, mainPanelSettings: mainPanelSettings),
+            size: HeatmapDetailPanelView.panelSize
         )
     }
 

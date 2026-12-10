@@ -8,7 +8,7 @@ struct ActivityIsolationTests {
         let directory = try TestDirectory()
         defer { try? directory.remove() }
         let now = Date().addingTimeInterval(-60)
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             try peer.reply(to: peer.readMessage(), result: ["userAgent": "codex/0.162.1"])
             _ = try peer.readMessage()
             var emitted = false
@@ -55,7 +55,7 @@ struct ActivityIsolationTests {
         #expect(received)
         #expect(await reader.stop())
         #expect(liveUsage == 50)
-        #expect(try await store.loadSnapshot().aggregates.first?.tokenUsage.totalTokens == 50)
+        #expect(try await store.refreshSnapshot().aggregates.first?.tokenUsage.totalTokens == 50)
         #expect(try await logs.page(limit: 100).entries.filter { $0.method == "thread/tokenUsage/updated" }.count == 5)
         try server.finish()
     }
@@ -68,7 +68,7 @@ struct ActivityIsolationTests {
         let release = DispatchSemaphore(value: 0)
         defer { release.signal() }
         let now = Date().addingTimeInterval(-60)
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             try peer.completeInitialization()
             var emitted = false
             while let request = try? peer.readMessage() {
@@ -138,7 +138,7 @@ struct ActivityIsolationTests {
         defer { try? directory.remove() }
         let blocker = try directory.write("blocked", to: "event.db")
         let now = Date().addingTimeInterval(-60)
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             try peer.completeInitialization()
             try peer.reply(to: peer.readMessage(), result: ["data": ["healthy"]])
             for _ in 0 ..< 2 {
@@ -234,8 +234,8 @@ extension ActivityIsolationTests {
         #expect(await reader.stop())
         let observations = try Self.observations(in: directory.url)
         #expect(observations.map { $0.delta?.totalTokens } == [0, 20, 30])
-        #expect(try await store.loadSnapshot().aggregates.first?.tokenUsage.totalTokens == 50)
-        #expect(try await store.loadSnapshot().aggregates.first?.tokenUsage.totalTokens == 50)
+        #expect(try await store.refreshSnapshot().aggregates.first?.tokenUsage.totalTokens == 50)
+        #expect(try await store.refreshSnapshot().aggregates.first?.tokenUsage.totalTokens == 50)
         try server.finish()
     }
 
@@ -339,21 +339,21 @@ extension ActivityIsolationTests {
         let key = ActivityTaskKey(thread: "healthy", turn: "turn")
         #expect(lifecycle.graph.tasks[key]?.lifecycleCoverageCheckedAt != nil)
         #expect(!lifecycle.graph.unavailableTurns.contains(key))
-        #expect(try await store.loadSnapshot().aggregates.first?.tokenUsage.totalTokens == 50)
-        #expect(try await store.loadSnapshot().coverage == .partial([oldDate]))
+        #expect(try await store.refreshSnapshot().aggregates.first?.tokenUsage.totalTokens == 50)
+        #expect(try await store.refreshSnapshot().coverage == .partial([oldDate]))
         let observations = try Self.observations(in: directory.url)
         #expect(Set(observations.map(\.id)).count == 3)
         #expect(observations.map { $0.delta?.totalTokens } == [0, 20, 30])
         try HistoryDatabase(directoryURL: directory.url).execute("DELETE FROM days WHERE date = ?", [.text(oldDate)])
-        let recovered = try await store.loadSnapshot().aggregates
+        let recovered = try await store.refreshSnapshot().aggregates
         #expect(recovered.first?.tokenUsage.totalTokens == 50)
-        #expect(try await store.loadSnapshot().aggregates == recovered)
+        #expect(try await store.refreshSnapshot().aggregates == recovered)
         #expect(await reader.stop())
         try server.finish()
     }
 
-    private nonisolated static func tokenServer(now: Date, phase: @escaping @Sendable () -> Int) throws -> SharedServerFixture {
-        try SharedServerFixture { peer in
+    private nonisolated static func tokenServer(now: Date, phase: @escaping @Sendable () -> Int) throws -> AppServerWebSocketFixture {
+        try AppServerWebSocketFixture { peer in
             try peer.completeInitialization()
             var emitted = false
             var emittedPhase = 0
@@ -447,9 +447,9 @@ extension ActivityIsolationTests {
         let observations = try Self.observations(in: directory.url)
         #expect(observations.map { $0.delta?.totalTokens } == [0, 80])
         #expect(Set(observations.map(\.id)).count == 2)
-        let restored = try await store.loadSnapshot().aggregates
+        let restored = try await store.refreshSnapshot().aggregates
         #expect(restored.first?.tokenUsage.totalTokens == 80)
-        #expect(try await store.loadSnapshot().aggregates == restored)
+        #expect(try await store.refreshSnapshot().aggregates == restored)
         try server.finish()
     }
 }

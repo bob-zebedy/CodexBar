@@ -1,12 +1,12 @@
 import Foundation
 import Testing
 
-struct SyncSchedulerTests {
+struct HistoryWorkSchedulerTests {
     @Test func disablingSyncDuringCooldownKeepsPeriodicMaintenance() async throws {
         var active = true
         var syncRuns = 0
         var localRuns: [LogTrigger] = []
-        let scheduler = SyncScheduler(
+        let scheduler = HistoryWorkScheduler(
             syncActivation: { active ? .active : .syncOff },
             maintenance: { synchronize, trigger in
                 if synchronize {
@@ -35,7 +35,7 @@ struct SyncSchedulerTests {
         var starts = 0
         var cancelled = false
         var release: CheckedContinuation<Void, Never>?
-        let scheduler = SyncScheduler(
+        let scheduler = HistoryWorkScheduler(
             syncActivation: { active ? .active : .syncOff },
             maintenance: { _, _ in
                 starts += 1

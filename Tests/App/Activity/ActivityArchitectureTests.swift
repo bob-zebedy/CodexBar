@@ -42,7 +42,7 @@ struct ActivityArchitectureTests {
         let now = Date()
         let root = ActivityTurnReference(threadID: "thread-a", turnID: "turn-a")
         let parent = ActivityThread(id: root.threadID, status: .init(type: .active), origin: .main)
-        let turn = ActivityTurn(id: root.turnID, status: .running, rootTurnId: root.turnID, startedAt: now)
+        let turn = ActivityTurn(id: root.turnID, status: .running, rootTurnID: root.turnID, startedAt: now)
         var reducer = AppServerActivityReducer()
         var verified = [root: now]
         var graph = ActivityTaskGraph()
@@ -57,7 +57,7 @@ struct ActivityArchitectureTests {
         let taskID = try #require(monitor.snapshot.runningTasks.first?.id)
         for index in 1 ... 7 {
             let child = ActivityThread(id: "child-\(index)", status: .init(type: .active), origin: .auxiliary, parentThreadID: root.threadID)
-            let childTurn = ActivityTurn(id: "work-\(index)", status: .running, rootTurnId: root.turnID, startedAt: now)
+            let childTurn = ActivityTurn(id: "work-\(index)", status: .running, rootTurnID: root.turnID, startedAt: now)
             _ = reducer.reconcile(thread: child, turns: [], now: now)
             let start = try TestFixtures.decode(ActivityInput.self, """
             {"method":"turn/started","params":{"threadId":"\(child.id)","turn":{"id":"\(childTurn.id)","status":"inProgress","rootTurnId":"\(root.turnID)"}}}
@@ -87,7 +87,7 @@ struct ActivityArchitectureTests {
         publish(reducer.consume(completion, now: now))
         #expect(monitor.snapshot.recentCompletions.count == 2)
         #expect(monitor.snapshot.recentCompletions.first?.taskID == taskID)
-        #expect(card.current == monitor.snapshot.recentCompletions.first.map(CodexPrimaryActivity.completed))
+        #expect(card.current == monitor.snapshot.recentCompletions.first.map(ActivityCardItem.completed))
     }
 
     @Test func creationNoticeUpdatesRootWithoutInventingExecution() throws {
@@ -251,7 +251,7 @@ struct ActivityArchitectureTests {
         #expect(event.commandActionTypes == action.map { [$0] })
         #expect(event.context?.itemType == "commandExecution")
         #expect(reducer.states.values.first?.pendingApprovals.values.first?.commandActionTypes == action.map { [$0] })
-        let stored = try #require(AppServerEventRecord.decode(from: AppServerEventRecord(activityData: event).jsonLineData()).activityData)
+        let stored = try #require(HistoryEventRecord.decode(from: HistoryEventRecord(activityData: event).jsonLineData()).activityData)
         #expect(stored.commandActionTypes == event.commandActionTypes)
     }
 

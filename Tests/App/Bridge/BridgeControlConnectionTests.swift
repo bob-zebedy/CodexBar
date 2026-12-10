@@ -20,7 +20,7 @@ struct BridgeControlConnectionTests {
         }
         let finished = DispatchSemaphore(value: 0)
         defer { finished.signal() }
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             try Self.sendInterleavedEvents(peer, upstream: upstream, blocked: blocked, workspace: directory.url.path, overflow: overflow)
             _ = finished.wait(timeout: .now() + 5)
         }
@@ -40,7 +40,7 @@ struct BridgeControlConnectionTests {
         _ = try await start("B")
         let key = try BridgeTurnKey(task: a.required("taskId"), turn: a.required("turnId"))
         let received = try await waitForCondition(timeout: .seconds(3), pollInterval: .milliseconds(5)) {
-            _ = await runtime.tick()
+            _ = await runtime.pollAndReconcile()
             return await runtime.requests.hasPending(in: key)
         }
         try #require(received)
@@ -51,13 +51,13 @@ struct BridgeControlConnectionTests {
         unavailable.withLock { $0 = false }
         if overflow {
             let rebuilt = try await waitForCondition(timeout: .seconds(3), pollInterval: .milliseconds(5)) {
-                _ = await runtime.tick()
+                _ = await runtime.pollAndReconcile()
                 return await (try? runtime.taskRecord(for: b.task))?.latestTurnID == b.turn
             }
             #expect(rebuilt)
         } else {
             let recovered = try await waitForCondition(timeout: .seconds(3), pollInterval: .milliseconds(5)) {
-                _ = await runtime.tick()
+                _ = await runtime.pollAndReconcile()
                 return await runtime.requests.hasPending(in: b)
             }
             try #require(recovered)
@@ -72,7 +72,7 @@ struct BridgeControlConnectionTests {
     }
 
     private nonisolated static func sendInterleavedEvents(
-        _ peer: SharedServerFixture.Peer, upstream: BridgeFixture, blocked: OSAllocatedUnfairLock<BridgeTurnKey>, workspace: String, overflow: Bool
+        _ peer: AppServerWebSocketFixture.Peer, upstream: BridgeFixture, blocked: OSAllocatedUnfairLock<BridgeTurnKey>, workspace: String, overflow: Bool
     ) throws {
         try peer.completeInitialization()
         var tasks: [BridgeTurnKey] = []
@@ -116,7 +116,7 @@ struct BridgeControlConnectionTests {
         ]
         let legacy = try #require(JSONSerialization.jsonObject(with: BridgeJSON.object(params).data()) as? [String: Any])
         let expected = try AppServerRPC.encode(method: "probe", id: 2, params: legacy)
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             let handshake = try peer.readMessage()
             try peer.send(["id": true, "result": ["userAgent": "invalid"]])
             try peer.reply(to: handshake, result: ["userAgent": "codex/0.162.0"])
@@ -200,7 +200,7 @@ struct BridgeControlConnectionTests {
         let unsupported = #"{"id":22,"method":"example/customRequest","params":{"text":"\#(prompt)"}}"#
         let failure = #"{"id":4,"error":{"code":-32602, "message":"\#(answer)","data":{"text":"\#(prompt)"}}}"#
         let sent = OSAllocatedUnfairLock(initialState: [String]())
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             func read() throws -> String {
                 let payload = try peer.readPayload(opcode: 1)
                 let raw = try #require(String(data: payload, encoding: .utf8))
@@ -283,7 +283,7 @@ struct BridgeControlConnectionTests {
         let messages: [BridgeJSON] = ([(replyMethod, .object(item))] + retained).map { method, params in
             ["method": .string(method), "params": params]
         }
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             try peer.completeInitialization()
             let request = try peer.readMessage()
             #expect(request["method"] as? String == "thread/items/list")
@@ -326,7 +326,7 @@ struct BridgeControlConnectionTests {
             "threadId": "t", "mode": "form", "requestedSchema": ["properties": ["token": ["default": "private"]]]
         ]]
         let result: BridgeJSON = ["action": "accept", "content": ["token": "secret"], "_meta": ["persist": "session"]]
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             let initialize = try peer.readMessage()
             try peer.sendRaw(request.data())
             try peer.reply(to: initialize, result: ["userAgent": "codex/0.162.0"])

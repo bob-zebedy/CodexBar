@@ -2,14 +2,14 @@ import Combine
 import Foundation
 import os
 
-nonisolated enum DataUpdateInterval: Int, CaseIterable, Sendable {
+nonisolated enum CodexStatusRefreshInterval: Int, CaseIterable, Sendable {
     case oneMinute = 60
     case twoMinutes = 120
     case threeMinutes = 180
     case fiveMinutes = 300
     case tenMinutes = 600
 
-    var duration: TimeInterval {
+    var seconds: TimeInterval {
         TimeInterval(rawValue)
     }
 
@@ -22,7 +22,7 @@ nonisolated enum DataUpdateInterval: Int, CaseIterable, Sendable {
             return 0
         }
 
-        return max(0, duration - now.timeIntervalSince(startedAt))
+        return max(0, seconds - now.timeIntervalSince(startedAt))
     }
 }
 
@@ -51,18 +51,18 @@ final class CodexStatusViewModel: ObservableObject {
     @Published private(set) var loadState: CodexLoadState = .loading
     @Published private(set) var codexConnectionInfo: CodexServerConnectionInfo?
     @Published private(set) var autoRefreshCountdownStartedAt: Date?
-    @Published private(set) var dataUpdateInterval: DataUpdateInterval
+    @Published private(set) var refreshIntervalOption: CodexStatusRefreshInterval
 
     /// 额度刷新完成后触发统计维护, 沿用本次刷新的触发来源
     private(set) var lastRefreshTrigger: LogTrigger = .launch
 
     @Published private(set) var isReconnecting = false
 
-    var autoRefreshInterval: TimeInterval {
-        dataUpdateInterval.duration
+    var autoRefreshIntervalSeconds: TimeInterval {
+        refreshIntervalOption.seconds
     }
 
-    private static let dataUpdateIntervalKey = "DataUpdate.intervalSeconds"
+    private static let refreshIntervalKey = "DataUpdate.intervalSeconds"
 
     private let fetchResults = CurrentValueSubject<CodexFetchOutcome?, Never>(nil)
     var fetchOutcomes: AnyPublisher<CodexFetchOutcome, Never> {
@@ -89,8 +89,8 @@ final class CodexStatusViewModel: ObservableObject {
         self.service = service
         self.serviceStatusMonitor = serviceStatusMonitor
         self.defaults = defaults
-        dataUpdateInterval = (defaults.object(forKey: Self.dataUpdateIntervalKey) as? Int)
-            .flatMap(DataUpdateInterval.init(rawValue:)) ?? .oneMinute
+        refreshIntervalOption = (defaults.object(forKey: Self.refreshIntervalKey) as? Int)
+            .flatMap(CodexStatusRefreshInterval.init(rawValue:)) ?? .oneMinute
     }
 
     deinit {
@@ -102,7 +102,7 @@ final class CodexStatusViewModel: ObservableObject {
     }
 
     func refreshIfNeeded(trigger: LogTrigger) {
-        guard dataUpdateInterval.remainingTime(since: autoRefreshCountdownStartedAt, now: Date()) == 0 else {
+        guard refreshIntervalOption.remainingTime(since: autoRefreshCountdownStartedAt, now: Date()) == 0 else {
             return
         }
 
@@ -119,13 +119,13 @@ final class CodexStatusViewModel: ObservableObject {
         scheduleAutoRefresh()
     }
 
-    func setDataUpdateInterval(_ interval: DataUpdateInterval) {
-        guard dataUpdateInterval != interval else {
+    func setRefreshIntervalOption(_ interval: CodexStatusRefreshInterval) {
+        guard refreshIntervalOption != interval else {
             return
         }
 
-        defaults.set(interval.rawValue, forKey: Self.dataUpdateIntervalKey)
-        dataUpdateInterval = interval
+        defaults.set(interval.rawValue, forKey: Self.refreshIntervalKey)
+        refreshIntervalOption = interval
         AppLog.settings.notice("数据更新间隔变更: seconds=\(interval.rawValue)")
         if autoRefreshTask != nil {
             scheduleAutoRefresh()
@@ -156,7 +156,7 @@ final class CodexStatusViewModel: ObservableObject {
 
         // 持续推送和慢查询不能挤占已到期的定时维护
         let trigger = trigger == .accountNotification && autoRefreshTask != nil
-            && dataUpdateInterval.remainingTime(since: autoRefreshCountdownStartedAt, now: Date()) == 0 ? .auto : trigger
+            && refreshIntervalOption.remainingTime(since: autoRefreshCountdownStartedAt, now: Date()) == 0 ? .auto : trigger
         notificationRefreshTask?.cancel()
         notificationRefreshTask = nil
         notificationSchedule.didStartRefresh(at: .now)
@@ -387,10 +387,10 @@ final class CodexStatusViewModel: ObservableObject {
 
     private var autoRefreshDelay: TimeInterval {
         guard let autoRefreshCountdownStartedAt else {
-            return autoRefreshInterval
+            return autoRefreshIntervalSeconds
         }
 
-        let remaining = dataUpdateInterval.remainingTime(since: autoRefreshCountdownStartedAt, now: Date())
+        let remaining = refreshIntervalOption.remainingTime(since: autoRefreshCountdownStartedAt, now: Date())
         return max(1, remaining)
     }
 }

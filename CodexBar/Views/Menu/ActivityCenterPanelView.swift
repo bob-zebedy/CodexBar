@@ -110,7 +110,7 @@ struct ActivityCenterPanelAnchorReader: NSViewRepresentable {
 // MARK: - 任务中心面板
 
 /// 并发任务中心, 展示等待, 运行, 最近完成和最近终止的任务
-struct ActivityCenterView: View {
+struct ActivityCenterPanelView: View {
     @ObservedObject var activityMonitor: ActivityMonitor
     @ObservedObject var presentationState: ActivityCenterPresentationState
     @ObservedObject var mainPanelSettings: MainPanelSettings

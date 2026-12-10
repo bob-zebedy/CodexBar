@@ -48,7 +48,7 @@ struct AppServerActivityTests {
     }
 
     private func turn(_ id: String = "turn", status: ActivityTurnStatus = .running) -> ActivityTurn {
-        ActivityTurn(id: id, status: status, rootTurnId: id, startedAt: now)
+        ActivityTurn(id: id, status: status, rootTurnID: id, startedAt: now)
     }
 
     private func message(_ method: String, params: String, id: Int? = nil) throws -> ActivityInput {
@@ -99,7 +99,7 @@ struct AppServerActivityTests {
         """), now: later)
         let state = try #require(reducer.states.values.first)
         #expect(state.lastProgressAt == later)
-        #expect(state.isWaitingApproval == true)
+        #expect(state.isWaitingForApproval == true)
         #expect(state.approvalChangedAt == now)
         #expect(events.isEmpty)
         #expect(reducer.pendingTokenUsageByTurn.isEmpty)
@@ -164,14 +164,14 @@ struct AppServerActivityTests {
         }
         #expect(accumulator.finalized(identifierStorage: .retained).metrics.toolCallCount == 1)
         let event = try #require(started.first)
-        let data = try AppServerEventRecord(activityData: event, recordedAt: now).jsonLineData()
+        let data = try HistoryEventRecord(activityData: event, recordedAt: now).jsonLineData()
         let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
         let activity = try #require(object["activityData"] as? [String: Any])
         #expect(activity["toolName"] as? String == expectedTool)
         #expect(activity["tool"] == nil)
         #expect(activity["commandActionTypes"] == nil)
         #expect((object["context"] as? [String: Any])?["itemType"] as? String == type)
-        let restored = try #require(AppServerEventRecord.decode(from: data).activityData)
+        let restored = try #require(HistoryEventRecord.decode(from: data).activityData)
         #expect(restored.toolName == expectedTool)
         #expect(restored.context?.itemType == type)
     }
@@ -188,7 +188,7 @@ struct AppServerActivityTests {
         ]}}
         """), now: now)
         let event = try #require(events.first)
-        let data = try AppServerEventRecord(activityData: event, recordedAt: now).jsonLineData()
+        let data = try HistoryEventRecord(activityData: event, recordedAt: now).jsonLineData()
         let storedText = try #require(String(data: data, encoding: .utf8))
         #expect(!storedText.contains("private"))
         let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
@@ -197,7 +197,7 @@ struct AppServerActivityTests {
         #expect(payload["commandActions"] == nil)
         #expect(payload["toolName"] == nil)
         #expect(payload["tool"] == nil)
-        let restored = try #require(AppServerEventRecord.decode(from: data).activityData)
+        let restored = try #require(HistoryEventRecord.decode(from: data).activityData)
         let approval = ActivityApproval(
             requestedAt: now, toolName: restored.toolName, sequence: 0,
             itemType: restored.context?.itemType, commandActionTypes: restored.commandActionTypes
@@ -237,7 +237,7 @@ struct AppServerActivityTests {
         let event = try #require(reducer.consume(input, now: now).first)
         #expect(event.toolName == nil)
         #expect(event.commandActionTypes == ["unknown"])
-        let data = try AppServerEventRecord(activityData: event).jsonLineData()
+        let data = try HistoryEventRecord(activityData: event).jsonLineData()
         let text = try #require(String(data: data, encoding: .utf8))
         #expect(!text.contains("private"))
         #expect(!text.contains("commandSummary"))
@@ -252,7 +252,7 @@ struct AppServerActivityTests {
         let event = try #require(events.first)
         #expect(event.toolName == name)
         #expect(event.commandActionTypes == nil)
-        let restored = try #require(AppServerEventRecord.decode(from: AppServerEventRecord(activityData: event).jsonLineData()).activityData)
+        let restored = try #require(HistoryEventRecord.decode(from: HistoryEventRecord(activityData: event).jsonLineData()).activityData)
         let approval = ActivityApproval(
             requestedAt: now, toolName: restored.toolName, sequence: 0,
             itemType: restored.context?.itemType, commandActionTypes: restored.commandActionTypes
@@ -274,7 +274,7 @@ struct AppServerActivityTests {
         {"threadId":"main","turnId":"turn","itemId":"command","commandActions":[{"type":"read"},{"type":"search"}]}
         """, id: 1), now: now.addingTimeInterval(1))
         let approval = try #require(approvals.first)
-        let restored = try #require(AppServerEventRecord.decode(from: AppServerEventRecord(activityData: approval).jsonLineData()).activityData)
+        let restored = try #require(HistoryEventRecord.decode(from: HistoryEventRecord(activityData: approval).jsonLineData()).activityData)
         let enteredWaiting = task.recordApprovalRequest(from: restored)
         #expect(enteredWaiting)
         let others = try reducer.consume(message("item/started", params: """
@@ -282,7 +282,7 @@ struct AppServerActivityTests {
         """), now: now.addingTimeInterval(2))
         try task.mergeMetadata(from: #require(others.first))
         try task.resumeExecution(from: #require(others.first))
-        #expect(task.state == .waitingApproval)
+        #expect(task.state == .waitingForApproval)
         let lifecycle = try #require(reducer.states[ActivityTurnReference(threadID: "main", turnID: "turn")])
         task.mergeExecutionLifecycle(lifecycle, owner: ActivityExecutionKey(agentThreadID: nil, turnID: "turn"))
         #expect(task.displayedApproval?.toolName == nil)
@@ -303,9 +303,9 @@ struct AppServerActivityTests {
         #expect(events.first?.context?.itemType == "commandExecution")
         #expect(events.first?.toolName == nil)
         let key = ActivityTurnReference(threadID: "main", turnID: "turn")
-        #expect(reducer.states[key]?.isWaitingApproval == true)
+        #expect(reducer.states[key]?.isWaitingForApproval == true)
         #expect(try reducer.consume(message("serverRequest/resolved", params: #"{"threadId":"main","requestId":1}"#), now: now).isEmpty)
-        #expect(reducer.states[key]?.isWaitingApproval == false)
+        #expect(reducer.states[key]?.isWaitingForApproval == false)
     }
 
     @Test func snapshotWaitingDoesNotInventHistoricalApprovalCount() throws {
@@ -314,7 +314,7 @@ struct AppServerActivityTests {
         {"threadId":"main","status":{"type":"active","activeFlags":["waitingOnApproval"]}}
         """), now: now)
         #expect(events.isEmpty)
-        #expect(reducer.states.values.first?.isWaitingApproval == true)
+        #expect(reducer.states.values.first?.isWaitingForApproval == true)
     }
 
     @Test func detachedHistoryWithoutTerminalTimestampDoesNotEndLiveTask() throws {
@@ -395,12 +395,12 @@ struct AppServerActivityTests {
         _ = try reducer.consume(message("serverRequest/resolved", params: #"{"threadId":"main","requestId":999}"#), now: now)
         #expect(reducer.states[reference]?.pendingApprovals.count == 2)
         _ = try reducer.consume(message("serverRequest/resolved", params: #"{"threadId":"main","requestId":1}"#), now: now)
-        #expect(reducer.states.values.first?.isWaitingApproval == true)
+        #expect(reducer.states.values.first?.isWaitingForApproval == true)
         try task.mergeExecutionLifecycle(#require(reducer.states[reference]), owner: owner)
-        #expect(task.state == .waitingApproval)
+        #expect(task.state == .waitingForApproval)
         #expect(task.displayedApproval?.commandActionTypes == ["search"])
         _ = try reducer.consume(message("serverRequest/resolved", params: #"{"threadId":"main","requestId":2}"#), now: now)
-        #expect(reducer.states.values.first?.isWaitingApproval == false)
+        #expect(reducer.states.values.first?.isWaitingForApproval == false)
         try task.mergeExecutionLifecycle(#require(reducer.states[reference]), owner: owner)
         #expect(task.state == .running)
         #expect(task.snapshot.approvalActionText == nil)
@@ -416,22 +416,22 @@ struct AppServerActivityTests {
         _ = try reducer.consume(message(method, params: params), now: now)
         let state = try #require(reducer.states[ActivityTurnReference(threadID: "main", turnID: "turn")])
         #expect(state.pendingApprovals.isEmpty)
-        #expect(state.isWaitingApproval == false)
+        #expect(state.isWaitingForApproval == false)
     }
 
     @Test func eachChildTurnUsesItsDeclaredRoot() throws {
         var reducer = try prepared()
         var parentTurn = turn()
-        parentTurn.items = [ActivityItem(id: "spawn", type: .subAgentActivity, agentThreadId: "child", kind: "started", reasoningEffort: "low")]
+        parentTurn.items = [ActivityItem(id: "spawn", type: .subAgentActivity, agentThreadID: "child", kind: "started", reasoningEffort: "low")]
         _ = try reducer.reconcile(thread: thread(), turns: [parentTurn], now: now)
         let child = try thread("child", source: #"{"subAgent":{"thread_spawn":{"parent_thread_id":"main"}}}"#)
         var first = turn("child-turn")
-        first.rootTurnId = "turn"
+        first.rootTurnID = "turn"
         _ = reducer.reconcile(thread: child, turns: [first], now: now)
-        let next = ActivityTurn(id: "next", status: .running, rootTurnId: "next", startedAt: now.addingTimeInterval(10))
+        let next = ActivityTurn(id: "next", status: .running, rootTurnID: "next", startedAt: now.addingTimeInterval(10))
         _ = try reducer.reconcile(thread: thread(), turns: [next], now: now.addingTimeInterval(10))
         var followup = turn("child-followup")
-        followup.rootTurnId = "next"
+        followup.rootTurnID = "next"
         _ = reducer.reconcile(thread: child, turns: [followup], now: now.addingTimeInterval(11))
         #expect(reducer.states[.init(threadID: "child", turnID: first.id)]?.rootTurnID == "turn")
         let state = reducer.states[ActivityTurnReference(threadID: "child", turnID: followup.id)]
@@ -455,7 +455,7 @@ struct AppServerActivityTests {
         var reducer = AppServerActivityReducer()
         let child = try thread("child", source: #"{"subAgent":{"thread_spawn":{"parent_thread_id":"middle"}}}"#)
         var childTurn = turn("child-turn")
-        childTurn.rootTurnId = "turn"
+        childTurn.rootTurnID = "turn"
         _ = reducer.reconcile(thread: child, turns: [childTurn], now: now)
         #expect(reducer.missingRootTurns()["middle"] == ["turn"])
         _ = try reducer.consume(usageMessage(15, thread: "child", turn: "child-turn"), now: now)
@@ -512,7 +512,7 @@ struct AppServerActivityTests {
         var child = try thread("child", source: #"{"subAgent":{"thread_spawn":{"parent_thread_id":"main"}}}"#)
         child.reasoningEffort = nil
         var childTurn = turn("child-turn")
-        childTurn.rootTurnId = "turn"
+        childTurn.rootTurnID = "turn"
         _ = reducer.reconcile(thread: child, turns: [childTurn], now: now)
         #expect(reducer.missingSubagentParents().isEmpty)
         #expect(reducer.states[.init(threadID: "child", turnID: "child-turn")]?.effort == "low")
@@ -523,11 +523,11 @@ struct AppServerActivityTests {
         var child = try thread("child", source: #"{"subAgent":{"thread_spawn":{"parent_thread_id":"main"}}}"#)
         child.reasoningEffort = nil
         var childTurn = turn("child-turn")
-        childTurn.rootTurnId = "turn"
+        childTurn.rootTurnID = "turn"
         _ = reducer.reconcile(thread: child, turns: [childTurn], now: now)
         #expect(reducer.missingSubagentParents() == ["main"])
         var parentTurn = turn()
-        parentTurn.items = [ActivityItem(id: "spawn", type: .subAgentActivity, agentThreadId: "child", kind: "started", model: "child-model", reasoningEffort: "low")]
+        parentTurn.items = [ActivityItem(id: "spawn", type: .subAgentActivity, agentThreadID: "child", kind: "started", model: "child-model", reasoningEffort: "low")]
         let events = try reducer.reconcile(thread: thread(), turns: [parentTurn], now: now)
         #expect(events.isEmpty)
         #expect(reducer.missingSubagentParents().isEmpty)

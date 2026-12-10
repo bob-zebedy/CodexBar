@@ -1,12 +1,12 @@
 import SwiftUI
 
 extension EnvironmentValues {
-    @Entry var bridgeListening = false
+    @Entry var isBridgeListening = false
 }
 
 struct BridgeSettingsPage<Content: View, Actions: View>: View {
-    @Environment(\.bridgeListening) private var listening
-    @AppStorage(BridgeRuntime.enabledKey) private var enabled = false
+    @Environment(\.isBridgeListening) private var isListening
+    @AppStorage(BridgeRuntime.enabledKey) private var isEnabled = false
     let errorMessage: String?
     let content: Content
     let actions: Actions
@@ -18,10 +18,10 @@ struct BridgeSettingsPage<Content: View, Actions: View>: View {
     }
 
     private var statusTitle: LocalizedStringKey {
-        if listening {
+        if isListening {
             return "bridge.status.enabled"
         }
-        return enabled ? "bridge.status.not-running" : "bridge.status.disabled"
+        return isEnabled ? "bridge.status.not-running" : "bridge.status.disabled"
     }
 
     var body: some View {
@@ -41,7 +41,7 @@ struct BridgeSettingsPage<Content: View, Actions: View>: View {
             Divider()
             HStack(spacing: 8) {
                 Circle()
-                    .fill(listening ? Color.green : Color.secondary)
+                    .fill(isListening ? Color.green : Color.secondary)
                     .frame(width: 7, height: 7)
                 Text(statusTitle)
                     .font(.caption)

@@ -173,18 +173,18 @@ struct ActivityPresentationTests {
             id: UUID(), projectName: nil, modelName: nil, effort: nil,
             completedAt: TestFixtures.now, duration: 30, threadID: "completed-thread"
         )
-        let snapshot = ActivitySnapshot(waitingTasks: [], runningTasks: [], recentCompletions: [completion], recentTerminations: [])
+        let snapshot = ActivitySnapshot(approvalWaitingTasks: [], runningTasks: [], recentCompletions: [completion], recentTerminations: [])
         var selection = ActivityCardSelection()
         selection.update(snapshot: snapshot, isHealthy: true, now: TestFixtures.now)
         #expect(selection.current == .completed(completion))
-        #expect(snapshot.hasTaskCenterContent)
+        #expect(snapshot.hasActivityCenterContent)
         #expect(!snapshot.hasActiveTasks)
     }
 
     @Test func waitingTaskTakesPriorityOverRunningTask() {
         let waiting = task(thread: "waiting-thread")
         let running = task(thread: "running-thread")
-        let snapshot = ActivitySnapshot(waitingTasks: [waiting], runningTasks: [running], recentCompletions: [], recentTerminations: [])
+        let snapshot = ActivitySnapshot(approvalWaitingTasks: [waiting], runningTasks: [running], recentCompletions: [], recentTerminations: [])
         var selection = ActivityCardSelection()
         selection.update(snapshot: snapshot, isHealthy: true, now: TestFixtures.now)
         #expect(selection.current == .waiting(waiting))

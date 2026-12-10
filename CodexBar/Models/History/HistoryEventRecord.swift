@@ -1,7 +1,7 @@
 import Foundation
 
 /// 事件记录保存活动事实和 Token 原始观测, 聚合重建以这些记录为来源
-nonisolated struct AppServerEventRecord: Codable, Equatable {
+nonisolated struct HistoryEventRecord: Codable, Equatable {
     enum Kind: String, Codable { case activityData, tokenUsage }
 
     static let schemaVersion = 1

@@ -43,7 +43,7 @@ struct ActivityRecoveryTests {
         defer { try? FileManager.default.removeItem(at: socketURL) }
         let release = DispatchSemaphore(value: 0)
         defer { release.signal() }
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             try peer.completeInitialization()
             let loaded = try peer.readMessage()
             try peer.reply(to: loaded, result: ["data": []])
@@ -87,7 +87,7 @@ struct ActivityRecoveryTests {
         let release = DispatchSemaphore(value: 0)
         defer { release.signal() }
         let timestamp = Date().timeIntervalSince1970
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             try peer.completeInitialization()
             let loaded = try peer.readMessage()
             try peer.reply(to: loaded, result: ["data": ["thread"]])
@@ -144,7 +144,7 @@ struct ActivityRecoveryTests {
         let release = DispatchSemaphore(value: 0)
         defer { release.signal() }
         let timestamp = Date().timeIntervalSince1970
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             try peer.completeInitialization()
             let loaded = try peer.readMessage()
             try peer.reply(to: loaded, result: ["data": ["thread"]])

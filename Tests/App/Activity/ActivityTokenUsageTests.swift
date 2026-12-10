@@ -114,12 +114,12 @@ struct ActivityTokenUsageTests {
         monitor.graph.applyActiveTokenUsage(initial)
         #expect(monitor.graph.tasks[key]?.snapshot == running)
 
-        monitor.graph.tasks[key]?.state = .waitingApproval
+        monitor.graph.tasks[key]?.state = .waitingForApproval
         let updated = [state(root, input: 200, terminal: nil), state(child, input: 300)]
         monitor.graph.applyActiveTokenUsage(updated)
         let waiting = try #require(monitor.graph.tasks[key]?.snapshot)
         #expect(waiting.tokenUsage?.totalTokens == 520)
-        #expect(monitor.graph.tasks[key]?.state == .waitingApproval)
+        #expect(monitor.graph.tasks[key]?.state == .waitingForApproval)
         var presentations: [ActivityPresentationUpdate] = []
         let presentation = monitor.presentationPublisher.sink { presentations.append($0) }
         defer { presentation.cancel()
@@ -351,7 +351,7 @@ struct ActivityTokenUsageTests {
         #expect(graph.terminalTokenUsageRequests.count == 1)
     }
 
-    @Test(arguments: [ActivityTaskState.running, .waitingApproval])
+    @Test(arguments: [ActivityTaskState.running, .waitingForApproval])
     func tasksDoNotExpireWithoutProgress(state: ActivityTaskState) throws {
         let directory = try TestDirectory()
         defer { try? directory.remove() }

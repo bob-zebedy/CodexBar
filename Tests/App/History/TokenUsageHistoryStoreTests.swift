@@ -30,12 +30,12 @@ struct TokenUsageHistoryStoreTests {
         #expect(initial.first?.tokenUsage == expected)
         #expect(initial.first?.eventCount == 2)
         await HistoryDatabaseStore.shared(in: directory.url).releaseConnection()
-        #expect(try await store.loadSnapshot(now: now).aggregates == initial)
+        #expect(try await store.refreshSnapshot(now: now).aggregates == initial)
         let database = try HistoryDatabase(directoryURL: directory.url)
         try database.execute("UPDATE aggregates SET tokenUsage = ?", [.data(Data("broken".utf8))])
-        #expect(try await store.loadSnapshot(now: now).aggregates == initial)
+        #expect(try await store.refreshSnapshot(now: now).aggregates == initial)
         try database.execute("UPDATE aggregates SET tokenUsage = NULL")
-        #expect(try await store.loadSnapshot(now: now).aggregates == initial)
+        #expect(try await store.refreshSnapshot(now: now).aggregates == initial)
         try database.execute("UPDATE aggregates SET tokenUsage = ?", [.data(Data("broken".utf8))])
         let rebuilt = try await store.rebuild(for: [HistoryStorage.dateKey(for: now)])
         #expect(rebuilt.eventCount == 2)
@@ -43,7 +43,7 @@ struct TokenUsageHistoryStoreTests {
 
         let third = TestFixtures.tokenUsageObservation(id: "after-rebuild", at: now, tokenUsage: firstUsage)
         try await store.appendObservation(third, now: now)
-        let continued = try await store.loadSnapshot(now: now).aggregates
+        let continued = try await store.refreshSnapshot(now: now).aggregates
         #expect(continued.map(\.eventCount) == [3])
         #expect(continued.first?.tokenUsage == expected.adding(firstUsage))
     }
@@ -56,7 +56,7 @@ struct TokenUsageHistoryStoreTests {
         let dates = (0 ..< 5).map { now.addingTimeInterval(Double($0) * 86400) }
         let keys = dates.map(HistoryStorage.dateKey(for:))
         for index in [0, 1, 2] {
-            try database.append(AppServerEventRecord(
+            try database.append(HistoryEventRecord(
                 tokenUsage: TestFixtures.tokenUsageObservation(at: dates[index], tokenUsage: tokenUsage(10)), recordedAt: now
             ))
         }
@@ -91,7 +91,7 @@ struct TokenUsageHistoryStoreTests {
         try database.execute("""
         UPDATE aggregates SET tokenUsage = NULL
         """)
-        #expect(try await store.loadSnapshot(now: now).aggregates == result)
+        #expect(try await store.refreshSnapshot(now: now).aggregates == result)
     }
 
     @Test(arguments: [-1, 1])
@@ -130,7 +130,7 @@ struct TokenUsageHistoryStoreTests {
         try database.appendTokenUsage(latest)
         try database.appendTokenUsage(latest)
         let store = TokenUsageHistoryStore(directoryURL: directory.url)
-        let snapshot = try await store.loadSnapshot(now: now)
+        let snapshot = try await store.refreshSnapshot(now: now)
         #expect(snapshot.coverage == .complete)
         #expect(Dictionary(uniqueKeysWithValues: snapshot.aggregates.map { ($0.date, $0.tokenUsage.totalTokens) }) == [storedDate: 130, localDate: 20])
         #expect(snapshot.aggregates.reduce(0) { $0 + $1.eventCount } == 4)
@@ -158,7 +158,7 @@ struct TokenUsageHistoryStoreTests {
         let database = try HistoryDatabase(directoryURL: directory.url)
         try database.execute("UPDATE events SET payload = ? WHERE kind = 'tokenUsage'", [.data(Data("broken".utf8))])
         try database.execute("CREATE TRIGGER reject_tokenUsage BEFORE UPDATE OF tokenUsage ON aggregates BEGIN SELECT RAISE(ABORT, 'unexpected rewrite'); END")
-        let snapshot = try await store.loadSnapshot(now: now)
+        let snapshot = try await store.refreshSnapshot(now: now)
         #expect(snapshot.coverage == .complete)
         #expect(snapshot.aggregates == saved)
     }
@@ -176,7 +176,7 @@ struct TokenUsageHistoryStoreTests {
         try writer.execute("BEGIN IMMEDIATE")
         defer { try? writer.execute("ROLLBACK") }
         try await store.refreshPendingDates()
-        let snapshot = try await store.loadSnapshot(now: now)
+        let snapshot = try await store.refreshSnapshot(now: now)
         #expect(snapshot.coverage == .complete)
         #expect(snapshot.aggregates.first?.tokenUsage == tokenUsage(20))
     }
@@ -194,7 +194,7 @@ struct TokenUsageHistoryStoreTests {
         let database = try HistoryDatabase(directoryURL: directory.url)
         try database.execute("UPDATE events SET payload = ? WHERE identity = ?", [.data(Data("broken".utf8)), .text("tokenUsage:" + bad.id)])
         for _ in 0 ..< 2 {
-            let snapshot = try await store.loadSnapshot(now: now)
+            let snapshot = try await store.refreshSnapshot(now: now)
             #expect(snapshot.coverage == .partial([HistoryStorage.dateKey(for: yesterday)]))
             #expect(TokenUsageAggregate.tokenUsageByDate(snapshot.aggregates, now: now) == [
                 HistoryStorage.dateKey(for: yesterday): tokenUsage(10), HistoryStorage.dateKey(for: now): tokenUsage(20)
@@ -249,8 +249,8 @@ struct TokenUsageHistoryStoreTests {
         TokenUsage(inputTokens: count, cachedInputTokens: 0, cacheWriteInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0, totalTokens: count)
     }
 
-    private func event(_ id: String, at date: Date) -> AppServerEventRecord {
-        AppServerEventRecord(activityData: ActivityDataRecord(
+    private func event(_ id: String, at date: Date) -> HistoryEventRecord {
+        HistoryEventRecord(activityData: ActivityDataRecord(
             timestamp: date, name: ActivityDataEventKind.toolStarted.rawValue, origin: .main, cwd: "/test",
             toolName: "read", commandActionTypes: nil, model: nil, effort: nil, threadID: "thread", turnID: "turn", agentThreadID: nil, id: id
         ), recordedAt: date)

@@ -23,10 +23,10 @@ struct CodexDesktopLaunchSettingsTests {
         await #expect(throws: AppServerStartup.StartupError.self) { try await startup.ensureStarted() }
         #expect(!settings.isUpdating && environment.writes == 0)
 
-        let daemon = try SharedServerFixture(connections: 2) { _ in }
+        let daemon = try AppServerWebSocketFixture(connections: 2) { _ in }
         defer { daemon.close() }
         try fixture.link(daemon, at: startupSocket)
-        let rpc = enabled ? try SharedServerFixture(handshakePath: "/rpc") { _ in } : nil
+        let rpc = enabled ? try AppServerWebSocketFixture(handshakePath: "/rpc") { _ in } : nil
         defer { rpc?.close() }
         if let rpc {
             try fixture.link(rpc)
@@ -52,7 +52,7 @@ struct CodexDesktopLaunchSettingsTests {
         let fixture = try Fixture(homeSuffix: "-\(name)")
         defer { fixture.remove() }
         let settings = fixture.settings
-        let server = try SharedServerFixture(handshakePath: "/rpc") { _ in }
+        let server = try AppServerWebSocketFixture(handshakePath: "/rpc") { _ in }
         defer { server.close() }
         try fixture.link(server)
 
@@ -68,7 +68,7 @@ struct CodexDesktopLaunchSettingsTests {
         let parts = url.path(percentEncoded: true).components(separatedBy: ":")
         try #require(parts.count == 2 && parts[1] == "/rpc" && url.fragment == nil)
 
-        let replacement = try SharedServerFixture(handshakePath: "/rpc") { _ in }
+        let replacement = try AppServerWebSocketFixture(handshakePath: "/rpc") { _ in }
         defer { replacement.close() }
         try FileManager.default.removeItem(at: fixture.socket)
         try fixture.link(replacement)
@@ -109,7 +109,7 @@ struct CodexDesktopLaunchSettingsTests {
             try #require(try await waitForCondition(timeout: .seconds(2), pollInterval: .milliseconds(10)) { settings.hasMismatch })
             #expect(settings.updateFailed && !settings.isEnabled && environment.writes == 0)
 
-            let server = try SharedServerFixture(handshakePath: "/rpc") { _ in }
+            let server = try AppServerWebSocketFixture(handshakePath: "/rpc") { _ in }
             defer { server.close() }
             try fixture.link(server)
             settings.setEnabled(true)
@@ -137,7 +137,7 @@ struct CodexDesktopLaunchSettingsTests {
         try #require(try await waitForCondition(timeout: .seconds(2), pollInterval: .milliseconds(10)) { !settings.hasMismatch })
         try #require(settings.updateFailed && settings.canRestore)
 
-        let server = try SharedServerFixture(handshakePath: "/rpc") { _ in }
+        let server = try AppServerWebSocketFixture(handshakePath: "/rpc") { _ in }
         defer { server.close() }
         try fixture.link(server)
         settings.restore()
@@ -154,7 +154,7 @@ struct CodexDesktopLaunchSettingsTests {
         defer { fixture.remove() }
         let settings = fixture.settings
         let environment = fixture.environment
-        let server = try SharedServerFixture(connections: 2, handshakePath: "/rpc") { _ in }
+        let server = try AppServerWebSocketFixture(connections: 2, handshakePath: "/rpc") { _ in }
         defer { server.close() }
         try fixture.link(server)
         let forceKey = "CODEX_APP_SERVER_FORCE_CLI"
@@ -196,7 +196,7 @@ struct CodexDesktopLaunchSettingsTests {
                 throw POSIXError(.EACCES)
             }
         }
-        let server = try SharedServerFixture(handshakePath: "/rpc") { _ in }
+        let server = try AppServerWebSocketFixture(handshakePath: "/rpc") { _ in }
         defer { server.close() }
         try fixture.link(server)
 
@@ -350,7 +350,7 @@ struct CodexDesktopLaunchSettingsTests {
                 throw POSIXError(.EACCES)
             }
         }
-        let server = try SharedServerFixture(handshakePath: "/rpc") { _ in }
+        let server = try AppServerWebSocketFixture(handshakePath: "/rpc") { _ in }
         defer { server.close() }
         try fixture.link(server)
         settings.setEnabled(true)
@@ -419,7 +419,7 @@ struct CodexDesktopLaunchSettingsTests {
             settings = CodexDesktopLaunchSettings(codexHome: home, defaults: preferences.defaults, isDesktopInstalled: { true }, launchctl: environment.run)
         }
 
-        func link(_ server: SharedServerFixture, at target: URL? = nil) throws {
+        func link(_ server: AppServerWebSocketFixture, at target: URL? = nil) throws {
             let target = target ?? socket
             let files = FileManager.default
             try files.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)

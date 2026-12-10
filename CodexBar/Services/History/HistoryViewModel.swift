@@ -36,7 +36,7 @@ final class HistoryViewModel: ObservableObject {
 
         refreshCoordinator.run(
             setRefreshing: { [weak self] in self?.isRefreshing = $0 },
-            operation: { [service = self.service] in await service.loadSnapshot() },
+            operation: { [service = self.service] in await service.refreshSnapshot() },
             commit: { [weak self] snapshot in
                 self?.snapshot = snapshot
                 self?.lastRefreshedAt = Date()
@@ -44,7 +44,7 @@ final class HistoryViewModel: ObservableObject {
         )
     }
 
-    /// SyncScheduler 串行调度每次维护刷新, 此处无需检查并发
+    /// HistoryWorkScheduler 串行调度每次维护刷新, 此处无需检查并发
     /// 返回本轮维护计数, 无变化时返回 nil, 调用方据此决定是否记录收尾日志
     func refreshMaintenance(
         synchronize: Bool,
@@ -56,7 +56,7 @@ final class HistoryViewModel: ObservableObject {
             isRefreshing = false
         }
 
-        let result = await service.loadSnapshotWithMaintenance(
+        let result = await service.refreshSnapshotWithMaintenance(
             synchronize: synchronize,
             trigger: trigger
         )

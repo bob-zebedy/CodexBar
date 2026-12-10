@@ -1,12 +1,12 @@
 import Foundation
 
 nonisolated enum CodexPercentageFormat {
-    static func string(from percent: Int) -> String {
+    static func string(from percent: Int, locale: Locale = .autoupdatingCurrent) -> String {
         percent.formatted(
             .percent
                 .scale(1)
                 .precision(.fractionLength(0))
-                .locale(.autoupdatingCurrent)
+                .locale(locale)
         )
     }
 }

@@ -3,7 +3,7 @@ import os
 
 /// 维护或刷新期间收到的同步请求先入队, 多次请求合并执行
 @MainActor
-final class SyncScheduler {
+final class HistoryWorkScheduler {
     typealias RebuildCompletion = (Result<HistoryDataRebuildSummary, Error>) -> Void
     typealias RebuildHandler = ([String], @escaping RebuildCompletion) -> Void
 
@@ -61,7 +61,7 @@ final class SyncScheduler {
                 "reason=\(activation.rawValue)"
             )
             AppLog.sync.notice("同步已跳过: \(details, privacy: .public)")
-            clearPendingSync()
+            cancelSyncKeepingLocalMaintenance()
             return
         }
 
@@ -79,7 +79,7 @@ final class SyncScheduler {
         drain()
     }
 
-    private func clearPendingSync() {
+    private func cancelSyncKeepingLocalMaintenance() {
         if let runningWork, runningWork.synchronizes {
             // 同步取消时, 仍需完成这轮本地维护
             if let trigger = runningWork.localMaintenanceTrigger {

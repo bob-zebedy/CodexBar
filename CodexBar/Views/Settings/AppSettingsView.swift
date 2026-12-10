@@ -9,6 +9,7 @@ struct AppSettingsView: View {
     @EnvironmentObject private var statusViewModel: CodexStatusViewModel
     @EnvironmentObject private var appUpdater: AppUpdater
     @EnvironmentObject private var animationState: SettingsWindowAnimationState
+    @Environment(\.locale) private var locale
     @StateObject private var loginItemSettings = LoginItemSettings()
     @StateObject private var codexVersions = CodexVersionViewModel()
     @ObservedObject var syncSettings: SyncSettings
@@ -22,7 +23,7 @@ struct AppSettingsView: View {
     @ObservedObject var autoResetSettings: AutoResetSettings
     @ObservedObject var keepAliveController: KeepAliveController
     let onSyncChanged: (Bool) -> Void
-    let onRebuildHistoryData: SyncScheduler.RebuildHandler
+    let onRebuildHistoryData: HistoryWorkScheduler.RebuildHandler
     let onOptionsAction: (SettingsOptionsPanelAction) -> Void
     let onOpenBridge: () -> Void
     let onOpenSourceLicenses: () -> Void
@@ -290,7 +291,7 @@ private extension AppSettingsView {
             }
             syncRow
             LiquidGlassDivider()
-            dataUpdateIntervalRow
+            refreshIntervalRow
             LiquidGlassDivider()
             rebuildHistoryDataRow
         }
@@ -446,7 +447,7 @@ private extension AppSettingsView {
 
     // MARK: - 高级页各行
 
-    var dataUpdateIntervalRow: some View {
+    var refreshIntervalRow: some View {
         HStack(spacing: SettingsRowMetrics.spacing) {
             Image(systemName: "timer")
                 .frame(width: SettingsRowMetrics.iconWidth)
@@ -456,10 +457,10 @@ private extension AppSettingsView {
             SettingsOptionsPicker(
                 title: "settings.data-update.interval.title",
                 selection: Binding(
-                    get: { statusViewModel.dataUpdateInterval },
-                    set: { statusViewModel.setDataUpdateInterval($0) }
+                    get: { statusViewModel.refreshIntervalOption },
+                    set: { statusViewModel.setRefreshIntervalOption($0) }
                 ),
-                options: DataUpdateInterval.allCases,
+                options: CodexStatusRefreshInterval.allCases,
                 label: { $0.title }
             )
         }
@@ -468,14 +469,15 @@ private extension AppSettingsView {
 
     var autoResetRow: some View {
         let isEnabled = autoResetSettings.isEnabled
-        let canShowOptions = isEnabled && keepAliveController.powerHelperStatus == .enabled
+        let canShowOptions = isEnabled && keepAliveController.powerHelperRegistrationStatus == .enabled
         let caption = autoResetCaption
+        let remainingQuotaThresholdText = CodexPercentageFormat.string(from: 80, locale: locale)
 
         return SettingsRowWithCaption(caption) {
             SettingsToggleRow(
                 icon: "arrow.counterclockwise.circle",
                 title: "settings.auto-reset.title",
-                help: "settings.auto-reset.title.help",
+                help: .init("settings.auto-reset.title.help", defaultValue: "\(remainingQuotaThresholdText)"),
                 isOn: Binding(
                     get: { autoResetSettings.isEnabled },
                     set: { enabled in
@@ -581,7 +583,7 @@ private extension AppSettingsView {
     }
 
     func requestPowerHelperConfirmation(title: String, details: String, onConfirm: @escaping () -> Void) {
-        let message = switch keepAliveController.powerHelperStatus {
+        let message = switch keepAliveController.powerHelperRegistrationStatus {
         case .notRegistered, .notFound:
             "\(String(localized: "power-helper.status.install-and-authorize"))\n\(details)"
         case .requiresApproval:

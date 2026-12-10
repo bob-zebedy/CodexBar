@@ -57,7 +57,7 @@ struct ActivityReconciliationTests {
         let state = Mutex(Scenario(failure: failure))
         let initial = ContinuousClock.now
         let clock = Mutex(initial)
-        let server = try SharedServerFixture { try Self.serve($0, state: state) }
+        let server = try AppServerWebSocketFixture { try Self.serve($0, state: state) }
         defer { server.close() }
         let monitor = ActivityMonitor(
             protectionSettings: ProtectionSettings(defaults: preferences.defaults),
@@ -126,7 +126,7 @@ struct ActivityReconciliationTests {
         let initial = ContinuousClock.now
         let recovery = UUID()
         let clock = Mutex(initial)
-        let server = try SharedServerFixture { try Self.serve($0, state: state) }
+        let server = try AppServerWebSocketFixture { try Self.serve($0, state: state) }
         defer { server.close() }
         var ready = false
         var disconnected = false
@@ -189,7 +189,7 @@ struct ActivityReconciliationTests {
         let state = Mutex(Scenario(failure: failure))
         let clock = ContinuousClock.now
         let recovery = UUID()
-        let server = try SharedServerFixture { try Self.serve($0, state: state) }
+        let server = try AppServerWebSocketFixture { try Self.serve($0, state: state) }
         defer { server.close() }
         var ready = false
         var disconnected = false
@@ -227,13 +227,13 @@ struct ActivityReconciliationTests {
                     #expect(update.graph.tasks[key] == nil)
                     #expect(update.graph.recentlyEndedTaskAt[key] != nil)
                 } else {
-                    #expect(update.graph.tasks[key]?.state == (stage == 1 ? .running : .waitingApproval))
+                    #expect(update.graph.tasks[key]?.state == (stage == 1 ? .running : .waitingForApproval))
                 }
             }
             #expect(state.withLock { $0.reads } == ["missing": 2, "normal": 2 + stage])
         }
         #expect(publishedStates.contains(.running))
-        #expect(publishedStates.contains(.waitingApproval))
+        #expect(publishedStates.contains(.waitingForApproval))
         #expect(!disconnected)
         #expect(await reader.stop())
         try server.finish()
@@ -244,7 +244,7 @@ struct ActivityReconciliationTests {
         let directory = try TestDirectory()
         defer { try? directory.remove() }
         let state = Mutex(Scenario())
-        let server = try SharedServerFixture(connections: 2) { try Self.serve($0, state: state) }
+        let server = try AppServerWebSocketFixture(connections: 2) { try Self.serve($0, state: state) }
         defer { server.close() }
         var bootstraps = [ActivityUpdate]()
         var disconnected = false
@@ -286,7 +286,7 @@ struct ActivityReconciliationTests {
         let initial = ContinuousClock.now
         let clock = Mutex(initial)
         let recovery = UUID()
-        let server = try SharedServerFixture { try Self.serve($0, state: state) }
+        let server = try AppServerWebSocketFixture { try Self.serve($0, state: state) }
         defer { server.close() }
         var ready = false
         let reader = AppServerActivityReader(
@@ -330,7 +330,7 @@ struct ActivityReconciliationTests {
         let initial = ContinuousClock.now
         let clock = Mutex(initial)
         let recovery = UUID()
-        let server = try SharedServerFixture { try Self.serve($0, state: state) }
+        let server = try AppServerWebSocketFixture { try Self.serve($0, state: state) }
         defer { server.close() }
         var ready = false
         let reader = AppServerActivityReader(
@@ -428,7 +428,7 @@ struct ActivityReconciliationTests {
         }
     }
 
-    private nonisolated static func serve(_ peer: SharedServerFixture.Peer, state: borrowing Mutex<Scenario>) throws {
+    private nonisolated static func serve(_ peer: AppServerWebSocketFixture.Peer, state: borrowing Mutex<Scenario>) throws {
         while let request = try? peer.readMessage() {
             let method = request["method"] as? String ?? ""
             let id = (request["params"] as? [String: Any])?["threadId"] as? String ?? ""
@@ -483,7 +483,7 @@ struct ActivityReconciliationTests {
         }
     }
 
-    private nonisolated static func sendStage(_ peer: SharedServerFixture.Peer, snapshot: Scenario) throws {
+    private nonisolated static func sendStage(_ peer: AppServerWebSocketFixture.Peer, snapshot: Scenario) throws {
         if snapshot.stage == 1 || snapshot.stage == 3 {
             try peer.send(["method": snapshot.stage == 1 ? "turn/started" : "turn/completed", "params": ["threadId": "normal", "turn": snapshot.turn]])
         }

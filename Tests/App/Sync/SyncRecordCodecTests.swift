@@ -19,7 +19,7 @@ struct SyncRecordCodecTests {
         let aggregate = cached.activityData
         #expect(aggregate.counts.projectCounts.isEmpty && aggregate.counts.modelCounts.isEmpty)
         let record = CKRecord(recordType: "ActivityData", recordID: CKRecord.ID(recordName: "activityData_device-a_2026-09-15"))
-        try ActivityDataRecordCodec.apply(aggregate, deviceID: "device-a", to: record)
+        try ActivityDataSyncRecordCodec.apply(aggregate, deviceID: "device-a", to: record)
         #expect(Set(record.allKeys()) == [
             "schemaVersion", "aggregationVersion", "deviceID", "date", "activityData", "updatedAt"
         ])
@@ -33,26 +33,26 @@ struct SyncRecordCodecTests {
             #expect(encodedCounts[name] as? Int == count)
         }
         #expect(encodedCounts["eventCount"] is NSNull)
-        let restored = try #require(try ActivityDataRecordCodec.remoteDailyRecord(from: record))
+        let restored = try #require(try ActivityDataSyncRecordCodec.remoteDailyRecord(from: record))
         #expect(restored.deviceID == "device-a")
         #expect(restored.activityData == aggregate)
 
         var changed = aggregate
         changed.counts.turnAbortedCount = nil
         changed.counts.toolStartedCount = 0
-        try ActivityDataRecordCodec.apply(changed, deviceID: "device-a", to: record)
+        try ActivityDataSyncRecordCodec.apply(changed, deviceID: "device-a", to: record)
         let changedData = try #require(record["activityData"] as? Data)
         let changedCounts = try #require(JSONSerialization.jsonObject(with: changedData) as? [String: Any])
         #expect(changedCounts["turnAbortedCount"] is NSNull)
         #expect(changedCounts["toolStartedCount"] as? Int == 0)
-        let missing = try #require(try ActivityDataRecordCodec.remoteDailyRecord(from: record))
+        let missing = try #require(try ActivityDataSyncRecordCodec.remoteDailyRecord(from: record))
         #expect(missing.activityData.counts.turnAbortedCount == nil)
         #expect(missing.activityData.counts.toolStartedCount == 0)
 
         record["activityData"] = Data(#"{"projectCounts":{}}"#.utf8) as CKRecordValue
-        #expect(throws: DecodingError.self) { try ActivityDataRecordCodec.remoteDailyRecord(from: record) }
+        #expect(throws: DecodingError.self) { try ActivityDataSyncRecordCodec.remoteDailyRecord(from: record) }
         record["activityData"] = Data(#"{"projectCounts":{},"modelCounts":{},"turnCount":-1}"#.utf8) as CKRecordValue
-        #expect(throws: StorageCompatibilityError.incompleteSource) { try ActivityDataRecordCodec.remoteDailyRecord(from: record) }
+        #expect(throws: StorageCompatibilityError.incompleteSource) { try ActivityDataSyncRecordCodec.remoteDailyRecord(from: record) }
     }
 
     @Test(arguments: [nil, ""]) func cloudActivityDataRejectsMissingDevice(deviceID: String?) {
@@ -62,14 +62,14 @@ struct SyncRecordCodecTests {
         record["activityData"] = Data(#"{"projectCounts":{},"modelCounts":{}}"#.utf8) as CKRecordValue
         record["deviceID"] = deviceID as CKRecordValue?
         record["date"] = "2026-09-15" as CKRecordValue
-        #expect(throws: ActivityDataSyncError.self) { try ActivityDataRecordCodec.remoteDailyRecord(from: record) }
+        #expect(throws: ActivityDataSyncError.self) { try ActivityDataSyncRecordCodec.remoteDailyRecord(from: record) }
     }
 
     @Test func cloudAndCachedActivityDataRejectMismatchedIdentity() throws {
         let daily = SyncedActivityData(date: "2026-09-15")
         let record = CKRecord(recordType: "ActivityData", recordID: CKRecord.ID(recordName: "activityData_other_2026-09-15"))
-        try ActivityDataRecordCodec.apply(daily, deviceID: "device", to: record)
-        #expect(throws: ActivityDataSyncError.self) { try ActivityDataRecordCodec.remoteDailyRecord(from: record) }
+        try ActivityDataSyncRecordCodec.apply(daily, deviceID: "device", to: record)
+        #expect(throws: ActivityDataSyncError.self) { try ActivityDataSyncRecordCodec.remoteDailyRecord(from: record) }
         #expect(throws: DecodingError.self) {
             try TestFixtures.decode(
                 ActivityDataSyncRecord.self,

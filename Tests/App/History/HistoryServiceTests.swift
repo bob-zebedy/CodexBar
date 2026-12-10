@@ -11,7 +11,7 @@ struct HistoryServiceTests {
         let sync = SyncService(directoryURL: directory.url, isEnabled: { false })
         let history = HistoryService(directoryURL: directory.url, syncService: sync)
 
-        let result = await history.loadSnapshotWithMaintenance(synchronize: false, trigger: .manual)
+        let result = await history.refreshSnapshotWithMaintenance(synchronize: false, trigger: .manual)
         let counts = try #require(result.counts)
         #expect(counts.attemptedDateCount == 0)
         #expect(counts.failed == 1)
@@ -36,13 +36,13 @@ struct HistoryServiceTests {
         let previous = try #require(await fixture.database.activityDataRecords().first)
         let event = TestFixtures.event(.toolStarted, at: Date(), turn: "different")
         try fixture.directory.replaceHistory(
-            AppServerEventRecord(activityData: event).jsonLineData(),
+            HistoryEventRecord(activityData: event).jsonLineData(),
             date: fixture.date
         )
         _ = try await fixture.history.rebuildData(for: [fixture.date], synchronize: true)
         let updated = try #require(await fixture.database.activityDataRecords().first)
         #expect(updated.recordID == previous.recordID)
-        let counts = try #require(try ActivityDataRecordCodec.remoteDailyRecord(from: updated)?.activityData.counts)
+        let counts = try #require(try ActivityDataSyncRecordCodec.remoteDailyRecord(from: updated)?.activityData.counts)
         #expect(counts.eventCount == 1)
         #expect(counts.turnStartedCount == 0)
         #expect(counts.toolStartedCount == 1)
@@ -58,7 +58,7 @@ struct HistoryServiceTests {
         let unsupported = CKRecord(recordType: "ActivityData", recordID: CKRecord.ID(recordName: "future", zoneID: SyncTestFixtures.zone))
         unsupported["schemaVersion"] = 999 as CKRecordValue
         await fixture.database.injectChangesRecord(unsupported)
-        let result = await fixture.history.loadSnapshot(synchronize: true)
+        let result = await fixture.history.refreshSnapshot(synchronize: true)
         #expect(!result.isActivityDataComplete)
         #expect(try Data(contentsOf: cacheURL) == before)
         #expect(try await SyncTestFixtures.activityDataEventCount(fixture.database.activityDataRecords().first) == 9)
@@ -71,12 +71,12 @@ struct HistoryServiceTests {
         let outcome = try await fixture.history.rebuildData(for: [fixture.date], synchronize: false)
         #expect(outcome.summary.isSyncPending)
         await fixture.database.failActivityDataUpload(on: fixture.date)
-        _ = await fixture.history.loadSnapshot(synchronize: true)
+        _ = await fixture.history.refreshSnapshot(synchronize: true)
         #expect(try await SyncTestFixtures.activityDataEventCount(fixture.database.activityDataRecords().first) == 9)
         #expect(await fixture.database.deletedIDs.isEmpty)
         await fixture.database.repair()
         let restarted = HistoryService(directoryURL: fixture.directory.url, syncService: fixture.sync)
-        _ = await restarted.loadSnapshotWithMaintenance(synchronize: true, trigger: .auto)
+        _ = await restarted.refreshSnapshotWithMaintenance(synchronize: true, trigger: .auto)
         #expect(try await SyncTestFixtures.activityDataEventCount(fixture.database.activityDataRecords().first) == 1)
         #expect(await fixture.database.activityDataRecords().count == 1)
     }
@@ -106,11 +106,11 @@ struct HistoryServiceTests {
             try await fixture.history.rebuildData(for: [fixture.date], synchronize: true)
         }
         let restarted = HistoryService(directoryURL: fixture.directory.url, syncService: fixture.sync)
-        _ = await restarted.loadSnapshotWithMaintenance(synchronize: true, trigger: .auto)
+        _ = await restarted.refreshSnapshotWithMaintenance(synchronize: true, trigger: .auto)
         #expect(try await SyncTestFixtures.activityDataEventCount(fixture.database.activityDataRecords().first) == 9)
         #expect(await fixture.database.deletedIDs.isEmpty)
         try fixture.directory.replaceHistory(original, date: fixture.date)
-        _ = await restarted.loadSnapshotWithMaintenance(synchronize: true, trigger: .auto)
+        _ = await restarted.refreshSnapshotWithMaintenance(synchronize: true, trigger: .auto)
         #expect(try await SyncTestFixtures.activityDataEventCount(fixture.database.activityDataRecords().first) == 1)
     }
 
@@ -137,7 +137,7 @@ struct HistoryServiceTests {
         let history = HistoryService(directoryURL: fixture.directory.url, syncService: disabled)
         _ = try await history.rebuildData(for: [fixture.date], synchronize: true)
         #expect(try await SyncTestFixtures.activityDataEventCount(fixture.database.activityDataRecords().first) == 9)
-        _ = await fixture.history.loadSnapshot(synchronize: true)
+        _ = await fixture.history.refreshSnapshot(synchronize: true)
         #expect(try await SyncTestFixtures.activityDataEventCount(fixture.database.activityDataRecords().first) == 1)
     }
 
@@ -159,7 +159,7 @@ struct HistoryServiceTests {
             id: "appended-tool"
         )
         try await activityDataRecorder.record(event: event)
-        _ = await fixture.history.loadSnapshotWithMaintenance(synchronize: true, trigger: .auto)
+        _ = await fixture.history.refreshSnapshotWithMaintenance(synchronize: true, trigger: .auto)
         let remote = try #require(await fixture.database.activityDataRecords().first)
         #expect(try SyncTestFixtures.activityDataEventCount(remote) == 2)
         #expect(remote["sourceCheckpoint"] == nil)
@@ -195,8 +195,8 @@ struct HistoryServiceTests {
         let good = TestFixtures.tokenUsageObservation(id: "good", at: now, tokenUsage: .zero)
         let bad = TokenUsageObservation(id: "bad", observedAt: now, previous: SyncTestFixtures.counts(10), current: TokenUsageUpdate(total: .zero, last: .zero))
         let local = try HistoryDatabase(directoryURL: fixture.directory.url)
-        try local.append(AppServerEventRecord(tokenUsage: good, recordedAt: now))
-        try local.append(AppServerEventRecord(tokenUsage: bad, recordedAt: now))
+        try local.append(HistoryEventRecord(tokenUsage: good, recordedAt: now))
+        try local.append(HistoryEventRecord(tokenUsage: bad, recordedAt: now))
         let result = try await fixture.history.rebuildData(for: [fixture.date], synchronize: false)
         #expect(result.summary.rebuiltDateCount == 0)
         #expect(result.summary.eventCount == 1)
@@ -216,7 +216,7 @@ struct HistoryServiceTests {
             [.data(StorageJSON.stableEncoder.encode(previous)), .text(fixture.date)]
         )
         let remote = try #require(await fixture.database.activityDataRecords().first)
-        try ActivityDataRecordCodec.apply(previous.syncedAggregate, deviceID: #require(remote["deviceID"] as? String), to: remote)
+        try ActivityDataSyncRecordCodec.apply(previous.syncedAggregate, deviceID: #require(remote["deviceID"] as? String), to: remote)
         _ = try await fixture.database.modifyRecords(saving: [remote], deleting: [], savePolicy: .ifServerRecordUnchanged, atomically: false)
         _ = await fixture.sync.synchronizeIfEnabled(localActivityDataAggregates: [previous], trigger: .manual)
         let outcome = try await fixture.history.rebuildData(for: [fixture.date], synchronize: true)
@@ -242,10 +242,10 @@ struct HistoryServiceTests {
         let store = ActivityDataSyncStore(directoryURL: root)
         try store.saveState(ActivityDataSyncState(deviceID: "local"))
         try store.saveFetchedRecords([record.id: record], cursor: nil)
-        try HistoryDatabase(directoryURL: directory.url).append(AppServerEventRecord(activityData: TestFixtures.event(at: now)))
+        try HistoryDatabase(directoryURL: directory.url).append(HistoryEventRecord(activityData: TestFixtures.event(at: now)))
         let sync = SyncService(database: SyncDatabaseFixture(), directoryURL: root, isEnabled: { true })
         let history = HistoryService(directoryURL: directory.url, syncService: sync)
-        let snapshot = await history.loadSnapshot()
+        let snapshot = await history.refreshSnapshot()
         let day = UsageHeatmapDay.grid(usage: nil, history: snapshot, columnCount: 1, today: now).compactMap(\.self).first { $0.startDate == date }
         #expect(snapshot.unavailableActivityDataDates.contains(date))
         #expect(day?.activityData.turnCount == nil)
@@ -263,10 +263,10 @@ struct HistoryServiceTests {
         let date = HistoryStorage.dateKey(for: now)
         func entry(_ name: String, count: Int64) throws -> Data {
             let observation = TestFixtures.tokenUsageObservation(id: name, at: now, tokenUsage: SyncTestFixtures.counts(count))
-            return try AppServerEventRecord(tokenUsage: observation, recordedAt: now).jsonLineData()
+            return try HistoryEventRecord(tokenUsage: observation, recordedAt: now).jsonLineData()
         }
         try directory.replaceHistory(entry("first", count: 100) + entry("second", count: 200), date: date)
-        let initial = await history.loadSnapshot(synchronize: true)
+        let initial = await history.refreshSnapshot(synchronize: true)
         #expect(initial.tokenUsageByDate[date] == SyncTestFixtures.counts(300))
         let deviceID = try #require(ActivityDataSyncStore(directoryURL: directory.url).loadState().deviceID)
         let recordID = TokenUsageSync.recordID("tokenUsage_\(deviceID)_\(date)", zoneID: SyncTestFixtures.zone)
@@ -277,11 +277,11 @@ struct HistoryServiceTests {
         try HistoryDatabase(directoryURL: directory.url).execute("UPDATE events SET payload = ? WHERE identity = 'tokenUsage:second'", [.data(Data("broken".utf8))])
 
         let observation = TestFixtures.tokenUsageObservation(id: "healthy", at: today, tokenUsage: SyncTestFixtures.counts(700))
-        try directory.replaceHistory(AppServerEventRecord(tokenUsage: observation, recordedAt: today).jsonLineData(), date: goodDate)
-        let cached = await history.loadSnapshot()
+        try directory.replaceHistory(HistoryEventRecord(tokenUsage: observation, recordedAt: today).jsonLineData(), date: goodDate)
+        let cached = await history.refreshSnapshot()
         #expect(cached.tokenUsageByDate[goodDate] == SyncTestFixtures.counts(700))
         for _ in 0 ..< 2 {
-            let partial = await history.loadSnapshot(synchronize: true)
+            let partial = await history.refreshSnapshot(synchronize: true)
             #expect(partial.tokenUsageByDate[goodDate] == SyncTestFixtures.counts(700))
             #expect(partial.tokenUsageByDate[date] == SyncTestFixtures.counts(300))
             let saved = try #require(try await database.records(for: [recordID], desiredKeys: nil)[recordID]?.get())
@@ -293,7 +293,7 @@ struct HistoryServiceTests {
         UPDATE aggregates SET tokenUsage = NULL
         """)
         try directory.replaceHistory(entry("first", count: 80) + entry("second", count: 200), date: date)
-        let repaired = await history.loadSnapshot(synchronize: true)
+        let repaired = await history.refreshSnapshot(synchronize: true)
         #expect(repaired.tokenUsageByDate[date] == SyncTestFixtures.counts(280))
         let saved = try #require(try await database.records(for: [recordID], desiredKeys: nil)[recordID]?.get())
         #expect(try TokenUsageSync.dailyRecord(from: saved)?.tokenUsage == SyncTestFixtures.counts(280))
@@ -316,8 +316,8 @@ private struct HistoryRebuildFixture {
         history = HistoryService(directoryURL: directory.url, syncService: sync)
         let now = Date()
         date = HistoryStorage.dateKey(for: now)
-        try directory.replaceHistory(AppServerEventRecord(activityData: TestFixtures.event(at: now), recordedAt: now).jsonLineData(), date: date)
-        _ = await history.loadSnapshotWithMaintenance(synchronize: false, trigger: .manual)
+        try directory.replaceHistory(HistoryEventRecord(activityData: TestFixtures.event(at: now), recordedAt: now).jsonLineData(), date: date)
+        _ = await history.refreshSnapshotWithMaintenance(synchronize: false, trigger: .manual)
         local = try #require(HistoryDatabase(directoryURL: directory.url).activityDataAggregates().first)
         var remote = local
         remote.eventCount = 9

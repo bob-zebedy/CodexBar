@@ -2,11 +2,11 @@ import AppKit
 import QuartzCore
 import Testing
 
-struct AppearanceTransitionTests {
+struct WindowAppearanceTransitionTests {
     @Test func unanchoredSnapshotsChooseIndependentOriginsWithinCentralRegion() throws {
         var origins = [CGPoint]()
         for _ in 0 ..< 64 {
-            let view = AppearanceTransition.SnapshotView(image: NSImage(size: CGSize(width: 640, height: 240)))
+            let view = WindowAppearanceTransition.SnapshotView(image: NSImage(size: CGSize(width: 640, height: 240)))
             let mask = try #require(view.layer?.mask as? CAGradientLayer)
             let origin = mask.startPoint
             #expect(mask.type == .radial)
@@ -26,24 +26,24 @@ struct AppearanceTransitionTests {
         let origin = CGPoint(x: 580, y: 380)
         let outside = CGPoint.zero
         let inside = CGPoint(x: 420, y: 320)
-        #expect(AppearanceTransition.anchoredOrigin(from: origin, isSourceWindow: true, screenFrame: frame, mouseLocation: outside) == CGPoint(x: 0.75, y: 0.25))
-        #expect(AppearanceTransition.anchoredOrigin(from: origin, isSourceWindow: true, screenFrame: frame, mouseLocation: inside) == CGPoint(x: 0.75, y: 0.25))
-        #expect(AppearanceTransition.anchoredOrigin(from: origin, isSourceWindow: false, screenFrame: frame, mouseLocation: outside) == nil)
-        #expect(AppearanceTransition.anchoredOrigin(from: origin, isSourceWindow: false, screenFrame: frame, mouseLocation: inside) == CGPoint(x: 0.5, y: 0.5))
-        #expect(AppearanceTransition.anchoredOrigin(from: nil, isSourceWindow: false, screenFrame: frame, mouseLocation: outside) == nil)
+        #expect(WindowAppearanceTransition.anchoredOrigin(from: origin, isSourceWindow: true, screenFrame: frame, mouseLocation: outside) == CGPoint(x: 0.75, y: 0.25))
+        #expect(WindowAppearanceTransition.anchoredOrigin(from: origin, isSourceWindow: true, screenFrame: frame, mouseLocation: inside) == CGPoint(x: 0.75, y: 0.25))
+        #expect(WindowAppearanceTransition.anchoredOrigin(from: origin, isSourceWindow: false, screenFrame: frame, mouseLocation: outside) == nil)
+        #expect(WindowAppearanceTransition.anchoredOrigin(from: origin, isSourceWindow: false, screenFrame: frame, mouseLocation: inside) == CGPoint(x: 0.5, y: 0.5))
+        #expect(WindowAppearanceTransition.anchoredOrigin(from: nil, isSourceWindow: false, screenFrame: frame, mouseLocation: outside) == nil)
     }
 
     @Test func pointerAnchorUsesPanelCoordinatesWithoutClampingToRandomRegion() {
         let frame = CGRect(x: -900, y: -400, width: 640, height: 240)
         let inside = CGPoint(x: -884, y: -172)
-        #expect(AppearanceTransition.anchoredOrigin(from: nil, isSourceWindow: false, screenFrame: frame, mouseLocation: inside) == CGPoint(x: 0.025, y: 0.05))
+        #expect(WindowAppearanceTransition.anchoredOrigin(from: nil, isSourceWindow: false, screenFrame: frame, mouseLocation: inside) == CGPoint(x: 0.025, y: 0.05))
         for outside in [CGPoint(x: -901, y: -280), CGPoint(x: -259, y: -280), CGPoint(x: -580, y: -401), CGPoint(x: -580, y: -159)] {
-            #expect(AppearanceTransition.anchoredOrigin(from: nil, isSourceWindow: false, screenFrame: frame, mouseLocation: outside) == nil)
+            #expect(WindowAppearanceTransition.anchoredOrigin(from: nil, isSourceWindow: false, screenFrame: frame, mouseLocation: outside) == nil)
         }
     }
 
     @Test func manualRevealHasEqualHorizontalAndVerticalRadiiAfterResizing() throws {
-        let view = AppearanceTransition.SnapshotView(
+        let view = WindowAppearanceTransition.SnapshotView(
             image: NSImage(size: CGSize(width: 640, height: 240)),
             origin: CGPoint(x: 0.75, y: 0.5)
         )
@@ -64,7 +64,7 @@ struct AppearanceTransitionTests {
 
     @Test(arguments: [CGPoint(x: 0.8, y: 0.2), CGPoint(x: -0.5, y: 1.5)])
     func radialRevealCoversAllCornersIncludingOriginsOutsideWindow(_ origin: CGPoint) throws {
-        let view = AppearanceTransition.SnapshotView(
+        let view = WindowAppearanceTransition.SnapshotView(
             image: NSImage(size: CGSize(width: 640, height: 240)),
             origin: origin
         )
@@ -77,7 +77,7 @@ struct AppearanceTransitionTests {
     }
 
     @Test func interruptedDrawerMovementResetsWithoutRemovingRadialReveal() throws {
-        let view = AppearanceTransition.SnapshotView(image: NSImage(size: CGSize(width: 320, height: 240)))
+        let view = WindowAppearanceTransition.SnapshotView(image: NSImage(size: CGSize(width: 320, height: 240)))
         let layer = try #require(view.layer)
         let mask = try #require(layer.mask as? CAGradientLayer)
         let reveal = CABasicAnimation(keyPath: "locations")

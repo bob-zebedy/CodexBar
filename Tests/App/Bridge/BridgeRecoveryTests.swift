@@ -634,7 +634,7 @@ struct BridgeRecoveryTests {
             let route = await runtime.route(for: task)
             await runtime.disconnect(route)
             let restored = try await waitForCondition(timeout: .seconds(6), pollInterval: .milliseconds(25)) {
-                _ = await runtime.tick()
+                _ = await runtime.pollAndReconcile()
                 return await runtime.subscriptions[task]?.isTrackingTask == true
             }
             #expect(restored && resumes.withLock { $0 } == 2)
@@ -663,7 +663,7 @@ struct BridgeRecoveryTests {
             let approval = snapshot["nextAction"]["arguments"]
             try #require(approval["requestId"].text != nil)
             unavailable.withLock { $0 = true }
-            _ = await runtime.tick()
+            _ = await runtime.pollAndReconcile()
             #expect(historyFailures.withLock { $0 } == 1)
             _ = try await runtime.respond(approval, configurationID: owner, response: ["action": "decline"])
             #expect(upstream.answer == ["id": .integer(21), "result": ["decision": "decline"]])

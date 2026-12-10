@@ -86,7 +86,7 @@ extension KeepAliveController {
         }
     }
 
-    enum PowerHelperStatus: Equatable {
+    enum PowerHelperRegistrationStatus: Equatable {
         case notRegistered
         case enabled
         case requiresApproval
@@ -118,7 +118,7 @@ extension KeepAliveController {
         case requiresApproval
         case unavailable(String)
 
-        init(registration: PowerHelperStatus, packageIssue: PowerHelperPackageIssue?, registrationError: String?) {
+        init(registration: PowerHelperRegistrationStatus, packageIssue: PowerHelperPackageIssue?, registrationError: String?) {
             if let packageIssue {
                 self = .unavailable(packageIssue.message)
                 return
@@ -154,7 +154,7 @@ extension KeepAliveController {
         let blockReason: SleepBlockReason?
         let enabled: Bool
         let tasks: Bool
-        let powerHelper: PowerHelperStatus
+        let powerHelper: PowerHelperRegistrationStatus
         let refreshing: Bool
         let battery: Bool
         let limited: Bool

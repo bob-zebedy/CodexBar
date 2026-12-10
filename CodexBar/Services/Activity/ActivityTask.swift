@@ -55,7 +55,7 @@ struct ProtectionAttempt {
 
 nonisolated enum ActivityTaskState: Equatable {
     case running
-    case waitingApproval
+    case waitingForApproval
 }
 
 nonisolated struct PendingTerminalTask {
@@ -145,7 +145,7 @@ nonisolated struct ActivityTask {
     }
 
     var blockingWaitStartedAt: Date? {
-        [state == .waitingApproval ? stateChangedAt : nil, livePresentation?.blockingInputSince]
+        [state == .waitingForApproval ? stateChangedAt : nil, livePresentation?.blockingInputSince]
             .compactMap(\.self).min()
     }
 
@@ -292,7 +292,7 @@ nonisolated struct ActivityTask {
     }
 
     mutating func recordApprovalRequest(from event: ActivityDataRecord) -> Bool {
-        let wasWaiting = state == .waitingApproval
+        let wasWaiting = state == .waitingForApproval
         let owner = executionKey(for: event)
         recordExecutionEvent(event)
         if executions[owner]?.approval == nil {
@@ -302,7 +302,7 @@ nonisolated struct ActivityTask {
             )
         }
         refreshApprovalState(at: event.timestamp)
-        return !wasWaiting && state == .waitingApproval
+        return !wasWaiting && state == .waitingForApproval
     }
 
     mutating func mergeExecutionLifecycle(_ lifecycle: TurnLifecycleState, owner: ActivityExecutionKey) {
@@ -322,7 +322,7 @@ nonisolated struct ActivityTask {
         executions[owner] = execution
         if lifecycle.terminal != nil {
             finishExecution(owner, at: lifecycle.lastProgressAt ?? lastProgressAt)
-        } else if let waiting = lifecycle.isWaitingApproval, let changedAt = lifecycle.approvalChangedAt {
+        } else if let waiting = lifecycle.isWaitingForApproval, let changedAt = lifecycle.approvalChangedAt {
             var execution = executions[owner] ?? ActivityExecution()
             if waiting {
                 let approval = lifecycle.pendingApprovals.min {
@@ -353,11 +353,11 @@ nonisolated struct ActivityTask {
 
     private mutating func refreshApprovalState(at timestamp: Date, restoresRunning: Bool = false) {
         if let approval = displayedApproval {
-            if state != .waitingApproval {
-                state = .waitingApproval
+            if state != .waitingForApproval {
+                state = .waitingForApproval
                 stateChangedAt = approval.requestedAt
             }
-        } else if state == .waitingApproval || restoresRunning, state != .running {
+        } else if state == .waitingForApproval || restoresRunning, state != .running {
             state = .running
             stateChangedAt = timestamp
         }

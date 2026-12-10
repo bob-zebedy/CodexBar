@@ -38,7 +38,7 @@ struct ActivityLivePresentationTests {
         _ = try reducer.consume(message("item/agentMessage/delta", #""itemId":"answer","delta":"Test response""#), now: now.addingTimeInterval(2))
         #expect(try summary(reducer).waiting?.since == now)
         #expect(try summary(reducer).current.key == "waiting-input")
-        #expect(reducer.states.values.first?.isWaitingApproval == false)
+        #expect(reducer.states.values.first?.isWaitingForApproval == false)
     }
 
     private func userMessage(_ text: String, threadID: String = "thread-a", turnID: String = "turn-a") throws -> ActivityInput {
@@ -81,7 +81,7 @@ struct ActivityLivePresentationTests {
         _ = try reducer.consume(message("serverRequest/resolved", #""requestId":7"#, turn: false), now: now.addingTimeInterval(7))
         #expect(try summary(reducer).waiting == nil)
         #expect(reducer.states.values.first?.lastProgressAt == progress)
-        #expect(reducer.states.values.first?.isWaitingApproval == false)
+        #expect(reducer.states.values.first?.isWaitingForApproval == false)
     }
 
     @Test(arguments: [
@@ -132,7 +132,7 @@ struct ActivityLivePresentationTests {
         #expect(try summary(reducer).waiting == nil)
         #expect(try summary(reducer).current.key == "command")
         #expect(reducer.states.values.first?.lastProgressAt == progress)
-        #expect(reducer.states.values.first?.isWaitingApproval == false)
+        #expect(reducer.states.values.first?.isWaitingForApproval == false)
 
         _ = try reducer.consume(message("item/completed", """
         "item":{"id":"third","type":"agentMessage","delivery":"async","questions":[{"title":"Test question?"}]}
@@ -149,12 +149,12 @@ struct ActivityLivePresentationTests {
         var reducer = try prepared()
         _ = try reducer.consume(message("item/completed", #""item":{"id":"question","type":"agentMessage","delivery":"async","questions":[{"title":"Test question?"}]}"#), now: now)
         _ = try reducer.consume(message(method, #""itemId":"request","startedAtMs":1789459201000,"isBlocking":true"#, id: 7), now: now.addingTimeInterval(1))
-        let approval = reducer.states.values.first?.isWaitingApproval
+        let approval = reducer.states.values.first?.isWaitingForApproval
         _ = try reducer.consume(userMessage(text), now: now.addingTimeInterval(2))
         #expect(try summary(reducer).waiting?.since == now.addingTimeInterval(1))
         #expect(try summary(reducer).current.key == (method == "item/tool/requestUserInput" ? "waiting-input" : "waiting-approval"))
         #expect(try summary(reducer).hasBlockingInputRequest == (method == "item/tool/requestUserInput"))
-        #expect(reducer.states.values.first?.isWaitingApproval == approval)
+        #expect(reducer.states.values.first?.isWaitingForApproval == approval)
         let symbolName = try summary(reducer).current.symbolName
         _ = try reducer.consume(message("serverRequest/resolved", #""requestId":7"#, turn: false), now: now.addingTimeInterval(3))
         #expect(try summary(reducer).waiting == nil)
@@ -499,7 +499,7 @@ struct ActivityLivePresentationTests {
         #expect(reducer.consume(input, now: now.addingTimeInterval(1)).isEmpty)
         #expect(try summary(reducer).waiting?.since == now)
         let state = try #require(reducer.states.values.first)
-        #expect(state.isWaitingApproval == before.isWaitingApproval)
+        #expect(state.isWaitingForApproval == before.isWaitingForApproval)
         #expect(state.pendingApprovals.isEmpty)
         #expect(state.lastProgressAt == before.lastProgressAt)
         _ = try reducer.consume(message("serverRequest/resolved", #""requestId":99"#, turn: false), now: now.addingTimeInterval(2))
@@ -598,7 +598,7 @@ struct ActivityLivePresentationTests {
         var reducer = try prepared()
         let started = try message("item/autoApprovalReview/started", #""targetItemId":"command","reviewId":"review","review":{"status":"inProgress"}"#)
         #expect(reducer.consume(started, now: now).isEmpty)
-        #expect(reducer.states.values.first?.isWaitingApproval != true)
+        #expect(reducer.states.values.first?.isWaitingForApproval != true)
         #expect(try summary(reducer).current.key == "processing")
         #expect(try summary(reducer).waiting == nil)
         let events = try reducer.consume(
@@ -652,9 +652,9 @@ struct ActivityLivePresentationTests {
         """, id: 1), now: now)
         let state = try #require(reducer.states.values.first)
         task.mergeExecutionLifecycle(state, owner: ActivityExecutionKey(agentThreadID: nil, turnID: "turn-a"))
-        let snapshot = ActivitySnapshot(waitingTasks: [], runningTasks: [task.snapshot], recentCompletions: [], recentTerminations: [])
+        let snapshot = ActivitySnapshot(approvalWaitingTasks: [], runningTasks: [task.snapshot], recentCompletions: [], recentTerminations: [])
         #expect(task.state == .running)
-        #expect(snapshot.waitingCount == 0)
+        #expect(snapshot.approvalWaitingTaskCount == 0)
         #expect(snapshot.panelWaitingTasks.count == 1)
         #expect(snapshot.panelRunningTasks.isEmpty)
         #expect(snapshot.runningTasks == [task.snapshot])
@@ -687,7 +687,7 @@ struct ActivityLivePresentationTests {
         let waiting = task.snapshot
         #expect(waiting.presentation?.waiting?.isBlocking == false)
         #expect(waiting.presentation?.hasBlockingInputRequest == true)
-        let snapshot = ActivitySnapshot(waitingTasks: [], runningTasks: [waiting], recentCompletions: [], recentTerminations: [])
+        let snapshot = ActivitySnapshot(approvalWaitingTasks: [], runningTasks: [waiting], recentCompletions: [], recentTerminations: [])
         #expect(snapshot.keepAliveTaskIDs.waiting == [task.displayID])
         #expect(snapshot.keepAliveTaskIDs.running.isEmpty)
 
@@ -695,17 +695,17 @@ struct ActivityLivePresentationTests {
             id: UUID(), projectName: nil, modelName: nil, effort: nil,
             startedAt: now, stateChangedAt: now, activeSubagentCount: nil, threadID: "concurrent-thread"
         )
-        let mixed = ActivitySnapshot(waitingTasks: [], runningTasks: [waiting, concurrent], recentCompletions: [], recentTerminations: [])
+        let mixed = ActivitySnapshot(approvalWaitingTasks: [], runningTasks: [waiting, concurrent], recentCompletions: [], recentTerminations: [])
         #expect(mixed.keepAliveTaskIDs.running == [concurrent.id])
         #expect(mixed.keepAliveTaskIDs.waiting == [task.displayID])
-        let approval = ActivitySnapshot(waitingTasks: [concurrent], runningTasks: [waiting], recentCompletions: [], recentTerminations: [])
+        let approval = ActivitySnapshot(approvalWaitingTasks: [concurrent], runningTasks: [waiting], recentCompletions: [], recentTerminations: [])
         #expect(approval.keepAliveTaskIDs.running.isEmpty)
         #expect(approval.keepAliveTaskIDs.waiting == [concurrent.id, task.displayID])
 
         task.finishExecution(blockingInChild ? childOwner : rootOwner, at: now.addingTimeInterval(2))
         #expect(task.snapshot.presentation?.waiting != nil)
         #expect(task.snapshot.presentation?.hasBlockingInputRequest == false)
-        let resumed = ActivitySnapshot(waitingTasks: [], runningTasks: [task.snapshot], recentCompletions: [], recentTerminations: [])
+        let resumed = ActivitySnapshot(approvalWaitingTasks: [], runningTasks: [task.snapshot], recentCompletions: [], recentTerminations: [])
         #expect(resumed.keepAliveTaskIDs.running == [task.displayID])
         #expect(resumed.keepAliveTaskIDs.waiting.isEmpty)
     }

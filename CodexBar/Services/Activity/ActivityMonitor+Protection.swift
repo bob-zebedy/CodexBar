@@ -77,7 +77,7 @@ extension ActivityMonitor {
                 continue
             }
 
-            if task.state == .waitingApproval || task.lastProgressAt > record.lastProgressAt {
+            if task.state == .waitingForApproval || task.lastProgressAt > record.lastProgressAt {
                 clearProtection(
                     for: key,
                     taskID: task.displayID,

@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-struct ActivityCardEvents: NSViewRepresentable {
+struct ActivityCardInteractionView: NSViewRepresentable {
     let isEnabled: Bool
     let onSwipe: (SwipeEvent) -> Void
     let onTogglePin: () -> Void

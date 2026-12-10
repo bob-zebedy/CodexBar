@@ -7,7 +7,7 @@ struct ActivityCard: View {
     @ObservedObject var centerPresentation: ActivityCenterPresentationState
     @ObservedObject var cardPresentation: ActivityCardPresentationState
     @ObservedObject var keepAliveController: KeepAliveController
-    let onTaskCenterTap: (ActivityCenterPanelAnchor) -> Void
+    let onActivityCenterTap: (ActivityCenterPanelAnchor) -> Void
     @Environment(\.contentAnimationsEnabled) private var allowsAnimations
     @State private var frameProvider = ActivityCenterPanelAnchor()
     @State private var isHovered = false
@@ -40,7 +40,7 @@ struct ActivityCard: View {
         centerPresentation.timelineDate
     }
 
-    private var isTaskCenterPresented: Bool {
+    private var isActivityCenterPresented: Bool {
         centerPresentation.isPresented
     }
 
@@ -54,7 +54,7 @@ struct ActivityCard: View {
         return displayContent(for: showsUnavailableState ? .idle : (selection.current ?? .idle))
     }
 
-    private func displayContent(for activity: CodexPrimaryActivity) -> ActivityCardContent {
+    private func displayContent(for activity: ActivityCardItem) -> ActivityCardContent {
         var value = content(for: activity, at: timelineDate)
         value.selectionID = activity.cardSelectionID
         value.showsKeepAliveBadge = showsKeepAliveBadge
@@ -70,18 +70,18 @@ struct ActivityCard: View {
         let content = currentContent
         // 连接状态提示沿用卡片容器, 无任务记录时禁止打开任务中心
         Button {
-            onTaskCenterTap(frameProvider)
+            onActivityCenterTap(frameProvider)
         } label: {
             if let content = content ?? retainedContent {
                 card(content)
             }
         }
         .buttonStyle(ActivityCardButtonStyle())
-        .disabled(!snapshot.hasTaskCenterContent)
+        .disabled(!snapshot.hasActivityCenterContent)
         .contentShape(Rectangle())
         .background {
             ActivityCenterPanelAnchorReader(anchor: frameProvider)
-            ActivityCardEvents(
+            ActivityCardInteractionView(
                 isEnabled: selection.isVisible && selection.current != nil && !showsUnavailableState,
                 onSwipe: handleSwipe,
                 onTogglePin: {
@@ -142,7 +142,7 @@ struct ActivityCard: View {
 
     // MARK: - 交互翻页
 
-    private func handleSwipe(_ event: ActivityCardEvents.SwipeEvent) {
+    private func handleSwipe(_ event: ActivityCardInteractionView.SwipeEvent) {
         switch event {
         case .began:
             beginSwipe()
@@ -275,10 +275,10 @@ struct ActivityCard: View {
             .liquidGlassSurface(cornerRadius: MenuMetrics.panelCornerRadius)
             .overlay {
                 RoundedRectangle(cornerRadius: MenuMetrics.panelCornerRadius, style: .continuous)
-                    .strokeBorder(isTaskCenterPresented ? Color.accentColor : Color.primary, lineWidth: 1)
+                    .strokeBorder(isActivityCenterPresented ? Color.accentColor : Color.primary, lineWidth: 1)
                     // 只对透明度做过渡, 避免悬停变化时描边尺寸落后于卡片高度
                     .animation(.codexStatus) { border in
-                        border.opacity(isTaskCenterPresented ? 0.55 : (isHovered && snapshot.hasTaskCenterContent ? 0.14 : 0))
+                        border.opacity(isActivityCenterPresented ? 0.55 : (isHovered && snapshot.hasActivityCenterContent ? 0.14 : 0))
                     }
             }
             .overlay {
@@ -393,7 +393,7 @@ struct ActivityCard: View {
     }
 
     private var retainedHeaderTaskIDs: Set<UUID> {
-        Set(snapshot.waitingTasks.map(\.id)
+        Set(snapshot.approvalWaitingTasks.map(\.id)
             + snapshot.runningTasks.map(\.id)
             + snapshot.recentCompletions.map { $0.taskID ?? $0.id }
             + snapshot.recentTerminations.map { $0.taskID ?? $0.id })
@@ -466,7 +466,7 @@ struct ActivityCard: View {
 
     // MARK: - 展示内容
 
-    private func content(for activity: CodexPrimaryActivity, at now: Date) -> ActivityCardContent {
+    private func content(for activity: ActivityCardItem, at now: Date) -> ActivityCardContent {
         switch activity {
         case let .waiting(task):
             return activeContent(

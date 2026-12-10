@@ -5,24 +5,20 @@ import SwiftUI
 /// 菜单栏入口控制器, 统一管理状态图标, 菜单面板, 右键菜单和全局快捷键
 @MainActor
 final class StatusItemController: NSObject, NSMenuDelegate {
+    typealias SettingsWindowFactory = @MainActor (@escaping () -> NSScreen?) -> SettingsWindowController?
+
     private let viewModel: CodexStatusViewModel
     private let historyViewModel: HistoryViewModel
-    private let tuiNotificationSettings: TUINotificationSettings
     private let activityMonitor: ActivityMonitor
     private let syncSettings: SyncSettings
     private let globalHotKeySettings: GlobalHotKeySettings
-    private let desktopLaunchSettings: CodexDesktopLaunchSettings
     private let menuBarIndicatorSettings: MenuBarIndicatorSettings
     private let appearanceSettings: AppearanceSettings
     private let mainPanelSettings: MainPanelSettings
     private let serviceStatusMonitor: CodexServiceStatusMonitor
-    private let taskGlowSettings: TaskGlowSettings
-    private let notificationSettings: NotificationSettings
-    private let autoResetSettings: AutoResetSettings
     private let keepAliveController: KeepAliveController
     private let appUpdater: AppUpdater
-    private let onSyncChanged: (Bool) -> Void
-    private let onRebuildHistoryData: SyncScheduler.RebuildHandler
+    private let makeSettingsWindowController: SettingsWindowFactory
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let popover = NSPopover()
     private let menuSurfaceVisibility = MenuSurfaceVisibilityState()
@@ -30,7 +26,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private let fallbackPanelAnimationState = MenuSurfaceAnimationState()
     private let activityCenterPresentationState = ActivityCenterPresentationState()
     private lazy var activityCardPresentationState = ActivityCardPresentationState(activityMonitor: activityMonitor)
-    private lazy var heatmapDetailPanelController = HeatmapPanelController(mainPanelSettings: mainPanelSettings)
+    private lazy var heatmapDetailPanelController = HeatmapDetailPanelController(mainPanelSettings: mainPanelSettings)
     private lazy var resetCreditsPanelController = ResetCreditsPanelController(viewModel: viewModel, mainPanelSettings: mainPanelSettings)
     private lazy var activityCenterPanelController = ActivityCenterPanelController(
         activityMonitor: activityMonitor,
@@ -46,25 +42,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         makeMenuHostingController(animationState: fallbackPanelAnimationState, usesPreferredContentSize: false)
     }
 
-    private lazy var settingsWindowController = SettingsWindowController(
-        viewModel: viewModel,
-        appUpdater: appUpdater,
-        tuiNotificationSettings: tuiNotificationSettings,
-        syncSettings: syncSettings,
-        globalHotKeySettings: globalHotKeySettings,
-        desktopLaunchSettings: desktopLaunchSettings,
-        menuBarIndicatorSettings: menuBarIndicatorSettings,
-        appearanceSettings: appearanceSettings,
-        mainPanelSettings: mainPanelSettings,
-        taskGlowSettings: taskGlowSettings,
-        notificationSettings: notificationSettings,
-        autoResetSettings: autoResetSettings,
-        protectionSettings: activityMonitor.protectionSettings,
-        keepAliveController: keepAliveController,
-        screenProvider: { [weak self] in self?.statusItem.button?.window?.screen },
-        onSyncChanged: onSyncChanged,
-        onRebuildHistoryData: onRebuildHistoryData
-    )
+    private lazy var settingsWindowController = makeSettingsWindowController { [weak self] in
+        self?.statusItem.button?.window?.screen
+    }
 
     private lazy var logWindowController = LogWindowController(mainPanelSettings: mainPanelSettings) { [weak self] in
         self?.statusItem.button?.window?.screen
@@ -106,41 +86,29 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     init(
         viewModel: CodexStatusViewModel,
         historyViewModel: HistoryViewModel,
-        tuiNotificationSettings: TUINotificationSettings,
         activityMonitor: ActivityMonitor,
         syncSettings: SyncSettings,
         globalHotKeySettings: GlobalHotKeySettings,
-        desktopLaunchSettings: CodexDesktopLaunchSettings,
         menuBarIndicatorSettings: MenuBarIndicatorSettings,
         appearanceSettings: AppearanceSettings,
         mainPanelSettings: MainPanelSettings,
         serviceStatusMonitor: CodexServiceStatusMonitor,
-        taskGlowSettings: TaskGlowSettings,
-        notificationSettings: NotificationSettings,
-        autoResetSettings: AutoResetSettings,
         keepAliveController: KeepAliveController,
         appUpdater: AppUpdater,
-        onSyncChanged: @escaping (Bool) -> Void,
-        onRebuildHistoryData: @escaping SyncScheduler.RebuildHandler
+        makeSettingsWindowController: @escaping SettingsWindowFactory
     ) {
         self.viewModel = viewModel
         self.historyViewModel = historyViewModel
-        self.tuiNotificationSettings = tuiNotificationSettings
         self.activityMonitor = activityMonitor
         self.syncSettings = syncSettings
         self.globalHotKeySettings = globalHotKeySettings
-        self.desktopLaunchSettings = desktopLaunchSettings
         self.menuBarIndicatorSettings = menuBarIndicatorSettings
         self.appearanceSettings = appearanceSettings
         self.mainPanelSettings = mainPanelSettings
         self.serviceStatusMonitor = serviceStatusMonitor
-        self.taskGlowSettings = taskGlowSettings
-        self.notificationSettings = notificationSettings
-        self.autoResetSettings = autoResetSettings
         self.keepAliveController = keepAliveController
         self.appUpdater = appUpdater
-        self.onSyncChanged = onSyncChanged
-        self.onRebuildHistoryData = onRebuildHistoryData
+        self.makeSettingsWindowController = makeSettingsWindowController
         super.init()
     }
 
@@ -294,8 +262,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             }
             .store(in: &cancellables)
 
-        let hasTaskCenterContent = activityMonitor.$snapshot
-            .map(\.hasTaskCenterContent)
+        let hasActivityCenterContent = activityMonitor.$snapshot
+            .map(\.hasActivityCenterContent)
             .removeDuplicates()
 
         let isActivitySectionEnabled = mainPanelSettings.$layout
@@ -303,8 +271,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             .removeDuplicates()
 
         Publishers.CombineLatest3(
-            menuSurfaceVisibility.$isVisible,
-            hasTaskCenterContent,
+            menuSurfaceVisibility.$isPresentationActive,
+            hasActivityCenterContent,
             isActivitySectionEnabled
         )
         .map { isMenuVisible, hasActivity, isActivitySectionEnabled in
@@ -636,7 +604,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     @objc private func openSettings() {
         openAuxiliaryWindow { [weak self] in
-            self?.settingsWindowController.open()
+            self?.settingsWindowController?.open()
         }
     }
 
@@ -792,14 +760,14 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     }
 
     private func setAuxiliaryWindowKeyFocus(_ allowsKeyFocus: Bool) {
-        settingsWindowController.setAllowsKeyFocus(allowsKeyFocus)
+        settingsWindowController?.setAllowsKeyFocus(allowsKeyFocus)
         logWindowController.setAllowsKeyFocus(allowsKeyFocus)
     }
 
     // MARK: - 侧边面板
 
     private func updateHeatmapDetailPanel(_ context: UsageHeatmapHoverContext?) {
-        guard menuSurfaceVisibility.isVisible,
+        guard menuSurfaceVisibility.isPresentationActive,
               isActiveMenuSurfaceVisible,
               let menuSurfaceContentView = activeMenuSurfaceContentView,
               let menuSurfaceWindow = activeMenuSurfaceWindow else {
@@ -889,7 +857,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         if popover.isShown {
             let window = popover.contentViewController?.view.window
             window?.alphaValue = 0
-            AppearanceTransition.dismissSnapshots(in: window)
+            WindowAppearanceTransition.dismissSnapshots(in: window)
             popover.performClose(nil)
             window?.alphaValue = 1
         }
@@ -943,6 +911,6 @@ private protocol MenuSideDetailPanel: AnyObject {
     func containsScreenPoint(_ screenPoint: NSPoint) -> Bool
 }
 
-extension HeatmapPanelController: MenuSideDetailPanel {}
+extension HeatmapDetailPanelController: MenuSideDetailPanel {}
 extension ResetCreditsPanelController: MenuSideDetailPanel {}
 extension ActivityCenterPanelController: MenuSideDetailPanel {}

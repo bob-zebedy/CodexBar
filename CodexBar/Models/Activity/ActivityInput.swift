@@ -65,11 +65,11 @@ nonisolated struct ActivityInput {
     let live: ActivityLiveContext
 
     struct Params {
-        var threadId: String?
-        var turnId: String?
-        var itemId: String?
-        var approvalId: String?
-        var requestId: String?
+        var threadID: String?
+        var turnID: String?
+        var itemID: String?
+        var approvalID: String?
+        var requestID: String?
         var thread: ActivityThread?
         var turn: ActivityTurn?
         var item: ActivityItem?
@@ -111,7 +111,7 @@ nonisolated struct ActivityThreadStatus {
     enum Flag: String { case waitingOnApproval, waitingOnUserInput, unknown }
     let type: State
     var activeFlags: [Flag]?
-    var isWaiting: Bool {
+    var isWaitingForApproval: Bool {
         activeFlags?.contains(.waitingOnApproval) == true
     }
 }
@@ -119,7 +119,7 @@ nonisolated struct ActivityThreadStatus {
 nonisolated struct ActivityTurn {
     let id: String
     let status: ActivityTurnStatus
-    var rootTurnId: String?
+    var rootTurnID: String?
     var items: [ActivityItem]?
     var startedAt: Date?
     var completedAt: Date?
@@ -163,7 +163,7 @@ nonisolated struct ActivityItem {
     var status: String?
     var tool: String?
     var server: String?
-    var agentThreadId: String?
+    var agentThreadID: String?
     var kind: String?
     var model: String?
     var reasoningEffort: String?

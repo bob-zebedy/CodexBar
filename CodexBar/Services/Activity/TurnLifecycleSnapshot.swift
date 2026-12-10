@@ -49,7 +49,7 @@ nonisolated struct TurnLifecycleState {
     var parentThreadID: String?
     var tokenUsage: TokenUsage?
     var isHistoricalTerminal = false
-    var isWaitingApproval: Bool?
+    var isWaitingForApproval: Bool?
     var approvalChangedAt: Date?
     var pendingApprovals: [String: ActivityApproval] = [:]
     var terminalObservedAt: Date?

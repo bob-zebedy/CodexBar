@@ -148,7 +148,7 @@ enum PowerHelperConfiguration {
 
     static func recordRegistration(
         defaults: UserDefaults,
-        status: KeepAliveController.PowerHelperStatus,
+        status: KeepAliveController.PowerHelperRegistrationStatus,
         fingerprint: String
     ) {
         guard status.isRegisteredOrAwaitingApproval else {

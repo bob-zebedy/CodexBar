@@ -3,7 +3,7 @@ import SwiftUI
 struct BridgeSettingsRow: View {
     var host: BridgeHost = .shared
     let open: () -> Void
-    @AppStorage(BridgeRuntime.enabledKey) private var enabled = false
+    @AppStorage(BridgeRuntime.enabledKey) private var isEnabled = false
     @State private var changing = false
     @State private var errorMessage: String?
 
@@ -25,7 +25,7 @@ struct BridgeSettingsRow: View {
                 }
                 .buttonStyle(.plain)
 
-                Toggle("settings.bridge.title", isOn: Binding(get: { enabled }, set: setEnabled))
+                Toggle("settings.bridge.title", isOn: Binding(get: { isEnabled }, set: setEnabled))
                     .labelsHidden()
                     .toggleStyle(.switch)
                     .controlSize(.small)

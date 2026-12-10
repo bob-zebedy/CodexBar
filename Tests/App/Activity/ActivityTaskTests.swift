@@ -193,7 +193,7 @@ struct ActivityTaskTests {
         task.resumeExecution(from: TestFixtures.event(.toolStarted, at: TestFixtures.now.addingTimeInterval(3)))
         #expect(task.snapshot.approvalActionText == String(localized: "activity.action.command"))
         var lifecycle = healthyLifecycle(startedAt: TestFixtures.now)
-        lifecycle.isWaitingApproval = false
+        lifecycle.isWaitingForApproval = false
         lifecycle.approvalChangedAt = TestFixtures.now.addingTimeInterval(4)
         task.mergeExecutionLifecycle(lifecycle, owner: ActivityExecutionKey(agentThreadID: nil, turnID: "turn-a"))
         #expect(task.snapshot.approvalActionText == nil)
@@ -300,12 +300,12 @@ struct ActivityTaskTests {
         var state = healthyLifecycle()
         state.readStatus = .unavailable
         state.lastProgressAt = now
-        state.isWaitingApproval = false
+        state.isWaitingForApproval = false
         state.approvalChangedAt = now
         let owner = ActivityExecutionKey(agentThreadID: nil, turnID: "turn-a")
         task.recordLifecycleRead(state, at: now)
         task.mergeExecutionLifecycle(state, owner: owner)
-        #expect(task.state == .waitingApproval)
+        #expect(task.state == .waitingForApproval)
         #expect(!task.hasFreshLifecycle(at: now))
 
         state.readStatus = .complete
@@ -507,10 +507,10 @@ struct ActivityTaskTests {
         let request = TestFixtures.event(.approvalRequested)
         let enteredWaiting = task.recordApprovalRequest(from: request)
         #expect(enteredWaiting)
-        #expect(task.state == .waitingApproval)
+        #expect(task.state == .waitingForApproval)
         let repeated = task.recordApprovalRequest(from: request)
         #expect(!repeated)
-        #expect(task.state == .waitingApproval)
+        #expect(task.state == .waitingForApproval)
     }
 
     @Test func mainProgressCannotDismissSubagentApproval() {
@@ -519,9 +519,9 @@ struct ActivityTaskTests {
         let enteredWaiting = task.recordApprovalRequest(from: approval)
         #expect(enteredWaiting)
         task.resumeExecution(from: TestFixtures.event(.toolCompleted, at: TestFixtures.now.addingTimeInterval(1)))
-        #expect(task.state == .waitingApproval)
+        #expect(task.state == .waitingForApproval)
         task.resumeExecution(from: TestFixtures.event(.toolCompleted, at: TestFixtures.now.addingTimeInterval(2), agentThreadID: "agent", origin: .auxiliary))
-        #expect(task.state == .waitingApproval)
+        #expect(task.state == .waitingForApproval)
         task.finishExecution(ActivityExecutionKey(agentThreadID: "agent", turnID: "turn-a"), at: TestFixtures.now.addingTimeInterval(3))
         #expect(task.state == .running)
     }
@@ -534,7 +534,7 @@ struct ActivityTaskTests {
         let agentEnteredWaiting = task.recordApprovalRequest(from: agentRequest)
         #expect(!agentEnteredWaiting)
         task.finishExecution(ActivityExecutionKey(agentThreadID: nil, turnID: "turn-a"), at: TestFixtures.now.addingTimeInterval(2))
-        #expect(task.state == .waitingApproval)
+        #expect(task.state == .waitingForApproval)
         #expect(task.displayedApproval?.requestedAt == TestFixtures.now.addingTimeInterval(1))
         task.finishExecution(ActivityExecutionKey(agentThreadID: "agent", turnID: "turn-a"), at: TestFixtures.now.addingTimeInterval(3))
         #expect(task.state == .running)
@@ -546,7 +546,7 @@ struct ActivityTaskTests {
         task.resumeExecution(from: TestFixtures.event(.toolCompleted, at: progress))
         let lateRequestChanged = task.recordApprovalRequest(from: TestFixtures.event(.approvalRequested))
         #expect(lateRequestChanged)
-        #expect(task.state == .waitingApproval)
+        #expect(task.state == .waitingForApproval)
         task.finishExecution(ActivityExecutionKey(agentThreadID: nil, turnID: "turn-a"), at: progress)
         #expect(!task.acceptsExecutionEvent(TestFixtures.event(.toolStarted, at: progress.addingTimeInterval(1))))
     }
@@ -555,9 +555,9 @@ struct ActivityTaskTests {
         var task = makeTask()
         _ = task.recordApprovalRequest(from: TestFixtures.event(.approvalRequested))
         task.resumeExecution(from: TestFixtures.event(.toolCompleted))
-        #expect(task.state == .waitingApproval)
+        #expect(task.state == .waitingForApproval)
         task.resumeExecution(from: TestFixtures.event(.toolCompleted, at: TestFixtures.now.addingTimeInterval(0.001)))
-        #expect(task.state == .waitingApproval)
+        #expect(task.state == .waitingForApproval)
     }
 
     private func makeTask(_ event: ActivityDataRecord = TestFixtures.event()) -> ActivityTask {

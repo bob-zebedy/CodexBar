@@ -10,7 +10,7 @@ struct ActivityThreadFilteringTests {
         defer { try? directory.remove() }
         let normalSources = ["missing", "null", "THREAD_TITLE", "future_source"]
         let requests = Mutex([String: Int]())
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             try Self.initialize(peer)
             var discovery = 0
             while let request = try? peer.readMessage() {
@@ -93,7 +93,7 @@ struct ActivityThreadFilteringTests {
         defer { try? directory.remove() }
         let stage = Mutex(0)
         let requests = Mutex([String: Int]())
-        let server = try SharedServerFixture(connections: reconnect ? 2 : 1) { peer in
+        let server = try AppServerWebSocketFixture(connections: reconnect ? 2 : 1) { peer in
             try Self.initialize(peer)
             while let request = try? peer.readMessage() {
                 let method = request["method"] as? String ?? ""
@@ -150,7 +150,7 @@ struct ActivityThreadFilteringTests {
         #expect(requests.withLock { $0["thread/turns/list"] } == 1)
     }
 
-    private nonisolated static func initialize(_ peer: SharedServerFixture.Peer) throws {
+    private nonisolated static func initialize(_ peer: AppServerWebSocketFixture.Peer) throws {
         let request = try peer.readMessage()
         try peer.reply(to: request, result: ["userAgent": "codex/0.165.0"])
         _ = try peer.readMessage()
@@ -164,7 +164,7 @@ struct ActivityThreadFilteringTests {
         return thread
     }
 
-    private nonisolated static func sendTitleActivity(_ peer: SharedServerFixture.Peer) throws {
+    private nonisolated static func sendTitleActivity(_ peer: AppServerWebSocketFixture.Peer) throws {
         try peer.send(["method": "turn/started", "params": [
             "threadId": "title", "turn": ["id": "title-turn", "status": "inProgress", "startedAt": Date().timeIntervalSince1970]
         ]])

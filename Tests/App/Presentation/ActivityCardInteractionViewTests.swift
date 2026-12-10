@@ -3,15 +3,15 @@ import SwiftUI
 import Testing
 
 @MainActor
-struct ActivityCardEventsTests {
+struct ActivityCardInteractionViewTests {
     @Test(arguments: [true, false])
     func shrinkingCardRejectsNewGesturesOutsideItsCurrentBounds(precise: Bool) {
         let panel = NSView(frame: NSRect(x: 0, y: 0, width: 340, height: 320))
         panel.clipsToBounds = true
-        let region = ActivityCardEvents.EventRegion(frame: NSRect(x: 20, y: 20, width: 300, height: 180))
+        let region = ActivityCardInteractionView.EventRegion(frame: NSRect(x: 20, y: 20, width: 300, height: 180))
         panel.addSubview(region)
         region.isEnabled = true
-        var events: [ActivityCardEvents.SwipeEvent] = []
+        var events: [ActivityCardInteractionView.SwipeEvent] = []
         region.onSwipe = { events.append($0) }
         let point = NSPoint(x: 150, y: 140)
         #expect(region.scroll(delta: -4, timestamp: 1, phase: precise ? .began : [], precise: precise, inside: region.containsInteractionPoint(point)))
@@ -34,11 +34,11 @@ struct ActivityCardEventsTests {
 
     @Test(arguments: [-1, 1])
     func shrinkingBelowStationaryPointerDoesNotCancelOwnedGesture(direction: Int) {
-        let region = ActivityCardEvents.EventRegion()
+        let region = ActivityCardInteractionView.EventRegion()
         let swipe = ActivityCardSwipe()
         let width: CGFloat = 300
         var now = Date(timeIntervalSince1970: 1800000000)
-        var events: [ActivityCardEvents.SwipeEvent] = []
+        var events: [ActivityCardInteractionView.SwipeEvent] = []
         region.isEnabled = true
         region.onSwipe = { event in
             events.append(event)
@@ -86,7 +86,7 @@ struct ActivityCardEventsTests {
     @Test func interactionRequiresCardBoundsAndVisibleAncestorArea() {
         let panel = NSView(frame: NSRect(x: 0, y: 0, width: 340, height: 120))
         panel.clipsToBounds = true
-        let region = ActivityCardEvents.EventRegion(frame: NSRect(x: 20, y: 20, width: 300, height: 180))
+        let region = ActivityCardInteractionView.EventRegion(frame: NSRect(x: 20, y: 20, width: 300, height: 180))
         panel.addSubview(region)
         #expect(region.containsInteractionPoint(NSPoint(x: 150, y: 30)))
         for point in [NSPoint(x: -1, y: 30), NSPoint(x: 301, y: 30), NSPoint(x: 150, y: -1), NSPoint(x: 150, y: 140)] {
@@ -98,9 +98,9 @@ struct ActivityCardEventsTests {
     }
 
     @Test func inactiveHostCleanupCannotEndAnotherHostsGesture() async throws {
-        let active = ActivityCardEvents.EventRegion()
-        let inactive = ActivityCardEvents.EventRegion()
-        var events: [ActivityCardEvents.SwipeEvent] = []
+        let active = ActivityCardInteractionView.EventRegion()
+        let inactive = ActivityCardInteractionView.EventRegion()
+        var events: [ActivityCardInteractionView.SwipeEvent] = []
         active.onSwipe = { events.append($0) }
         inactive.onSwipe = { events.append($0) }
         active.isEnabled = true
@@ -114,8 +114,8 @@ struct ActivityCardEventsTests {
     }
 
     @Test func disablingRegionReleasesGestureAndAllowsTheNextOne() async throws {
-        let region = ActivityCardEvents.EventRegion()
-        var events: [ActivityCardEvents.SwipeEvent] = []
+        let region = ActivityCardInteractionView.EventRegion()
+        var events: [ActivityCardInteractionView.SwipeEvent] = []
         region.onSwipe = { events.append($0) }
         region.isEnabled = true
         region.scroll(delta: -4, timestamp: 1, phase: .began)
@@ -128,8 +128,8 @@ struct ActivityCardEventsTests {
     }
 
     @Test func everyDeltaIncludingReversalIsDeliveredBeforeRelease() {
-        let region = ActivityCardEvents.EventRegion()
-        var events: [ActivityCardEvents.SwipeEvent] = []
+        let region = ActivityCardInteractionView.EventRegion()
+        var events: [ActivityCardInteractionView.SwipeEvent] = []
         region.onSwipe = { events.append($0) }
         region.isEnabled = true
         region.scroll(delta: -2, timestamp: 1, phase: .began)
@@ -145,8 +145,8 @@ struct ActivityCardEventsTests {
     }
 
     @Test func recentMotionSuppliesReleaseVelocityAndCancellationDoesNotCommit() {
-        let region = ActivityCardEvents.EventRegion()
-        var events: [ActivityCardEvents.SwipeEvent] = []
+        let region = ActivityCardInteractionView.EventRegion()
+        var events: [ActivityCardInteractionView.SwipeEvent] = []
         region.onSwipe = { events.append($0) }
         region.isEnabled = true
         region.scroll(delta: -5, timestamp: 1, phase: .began)
@@ -163,8 +163,8 @@ struct ActivityCardEventsTests {
     }
 
     @Test func unphasedPreciseInputSettlesOnceAndCleanupCancelsItsTimer() async throws {
-        let region = ActivityCardEvents.EventRegion()
-        var events: [ActivityCardEvents.SwipeEvent] = []
+        let region = ActivityCardInteractionView.EventRegion()
+        var events: [ActivityCardInteractionView.SwipeEvent] = []
         region.onSwipe = { events.append($0) }
         region.isEnabled = true
         region.scroll(delta: -10, timestamp: 1, phase: [])
@@ -181,8 +181,8 @@ struct ActivityCardEventsTests {
     }
 
     @Test func ordinaryWheelKeepsDiscreteNavigation() {
-        let region = ActivityCardEvents.EventRegion()
-        var events: [ActivityCardEvents.SwipeEvent] = []
+        let region = ActivityCardInteractionView.EventRegion()
+        var events: [ActivityCardInteractionView.SwipeEvent] = []
         region.onSwipe = { events.append($0) }
         region.isEnabled = true
         region.scroll(delta: -1, timestamp: 1, phase: [], precise: false)
@@ -191,8 +191,8 @@ struct ActivityCardEventsTests {
     }
 
     @Test func releaseIncludesFinalDeltaAndClosesBeforeMomentum() {
-        let region = ActivityCardEvents.EventRegion()
-        var events: [ActivityCardEvents.SwipeEvent] = []
+        let region = ActivityCardInteractionView.EventRegion()
+        var events: [ActivityCardInteractionView.SwipeEvent] = []
         region.onSwipe = { events.append($0) }
         region.isEnabled = true
         region.scroll(delta: -5, timestamp: 1, phase: .began)

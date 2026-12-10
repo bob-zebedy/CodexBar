@@ -31,7 +31,7 @@ actor HistoryService {
         self.tokenUsageHistory = tokenUsageHistory ?? TokenUsageHistoryStore(directoryURL: directoryURL)
     }
 
-    func loadSnapshot(synchronize: Bool = false, trigger: LogTrigger = .auto) async -> HistorySnapshot {
+    func refreshSnapshot(synchronize: Bool = false, trigger: LogTrigger = .auto) async -> HistorySnapshot {
         var aggregates: [ActivityDataAggregate] = []
         var pending = Set<String>()
         var readable = true
@@ -47,7 +47,7 @@ actor HistoryService {
         }
         let tokenUsageSnapshot: TokenUsageHistorySnapshot
         do {
-            tokenUsageSnapshot = try await tokenUsageHistory.loadSnapshot()
+            tokenUsageSnapshot = try await tokenUsageHistory.refreshSnapshot()
         } catch {
             tokenUsageSnapshot = await TokenUsageHistorySnapshot(aggregates: (try? tokenUsageHistory.persistedAggregates()) ?? [], coverage: .unavailable)
             AppLog.history.error("Token 历史读取失败: \(error.localizedDescription, privacy: .public)")
@@ -67,7 +67,7 @@ actor HistoryService {
         return snapshot
     }
 
-    func loadSnapshotWithMaintenance(
+    func refreshSnapshotWithMaintenance(
         synchronize: Bool, trigger: LogTrigger, now: Date = Date()
     ) async -> (snapshot: HistorySnapshot, counts: HistoryMaintenanceCounts?) {
         await syncService.pruneLocalCaches(now: now)
@@ -101,7 +101,7 @@ actor HistoryService {
         }
         counts.idle = idleMaintenanceRounds
         idleMaintenanceRounds = counts.hasWork ? 0 : idleMaintenanceRounds + 1
-        return await (loadSnapshot(synchronize: synchronize, trigger: trigger), counts.hasWork ? counts : nil)
+        return await (refreshSnapshot(synchronize: synchronize, trigger: trigger), counts.hasWork ? counts : nil)
     }
 
     func rebuildData(for dateKeys: [String], synchronize: Bool) async throws -> HistoryDataRebuildOutcome {
@@ -124,7 +124,7 @@ actor HistoryService {
             tokenUsageRebuild = TokenUsageRebuildResult(failedDateKeys: dates.sorted())
         }
         guard !rebuilt.isEmpty || !tokenUsageRebuild.dateKeys.isEmpty else { throw HistoryDataRebuildError.sourceUnavailable }
-        let snapshot = await loadSnapshot(synchronize: synchronize, trigger: .manual)
+        let snapshot = await refreshSnapshot(synchronize: synchronize, trigger: .manual)
         let tokenUsageAggregates = await (try? tokenUsageHistory.persistedAggregates()) ?? []
         let tokenUsagePending = await syncService.hasPendingTokenUsageUpdates(local: tokenUsageAggregates)
         let localActivityData = await (try? database.access { try $0.activityDataAggregates() }) ?? []

@@ -206,7 +206,7 @@ struct ActivityCardSelectionTests {
             terminatedAt: now, duration: 5, isFailure: true, threadID: "b"
         )
         var state = ActivityCardSelection()
-        state.update(snapshot: .init(waitingTasks: [], runningTasks: [], recentCompletions: [latest, old], recentTerminations: [stopped]), isHealthy: true, now: now)
+        state.update(snapshot: .init(approvalWaitingTasks: [], runningTasks: [], recentCompletions: [latest, old], recentTerminations: [stopped]), isHealthy: true, now: now)
         #expect(state.activities.count == 2)
         #expect(state.activities.contains(.completed(latest)))
         #expect(!state.activities.contains(.completed(old)))
@@ -331,7 +331,7 @@ struct ActivityCardSelectionTests {
         at date: Date? = nil
     ) {
         state.update(
-            snapshot: .init(waitingTasks: waiting, runningTasks: running, recentCompletions: completions, recentTerminations: terminations),
+            snapshot: .init(approvalWaitingTasks: waiting, runningTasks: running, recentCompletions: completions, recentTerminations: terminations),
             isHealthy: true, now: date ?? now
         )
     }

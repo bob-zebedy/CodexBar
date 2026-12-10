@@ -33,13 +33,12 @@ final class AutoResetController {
         }
     }
 
-    private enum BlockReason { case authentication, permanent }
+    private enum CreditState { case eligible, permanentlyBlocked, consumed }
 
     private struct Record {
         var schedule = AutoResetSchedule()
         var expirationDate: Date
-        var block: BlockReason?
-        var consumed = false
+        var state = CreditState.eligible
         var notifiedExpiration: Date?
     }
 
@@ -305,7 +304,7 @@ final class AutoResetController {
             if evaluation?.target.candidate.expirationDate != currentTarget.candidate.expirationDate {
                 evaluation = beginDueEvaluation(now: dependencies.now())
             }
-            guard let evaluation, records[evaluation.target.key]?.block == nil else { return }
+            guard let evaluation, records[evaluation.target.key]?.state == .eligible else { return }
             let deadline = min(evaluation.attempt.deadline, AutoResetSchedule.cutoff(for: currentTarget.candidate.expirationDate))
             guard dependencies.now() < deadline, isCurrent(generation) else { return }
             records[currentTarget.key]?.schedule = evaluation.schedule
@@ -324,7 +323,7 @@ final class AutoResetController {
     }
 
     private func beginDueEvaluation(now: Date) -> Evaluation? {
-        guard let target, var record = records[target.key], !record.consumed, record.block == nil,
+        guard let target, var record = records[target.key], record.state == .eligible,
               let attempt = record.schedule.begin(expirationDate: target.candidate.expirationDate, leadTime: settings.leadTime.duration, now: now) else { return nil }
         let evaluation = Evaluation(target: target, attempt: attempt, schedule: record.schedule)
         updateWakeDate(during: evaluation)
@@ -332,7 +331,7 @@ final class AutoResetController {
     }
 
     private func finishAttempt(_ evaluation: Evaluation, transientFailure: Bool, coversFinal: Bool) {
-        guard var record = records[evaluation.target.key], !record.consumed, record.expirationDate == evaluation.target.candidate.expirationDate else { return }
+        guard var record = records[evaluation.target.key], record.state != .consumed, record.expirationDate == evaluation.target.candidate.expirationDate else { return }
         record.schedule = evaluation.schedule
         record.schedule.finish(evaluation.attempt, transientFailure: transientFailure, leadTime: settings.leadTime.duration, now: dependencies.now())
         if coversFinal {
@@ -345,11 +344,10 @@ final class AutoResetController {
         let attempted = evaluation.target
         switch result.outcome {
         case .reset, .alreadyRedeemed:
-            // 凭证一旦确认已兑换, 即使任务已取消也要记下结果, 只有当前任务的读取结果能更新计划
+            // 兑换确认迟到时也要记下已兑换的凭证, 以免重复兑换
             var record = records[attempted.key] ?? Record(expirationDate: attempted.candidate.expirationDate)
-            let wasConsumed = record.consumed
-            record.consumed = true
-            record.block = nil
+            let wasConsumed = record.state == .consumed
+            record.state = .consumed
             records[attempted.key] = record
             if !wasConsumed {
                 let remaining = result.refreshedRead.flatMap { $0.accountIdentity == attempted.accountIdentity ? $0.availableCount : nil }
@@ -358,6 +356,7 @@ final class AutoResetController {
             if target?.key == attempted.key {
                 target = nil
             }
+            // 只用当前任务读回的凭证数据重新安排唤醒计划
             if isCurrent, let read = result.refreshedRead {
                 reconcile(read)
             }
@@ -387,7 +386,6 @@ final class AutoResetController {
         let key = evaluation?.target.key ?? target?.key
         if let error = error as? AppServerError, error.isAuthenticationRequired {
             if let key {
-                records[key]?.block = .authentication
                 dependencies.failed(.authentication, key)
             }
             if case .notLoggedIn = error {
@@ -399,15 +397,13 @@ final class AutoResetController {
             return
         }
         guard let key else { return }
-        if let error = error as? AppServerError {
-            if error.isProtocolOrParameterFailure {
-                records[key]?.block = .permanent
-                dependencies.failed(.permanent, key)
-            }
-        } else {
-            records[key]?.block = .permanent
-            dependencies.failed(.permanent, key)
+        if let error = error as? AppServerError, !error.isProtocolOrParameterFailure {
+            return
         }
+        if records[key]?.state == .eligible {
+            records[key]?.state = .permanentlyBlocked
+        }
+        dependencies.failed(.permanent, key)
     }
 
     // MARK: - 新鲜凭证与计划
@@ -432,14 +428,11 @@ final class AutoResetController {
             let key = AutoResetIdentity.notificationToken(accountIdentity: read.accountIdentity, creditID: candidate.id)
             var record = records[key] ?? Record(expirationDate: candidate.expirationDate)
             record.expirationDate = candidate.expirationDate
-            if record.block == .authentication {
-                record.block = nil
-            }
             records[key] = record
         }
         target = candidates.filter { candidate in
             let key = AutoResetIdentity.notificationToken(accountIdentity: read.accountIdentity, creditID: candidate.id)
-            return candidate.expirationDate > now && records[key]?.consumed != true && records[key]?.block != .permanent
+            return candidate.expirationDate > now && records[key]?.state == .eligible
         }.sorted {
             $0.expirationDate == $1.expirationDate ? $0.id < $1.id : $0.expirationDate < $1.expirationDate
         }.first.map { Target(accountIdentity: read.accountIdentity, candidate: $0) }
@@ -447,7 +440,7 @@ final class AutoResetController {
 
     private func refreshSchedule() {
         cancelTimer()
-        guard isEnabled, let target, var record = records[target.key], record.block == nil, !record.consumed else {
+        guard isEnabled, let target, var record = records[target.key], record.state == .eligible else {
             setWakeDate(nil)
             return
         }

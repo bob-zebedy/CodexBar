@@ -2,7 +2,7 @@ import SwiftUI
 
 struct BridgeSettingsView: View {
     let host: BridgeHost
-    @State private var listening = false
+    @State private var isListening = false
     @State private var listState = ConfigurationListState.loading
     @State private var loadAttempt = 0
     @State private var page = Page.configurations
@@ -66,10 +66,10 @@ struct BridgeSettingsView: View {
         .background(Color(nsColor: .windowBackgroundColor))
         .disabled(busy)
         .destructiveConfirmation(deletionConfirmation)
-        .environment(\.bridgeListening, listening)
+        .environment(\.isBridgeListening, isListening)
         .task {
-            for await value in await host.listeningUpdates() {
-                listening = value
+            for await value in await host.listeningStateUpdates() {
+                isListening = value
             }
         }
         .task(id: loadAttempt) { await observeConfigurations() }

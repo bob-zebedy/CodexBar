@@ -7,9 +7,9 @@ import os
 /// 达到上限后保留 hasReached 状态, 由新计时周期或上限调整解除
 @MainActor
 final class KeepAliveDurationLimiter: ObservableObject {
-    typealias Duration = KeepAliveController.MaximumDuration
+    typealias MaximumDuration = KeepAliveController.MaximumDuration
 
-    @Published private(set) var duration: Duration
+    @Published private(set) var maximumDuration: MaximumDuration
     @Published private(set) var hasReached = false
 
     /// 状态变化后需要重新求值一次防睡眠条件, 参数是这次变化的来源
@@ -27,8 +27,8 @@ final class KeepAliveDurationLimiter: ObservableObject {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        duration = (defaults.object(forKey: Self.durationKey) as? Int)
-            .flatMap(Duration.init(rawValue:)) ?? .twelveHours
+        maximumDuration = (defaults.object(forKey: Self.maximumDurationKey) as? Int)
+            .flatMap(MaximumDuration.init(rawValue:)) ?? .twelveHours
     }
 
     func start() {
@@ -40,14 +40,14 @@ final class KeepAliveDurationLimiter: ObservableObject {
         reset()
     }
 
-    func setDuration(_ duration: Duration) {
-        guard duration != self.duration else {
+    func setMaximumDuration(_ maximumDuration: MaximumDuration) {
+        guard maximumDuration != self.maximumDuration else {
             return
         }
 
-        AppLog.keepAlive.notice("KeepAlive 防睡眠时间上限变更: threshold=\(duration.loggedHours)")
-        self.duration = duration
-        defaults.set(duration.rawValue, forKey: Self.durationKey)
+        AppLog.keepAlive.notice("KeepAlive 防睡眠时间上限变更: threshold=\(maximumDuration.loggedHours)")
+        self.maximumDuration = maximumDuration
+        defaults.set(maximumDuration.rawValue, forKey: Self.maximumDurationKey)
 
         // 本轮未计时则没有可解除的上限状态, 无需触发外部重新求值
         guard hasAccumulated else {
@@ -55,7 +55,7 @@ final class KeepAliveDurationLimiter: ObservableObject {
         }
 
         // fireReached 会检查本轮是否已达上限, 避免调大后仍超限时重复记日志和通知外部
-        if let limit = duration.timeInterval, elapsed >= limit {
+        if let limit = maximumDuration.timeInterval, elapsed >= limit {
             fireReached()
             return
         }
@@ -137,7 +137,7 @@ final class KeepAliveDurationLimiter: ObservableObject {
         guard isRunning,
               runningSince != nil,
               !hasReached,
-              let limit = duration.timeInterval else {
+              let limit = maximumDuration.timeInterval else {
             return
         }
 
@@ -171,7 +171,7 @@ final class KeepAliveDurationLimiter: ObservableObject {
     private func markReached() {
         cancelTask()
         hasReached = true
-        let thresholdHours = duration.loggedHours
+        let thresholdHours = maximumDuration.loggedHours
         AppLog.keepAlive.notice("KeepAlive 已达上限: threshold=\(thresholdHours)")
     }
 
@@ -180,5 +180,5 @@ final class KeepAliveDurationLimiter: ObservableObject {
         task = nil
     }
 
-    private static let durationKey = "KeepAlive.maximumContinuousDurationSeconds"
+    private static let maximumDurationKey = "KeepAlive.maximumContinuousDurationSeconds"
 }

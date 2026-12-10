@@ -103,8 +103,8 @@ nonisolated struct TestDirectory {
         }
     }
 
-    func historyRecords() throws -> [AppServerEventRecord] {
-        var records: [AppServerEventRecord] = []
+    func historyRecords() throws -> [HistoryEventRecord] {
+        var records: [HistoryEventRecord] = []
         try HistoryDatabase(directoryURL: url).entries { records.append($0.record) }
         return records
     }
@@ -113,7 +113,7 @@ nonisolated struct TestDirectory {
         let database = try HistoryDatabase(directoryURL: url)
         try database.execute("DELETE FROM events WHERE date = ?", [.text(date)])
         for line in data.split(separator: StorageJSON.newlineByte) {
-            try database.append(AppServerEventRecord.decode(from: Data(line)))
+            try database.append(HistoryEventRecord.decode(from: Data(line)))
         }
     }
 
@@ -191,6 +191,6 @@ extension TokenUsageHistoryStore {
         for observation in observations {
             try await appendObservation(observation, now: now)
         }
-        return try await loadSnapshot(now: now).aggregates
+        return try await refreshSnapshot(now: now).aggregates
     }
 }

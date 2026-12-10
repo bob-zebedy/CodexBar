@@ -2,7 +2,7 @@ import AppKit
 import QuartzCore
 
 @MainActor
-final class AppearanceTransition {
+final class WindowAppearanceTransition {
     static let didChangeNotification = Notification.Name("CodexBar.appearanceTransitionDidChange")
 
     static func isActive(in window: NSWindow) -> Bool {
@@ -151,7 +151,7 @@ final class AppearanceTransition {
             let image = NSImage(size: view.bounds.size)
             image.addRepresentation(bitmap)
             let screenFrame = window.convertToScreen(view.convert(view.bounds, to: nil))
-            let origin = AppearanceTransition.anchoredOrigin(
+            let origin = WindowAppearanceTransition.anchoredOrigin(
                 from: changeOrigin?.screenPoint,
                 isSourceWindow: changeOrigin?.window === window,
                 screenFrame: screenFrame,
@@ -195,11 +195,11 @@ final class AppearanceTransition {
             }
             setFrame(window.convertToScreen(view.convert(view.bounds, to: nil)), display: true)
             level = window.level
-            let wasActive = AppearanceTransition.isActive(in: window)
+            let wasActive = WindowAppearanceTransition.isActive(in: window)
             window.addChildWindow(self, ordered: .above)
             orderFront(nil)
             if !wasActive {
-                NotificationCenter.default.post(name: AppearanceTransition.didChangeNotification, object: window)
+                NotificationCenter.default.post(name: WindowAppearanceTransition.didChangeNotification, object: window)
             }
             for name in [
                 NSWindow.willCloseNotification,
@@ -228,8 +228,8 @@ final class AppearanceTransition {
             sourceWindow?.removeChildWindow(self)
             orderOut(nil)
             close()
-            if let sourceWindow, !AppearanceTransition.isActive(in: sourceWindow) {
-                NotificationCenter.default.post(name: AppearanceTransition.didChangeNotification, object: sourceWindow)
+            if let sourceWindow, !WindowAppearanceTransition.isActive(in: sourceWindow) {
+                NotificationCenter.default.post(name: WindowAppearanceTransition.didChangeNotification, object: sourceWindow)
             }
         }
 

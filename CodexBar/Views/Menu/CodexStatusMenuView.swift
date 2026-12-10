@@ -9,16 +9,16 @@ extension EnvironmentValues {
 /// 任务卡片在宿主测量前重建, 额度和热力图在显示后开始入场动画
 @MainActor
 final class MenuSurfaceVisibilityState: ObservableObject {
-    @Published private(set) var isVisible = false
+    @Published private(set) var isPresentationActive = false
     @Published private(set) var preparedGeneration: UInt = 0
     @Published private(set) var presentedGeneration: UInt = 0
 
     var isPresented: Bool {
-        isVisible && preparedGeneration == presentedGeneration
+        isPresentationActive && preparedGeneration == presentedGeneration
     }
 
     func prepareForPresentation() {
-        isVisible = true
+        isPresentationActive = true
         preparedGeneration &+= 1
     }
 
@@ -27,7 +27,7 @@ final class MenuSurfaceVisibilityState: ObservableObject {
     }
 
     func endPresentation() {
-        isVisible = false
+        isPresentationActive = false
     }
 }
 
@@ -65,13 +65,13 @@ struct CodexStatusMenuView: View {
         activitySectionVisibility
             ?? Self.showsActivitySection(
                 loadState: viewModel.loadState,
-                hasTaskCenterContent: activityMonitor.snapshot.hasTaskCenterContent,
+                hasActivityCenterContent: activityMonitor.snapshot.hasActivityCenterContent,
                 isSourceHealthy: activityMonitor.isActivitySourceHealthy
             )
     }
 
-    static func showsActivitySection(loadState: CodexLoadState, hasTaskCenterContent: Bool, isSourceHealthy: Bool) -> Bool {
-        isSourceHealthy ? hasTaskCenterContent : loadState != .notInstalled
+    static func showsActivitySection(loadState: CodexLoadState, hasActivityCenterContent: Bool, isSourceHealthy: Bool) -> Bool {
+        isSourceHealthy ? hasActivityCenterContent : loadState != .notInstalled
     }
 
     var body: some View {
@@ -97,7 +97,7 @@ struct CodexStatusMenuView: View {
                 .combineLatest(activityMonitor.$isActivitySourceHealthy)
                 .combineLatest(viewModel.$loadState)
                 .map { activity, loadState in
-                    Self.showsActivitySection(loadState: loadState, hasTaskCenterContent: activity.0.hasTaskCenterContent, isSourceHealthy: activity.1)
+                    Self.showsActivitySection(loadState: loadState, hasActivityCenterContent: activity.0.hasActivityCenterContent, isSourceHealthy: activity.1)
                 }
                 .removeDuplicates()
         ) { activitySectionVisibility = $0 }
@@ -197,7 +197,7 @@ private extension CodexStatusMenuView {
             centerPresentation: activityCenterPresentationState,
             cardPresentation: activityCardPresentationState,
             keepAliveController: keepAliveController,
-            onTaskCenterTap: onActivityCenterTap
+            onActivityCenterTap: onActivityCenterTap
         )
         .id(menuSurfaceVisibility.preparedGeneration)
     }
@@ -294,8 +294,8 @@ private extension CodexStatusMenuView {
     func updatedAtRow(for snapshot: CodexQuotaSnapshot) -> some View {
         UpdatedAtRow(
             updatedAt: viewModel.autoRefreshCountdownStartedAt ?? snapshot.generatedAt,
-            countdownInterval: viewModel.autoRefreshInterval,
-            isCountdownActive: menuSurfaceVisibility.isVisible,
+            countdownInterval: viewModel.autoRefreshIntervalSeconds,
+            isCountdownActive: menuSurfaceVisibility.isPresentationActive,
             syncDisplayState: SyncDisplayState(
                 settings: syncSettings
             ),

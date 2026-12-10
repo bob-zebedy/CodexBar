@@ -202,6 +202,36 @@ struct AutoResetControllerTests {
         try #require(try await waitForCondition(timeout: .seconds(3), pollInterval: .milliseconds(1)) { fixture.state.consumeCount == 1 })
     }
 
+    @Test(arguments: [false, true])
+    func authenticationCannotErasePreviousProtocolFailure(signedOut: Bool) async throws {
+        let fixture = try ResetFixture()
+        defer { fixture.stop() }
+        fixture.state.consumeOverride = { throw AppServerError.invalidResponsePayload }
+        try fixture.outcomes.send(.data(fixture.snapshot()))
+        fixture.controller.start()
+        try #require(try await waitForCondition(timeout: .seconds(2), pollInterval: .milliseconds(3)) {
+            fixture.state.consumeCount == 1 && fixture.state.activeAssertions.isEmpty
+        })
+        #expect(fixture.controller.scheduledDate == nil && fixture.controller.wakeDate == nil)
+
+        fixture.state.error = signedOut ? AppServerError.notLoggedIn : AppServerError.authenticationRequired
+        fixture.controller.handleWake()
+        try #require(try await waitForCondition(timeout: .seconds(2), pollInterval: .milliseconds(3)) {
+            fixture.state.readCount == 2 && fixture.state.activeAssertions.isEmpty
+        })
+        fixture.state.error = nil
+        fixture.state.consumeOverride = nil
+        try fixture.outcomes.send(.data(fixture.snapshot()))
+        #expect(fixture.controller.scheduledDate == nil && fixture.controller.wakeDate == nil)
+
+        fixture.clock.advance(to: fixture.start.addingTimeInterval(15))
+        fixture.controller.handleWake()
+        try #require(try await waitForCondition(timeout: .seconds(2), pollInterval: .milliseconds(3)) {
+            fixture.state.readCount >= 3 && fixture.state.activeAssertions.isEmpty
+        })
+        #expect(fixture.state.consumeCount == 1)
+    }
+
     @Test func failedAccountReadPreservesExistingPlan() async throws {
         let fixture = try ResetFixture()
         defer { fixture.stop() }

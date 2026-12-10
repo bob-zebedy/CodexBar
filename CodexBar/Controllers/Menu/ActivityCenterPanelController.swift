@@ -7,11 +7,11 @@ final class ActivityCenterPanelController {
     private let activityMonitor: ActivityMonitor
     private let presentationState: ActivityCenterPresentationState
     private let mainPanelSettings: MainPanelSettings
-    private let contentHost = SidePanelContentHost<ActivityCenterView>(
-        initialSize: ActivityCenterView.initialPanelSize,
+    private let contentHost = SidePanelContentHost<ActivityCenterPanelView>(
+        initialSize: ActivityCenterPanelView.initialPanelSize,
         ignoresMouseEvents: false,
         sizingOptions: [],
-        cornerRadius: ActivityCenterView.panelCornerRadius
+        cornerRadius: ActivityCenterPanelView.panelCornerRadius
     )
     private var currentAnchor: ActivityCenterPanelAnchor?
     private weak var menuSurfaceWindow: NSWindow?
@@ -118,7 +118,7 @@ final class ActivityCenterPanelController {
         // 尺寸订阅会跳过初始值, 先订阅再读快照才不会漏掉打开面板时的变化
         panelSubscriptions = [observePanelSize()]
         let snapshot = activityMonitor.snapshot
-        guard snapshot.hasTaskCenterContent,
+        guard snapshot.hasActivityCenterContent,
               let menuSurfaceWindow else {
             hide(immediate: true)
             return
@@ -146,7 +146,7 @@ final class ActivityCenterPanelController {
         presenter.present(panel, at: layout.position, relativeTo: menuSurfaceWindow)
         anchor.layoutChanges(in: menuSurfaceWindow)
             .sink { [weak self] in
-                guard let self, activityMonitor.snapshot.hasTaskCenterContent else { return }
+                guard let self, activityMonitor.snapshot.hasActivityCenterContent else { return }
                 if !updateVisibleLayout(for: activityMonitor.snapshot) {
                     // 主窗口缩放时锚点可能暂时越界, 稍后再试一次, 仍无法定位才收起面板
                     schedulePanelUpdate(hasContent: true)
@@ -158,8 +158,8 @@ final class ActivityCenterPanelController {
     private func observePanelSize() -> AnyCancellable {
         activityMonitor.$snapshot
             .map { snapshot -> CGSize? in
-                guard snapshot.hasTaskCenterContent else { return nil }
-                return ActivityCenterView.panelSize(maximumHeight: .greatestFiniteMagnitude, snapshot: snapshot)
+                guard snapshot.hasActivityCenterContent else { return nil }
+                return ActivityCenterPanelView.panelSize(maximumHeight: .greatestFiniteMagnitude, snapshot: snapshot)
             }
             .removeDuplicates()
             .dropFirst()
@@ -183,7 +183,7 @@ final class ActivityCenterPanelController {
         let screenMaximumHeight = visibleFrame.height - SidePanelSupport.Metrics.screenPadding * 2
         let menuMaximumHeight = alignmentScreenFrame.maxY - menuSurfaceFrame.minY
         guard min(screenMaximumHeight, menuMaximumHeight) > 0 else { return nil }
-        let panelSize = ActivityCenterView.panelSize(
+        let panelSize = ActivityCenterPanelView.panelSize(
             maximumHeight: min(screenMaximumHeight, menuMaximumHeight),
             snapshot: snapshot
         )
@@ -224,7 +224,7 @@ final class ActivityCenterPanelController {
                 return
             }
             let snapshot = activityMonitor.snapshot
-            guard snapshot.hasTaskCenterContent == hasContent else {
+            guard snapshot.hasActivityCenterContent == hasContent else {
                 return
             }
 
@@ -242,7 +242,7 @@ final class ActivityCenterPanelController {
 
     private func updateContent(panelSize: CGSize) {
         contentHost.updateContent(
-            ActivityCenterView(
+            ActivityCenterPanelView(
                 activityMonitor: activityMonitor,
                 presentationState: presentationState,
                 mainPanelSettings: mainPanelSettings

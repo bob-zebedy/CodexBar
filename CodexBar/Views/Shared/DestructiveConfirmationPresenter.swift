@@ -66,7 +66,7 @@ final class DestructiveConfirmationPresenter {
         let cancel = alert.addButton(withTitle: String(localized: "common.action.cancel"))
         cancel.keyEquivalent = "\u{1B}"
         alert.layout()
-        confirm.addSubview(HoldToConfirmButtonProgress(button: confirm) { [weak alert] in
+        confirm.addSubview(HoldToConfirmButtonOverlay(button: confirm) { [weak alert] in
             guard let sheet = alert?.window, let parent = sheet.sheetParent, parent.attachedSheet === sheet else { return }
             parent.endSheet(sheet, returnCode: .OK)
         })

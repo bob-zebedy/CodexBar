@@ -6,7 +6,7 @@ import Testing
 nonisolated struct AppServerWebSocketTests {
     @Test(arguments: ["/", "/rpc"])
     func handshakeEndsExactlyBeforeFirstFrame(path: String) throws {
-        let server = try SharedServerFixture(handshakePath: path, handshakeResponse: { accept in
+        let server = try AppServerWebSocketFixture(handshakePath: path, handshakeResponse: { accept in
             var bytes = Data("HTTP/1.1 101 \r\nuPgRaDe: WebSocket\r\nConnection: keep-alive\r\nconnection:\tUPGRADE, , custom-option\r\nsec-websocket-accept: \t\(accept)\t\r\nX-Padding: ".utf8)
             bytes.append(Data(repeating: 255, count: 16384 - bytes.count - 4))
             bytes.append(contentsOf: [13, 10, 13])
@@ -26,7 +26,7 @@ nonisolated struct AppServerWebSocketTests {
     @Test(arguments: ["status", "upgrade", "connection", "invalid option", "non-ASCII option", "accept elsewhere", "wrong accept", "duplicate accept", "extension", "subprotocol", "limit", "truncated"])
     @concurrent
     func rejectsHandshakeBeforeSendingFrames(problem: String) async throws {
-        let server = try SharedServerFixture(handshakeResponse: { accept in
+        let server = try AppServerWebSocketFixture(handshakeResponse: { accept in
             var fields = ["HTTP/1.1 101 OK", "Upgrade: websocket", "Connection: Upgrade", "Sec-WebSocket-Accept: \(accept)"]
             switch problem {
             case "status": fields[0] = "HTTP/1.1 200 OK"
@@ -62,7 +62,7 @@ nonisolated struct AppServerWebSocketTests {
 
     @Test func handshakeHonorsRequestBudgetWhilePeerIsSilent() throws {
         #expect(!Thread.isMainThread)
-        let server = try SharedServerFixture(handshakeResponse: { _ in Data("HTTP/1.1 ".utf8) }, handler: { peer in
+        let server = try AppServerWebSocketFixture(handshakeResponse: { _ in Data("HTTP/1.1 ".utf8) }, handler: { peer in
             try peer.expectEOF()
         })
         defer { server.close() }
@@ -97,7 +97,7 @@ nonisolated struct AppServerWebSocketTests {
         }
         let partialSent = DispatchSemaphore(value: 0)
         let answered = DispatchSemaphore(value: 0)
-        let slowServer = try SharedServerFixture { peer in
+        let slowServer = try AppServerWebSocketFixture { peer in
             try peer.sendBytes(frame.prefix(offset))
             partialSent.signal()
             try #require(answered.wait(timeout: .now() + 3) == .success)
@@ -110,7 +110,7 @@ nonisolated struct AppServerWebSocketTests {
         let method = "item/commandExecution/requestApproval"
         let approval = try JSONSerialization.data(withJSONObject: ["id": 7, "method": method, "params": ["threadId": "other", "turnId": "turn", "itemId": "command"]])
         let approvalSent = DispatchSemaphore(value: 0)
-        let fastServer = try SharedServerFixture { peer in
+        let fastServer = try AppServerWebSocketFixture { peer in
             try peer.sendRaw(approval)
             approvalSent.signal()
             let reply = try JSONDecoder().decode(BridgeJSON.self, from: peer.readPayload(opcode: 1))
@@ -149,7 +149,7 @@ nonisolated struct AppServerWebSocketTests {
         let resume = DispatchSemaphore(value: 0)
         let complete = DispatchSemaphore(value: 0)
         let event = Data(#"{"method":"item/started"}"#.utf8)
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             let request = try peer.readMessage()
             let payload = isResponse ? try JSONSerialization.data(withJSONObject: ["id": request["id"] as Any, "result": true]) : event
             let frame = Data([0x81, UInt8(payload.count)]) + payload
@@ -194,7 +194,7 @@ nonisolated struct AppServerWebSocketTests {
         let partialSent = DispatchSemaphore(value: 0)
         let polling = DispatchSemaphore(value: 0)
         let complete = DispatchSemaphore(value: 0)
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             let request = try peer.readMessage()
             let payload = try JSONSerialization.data(withJSONObject: ["id": request["id"] as Any, "result": true])
             let frame = Data([0x81, UInt8(payload.count)]) + payload
@@ -241,7 +241,7 @@ nonisolated struct AppServerWebSocketTests {
         .init(input: [3, 232, 255], reply: [3, 239], isValid: false)
     ])
     func peerCloseInterruptsFragmentAndRepliesOnce(example: PeerCloseCase) throws {
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             _ = try peer.readMessage()
             try peer.sendRaw(Data("{".utf8), final: false)
             try peer.sendRaw(Data(example.input), opcode: 8)
@@ -265,7 +265,7 @@ nonisolated struct AppServerWebSocketTests {
 
     @Test(arguments: ["fragmented", "extended length", "masked"])
     func rejectsInvalidCloseHeaderWithoutWaitingForPayload(kind: String) throws {
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             try peer.sendBytes(Data(kind == "fragmented" ? [8, 0] : kind == "masked" ? [0x88, 128] : [0x88, 126]))
             #expect(try peer.readPayload(opcode: 8) == Data([3, 234]))
             try peer.expectEOF()
@@ -288,7 +288,7 @@ nonisolated struct AppServerWebSocketTests {
         let storage = AppServerLogStore(directoryURL: directory.url)
         defer { await #expect(throws: Never.self) { try await storage.close() } }
         let reason = "restarting\nsoon"
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             if initiatedLocally {
                 #expect(try peer.readPayload(opcode: 8) == Data([3, 232]))
             }
@@ -329,7 +329,7 @@ nonisolated struct AppServerWebSocketTests {
         defer { try? directory.remove() }
         let storage = AppServerLogStore(directoryURL: directory.url)
         defer { await #expect(throws: Never.self) { try await storage.close() } }
-        let server = try SharedServerFixture { _ in }
+        let server = try AppServerWebSocketFixture { _ in }
         defer { server.close() }
         let session = try AppServerSession(socketURL: server.url, logStorage: storage, connectionName: "account")
         try server.finish()
@@ -347,7 +347,7 @@ nonisolated struct AppServerWebSocketTests {
     @Test(arguments: [true, false])
     func closeHandlesQueuedPingOnlyWhileWaiting(waitForPeer: Bool) throws {
         let pingQueued = DispatchSemaphore(value: 0)
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             try peer.send(["method": "ignored"])
             try peer.sendRaw(Data([42]), opcode: 9)
             pingQueued.signal()
@@ -372,7 +372,7 @@ nonisolated struct AppServerWebSocketTests {
         let storage = AppServerLogStore(directoryURL: directory.url)
         defer { await #expect(throws: Never.self) { try await storage.close() } }
         let limit = 128 * 1024
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             let largeFragment = Data(repeating: 32, count: limit - 4)
             try peer.sendRaw(largeFragment, final: false)
             try peer.sendRaw(Data("5678".utf8), opcode: 0)
@@ -395,7 +395,7 @@ nonisolated struct AppServerWebSocketTests {
     @Test(arguments: ["eof", "silent", "immediate", "cancelled", "expired"])
     func localShutdown(mode: String) throws {
         let aborts = ["immediate", "cancelled", "expired"].contains(mode)
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             if aborts {
                 try peer.expectEOF()
                 return

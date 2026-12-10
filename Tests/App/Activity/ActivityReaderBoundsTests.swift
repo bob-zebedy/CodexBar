@@ -8,7 +8,7 @@ struct ActivityReaderBoundsTests {
         let directory = try TestDirectory()
         defer { try? directory.remove() }
         let threads = (0 ..< 12).map { "thread-\($0)" }
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             try peer.completeInitialization()
             var inspected = Set<String>()
             while let request = try? peer.readMessage() {
@@ -65,7 +65,7 @@ struct ActivityReaderBoundsTests {
         defer { try? directory.remove() }
         let release = DispatchSemaphore(value: 0)
         defer { release.signal() }
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             try peer.completeInitialization()
             for cursor in cursors {
                 let request = try peer.readMessage()
@@ -106,7 +106,7 @@ struct ActivityReaderBoundsTests {
         defer { try? directory.remove() }
         let release = DispatchSemaphore(value: 0)
         defer { release.signal() }
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             try peer.completeInitialization()
             let first = try peer.readMessage()
             try peer.reply(to: first, result: ["data": [], "nextCursor": "last"])
@@ -151,7 +151,7 @@ struct ActivityReaderBoundsTests {
         defer { try? directory.remove() }
         let now = Date().addingTimeInterval(-60)
         let backfilledThreads = Mutex(Set<String>())
-        let server = try SharedServerFixture(connections: 3, concurrentConnections: true) { peer in
+        let server = try AppServerWebSocketFixture(connections: 3, concurrentConnections: true) { peer in
             try peer.completeInitialization()
             while let request = try? peer.readMessage() {
                 let params = request["params"] as? [String: Any] ?? [:]
@@ -237,7 +237,7 @@ extension ActivityReaderBoundsTests {
         let directory = try TestDirectory()
         defer { try? directory.remove() }
         let now = Date().addingTimeInterval(-60)
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             try peer.completeInitialization()
             while let request = try? peer.readMessage() {
                 let params = request["params"] as? [String: Any] ?? [:]

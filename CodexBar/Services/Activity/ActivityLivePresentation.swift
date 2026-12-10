@@ -128,15 +128,15 @@ nonisolated struct ActivityLivePresentation {
             }
         case .replyProgress, .reasoningProgress, .reasoningSummaryProgress:
             let label = if notification.kind == .replyProgress {
-                params.itemId.flatMap { items[$0]?.label } ?? ActivityLiveLabel("replying")
+                params.itemID.flatMap { items[$0]?.label } ?? ActivityLiveLabel("replying")
             } else {
                 ActivityLiveLabel("thinking")
             }
             phase = Entry(label: label, at: date)
-            phaseItemID = params.itemId
+            phaseItemID = params.itemID
             operations.removeValue(forKey: "retry")
         case .commandProgress:
-            if let id = params.itemId {
+            if let id = params.itemID {
                 // 中途接入可能没有 started, 输出类型足以恢复通用状态, 但不能补全工具清单
                 let label = items[id]?.label ?? ActivityLiveLabel("command")
                 items[id] = Entry(label: label, at: date, isTool: true)
@@ -145,7 +145,7 @@ nonisolated struct ActivityLivePresentation {
              .inputRequested, .userInputRequested:
             consumeRequest(notification, at: date)
         case .requestResolved:
-            if let id = params.requestId, let request = requests.removeValue(forKey: id) {
+            if let id = params.requestID, let request = requests.removeValue(forKey: id) {
                 record("request-ended", symbolName: request.label.symbolName, at: date)
             }
         default:

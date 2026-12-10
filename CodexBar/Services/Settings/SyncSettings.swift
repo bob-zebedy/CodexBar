@@ -15,7 +15,6 @@ final class SyncSettings: ObservableObject {
     private let defaults: UserDefaults
     private let queryAvailability: () async -> SyncAvailabilityResult
     private let loadLastUpload: () async throws -> Date?
-    private var cancellables = Set<AnyCancellable>()
     private let accountStatusCoordinator = RefreshTaskCoordinator()
     private let lastUploadCoordinator = RefreshTaskCoordinator()
     private var isCheckingAvailability = false
@@ -40,7 +39,6 @@ final class SyncSettings: ObservableObject {
         self.loadLastUpload = loadLastUpload
         isEnabled = Self.isEnabled(defaults: defaults)
         refreshLastUploadAt()
-        observeSyncNotifications()
         refreshSyncAvailability()
     }
 
@@ -116,26 +114,31 @@ final class SyncSettings: ObservableObject {
         defaults.bool(forKey: enabledKey)
     }
 
-    private func observeSyncNotifications() {
-        NotificationCenter.default.publisher(for: .syncDidStart)
-            .sink { [weak self] _ in
-                Task { @MainActor in
-                    self?.handleSyncDidStart()
+    func receiveSyncLifecycleEvent(_ event: SyncLifecycleEvent) {
+        switch event {
+        case .started:
+            guard isEffectivelyActive, !Task.isCancelled else { return }
+            isSyncing = true
+            clearSyncFailure()
+        case let .finished(completion):
+            // 关闭同步或 iCloud 不可用时会清除 isSyncing, 恢复后也不采用这一轮的成功或失败结果
+            let canApplyCompletion = isSyncing && isEffectivelyActive && !Task.isCancelled
+            if isSyncing {
+                isSyncing = false
+            }
+            if canApplyCompletion {
+                switch completion {
+                case .succeeded:
+                    clearSyncFailure()
+                case let .failed(message):
+                    applySyncFailure(message)
+                case .cancelled:
+                    break
                 }
             }
-            .store(in: &cancellables)
-
-        NotificationCenter.default.publisher(for: .syncDidFinish)
-            .sink { [weak self] notification in
-                Task { @MainActor in
-                    guard let self else {
-                        return
-                    }
-
-                    self.handleSyncDidFinish(notification)
-                }
-            }
-            .store(in: &cancellables)
+            // 取消后仍可能收到上传确认并保存记录, 所以收尾时仍要读取最近上传时间
+            refreshLastUploadAt()
+        }
     }
 
     private func refreshSyncAvailability(now: Date = Date()) {
@@ -156,11 +159,6 @@ final class SyncSettings: ObservableObject {
         }
     }
 
-    private func handleSyncDidStart() {
-        isSyncing = true
-        clearSyncFailure()
-    }
-
     private func refreshLastUploadAt() {
         lastUploadCoordinator.start { [weak self, loadLastUpload, lastUploadCoordinator] generation in
             defer { lastUploadCoordinator.finish(generation) {} }
@@ -170,19 +168,6 @@ final class SyncSettings: ObservableObject {
             guard lastUploadCoordinator.canCommit(generation) else { return }
             self?.lastUploadAt = result
         }
-    }
-
-    private func handleSyncDidFinish(_ notification: Notification) {
-        let didSucceed = notification.userInfo?[SyncNotificationKey.didSucceed] as? Bool ?? true
-        let failureMessage = notification.userInfo?[SyncNotificationKey.failureMessage] as? String
-
-        isSyncing = false
-        if didSucceed {
-            clearSyncFailure()
-        } else {
-            applySyncFailure(failureMessage)
-        }
-        refreshLastUploadAt()
     }
 
     private func applyAvailabilityResult(_ result: SyncAvailabilityResult) {
@@ -268,16 +253,6 @@ nonisolated struct SyncAvailabilityResult {
             failureReason: failureReason
         )
     }
-}
-
-extension Notification.Name {
-    nonisolated static let syncDidStart = Notification.Name("CodexBar.syncDidStart")
-    nonisolated static let syncDidFinish = Notification.Name("CodexBar.syncDidFinish")
-}
-
-nonisolated enum SyncNotificationKey {
-    static let didSucceed = "didSucceed"
-    static let failureMessage = "failureMessage"
 }
 
 nonisolated enum SyncFailureReason: String {

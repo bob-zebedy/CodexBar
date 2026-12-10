@@ -6,7 +6,7 @@ import Testing
 @Suite(.tags(.integration))
 struct AppServerStartupTests {
     @Test func reusesRunningServiceWithoutAnInstalledCLI() async throws {
-        let server = try SharedServerFixture { _ in }
+        let server = try AppServerWebSocketFixture { _ in }
         defer { server.close() }
         let startup = AppServerStartup(
             socketURL: server.url, environment: [:],
@@ -63,7 +63,7 @@ struct AppServerStartupTests {
             exit 4
         fi
         """, named: "fake codex")
-        let server = try SharedServerFixture { _ in }
+        let server = try AppServerWebSocketFixture { _ in }
         defer { server.close() }
         let marker = directory.url.appendingPathComponent("started")
         let home = directory.url.appendingPathComponent("custom codex " + String(repeating: "x", count: 100), isDirectory: true)
@@ -76,7 +76,7 @@ struct AppServerStartupTests {
         )
         try await startup.ensureStarted()
         try server.finish()
-        let replacement = try SharedServerFixture { _ in }
+        let replacement = try AppServerWebSocketFixture { _ in }
         defer { replacement.close() }
         try FileManager.default.removeItem(at: socket)
         try FileManager.default.createSymbolicLink(at: socket, withDestinationURL: replacement.url)
@@ -386,7 +386,7 @@ struct AppServerStartupTests {
         defer { preferences.remove() }
         let clock = OSAllocatedUnfairLock(initialState: ContinuousClock.now)
         let ready = OSAllocatedUnfairLock(initialState: false)
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             try peer.completeInitialization()
             let account = try peer.readMessage()
             try peer.reply(to: account, result: ["account": NSNull()])
@@ -447,7 +447,7 @@ struct AppServerStartupTests {
             now: { clock.withLock { $0 } }
         )
         await #expect(throws: AppServerStartup.StartupError.self) { try await startup.ensureStarted() }
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             try peer.completeInitialization()
             let account = try peer.readMessage()
             try peer.reply(to: account, result: ["account": NSNull()])
@@ -475,7 +475,7 @@ struct AppServerStartupTests {
 
     @Test(arguments: [false, true])
     func existingOldDaemonIsRejectedWithoutStartingAnother(manual: Bool) async throws {
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             let initialize = try peer.readMessage()
             try peer.reply(to: initialize, result: ["userAgent": "codex/0.161.0"])
         }
@@ -502,7 +502,7 @@ struct AppServerStartupTests {
     }
 
     @Test func manualReconnectRejectsInvalidHandshakeVersion() async throws {
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             let initialize = try peer.readMessage()
             try peer.reply(to: initialize, result: ["userAgent": "codex/invalid"])
         }

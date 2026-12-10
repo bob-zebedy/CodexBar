@@ -368,7 +368,7 @@ final class ActivityMonitor: ObservableObject {
                 clearProtection(for: key, taskID: old.displayID, reason: .terminal)
                 continue
             }
-            if task.state == .waitingApproval || task.progressGeneration != old.progressGeneration,
+            if task.state == .waitingForApproval || task.progressGeneration != old.progressGeneration,
                shouldRestoreProtection(for: key, progressAt: task.lastProgressAt) {
                 clearProtection(for: key, taskID: task.displayID, reason: .progress)
             }
@@ -447,13 +447,13 @@ final class ActivityMonitor: ObservableObject {
         pruneExpiredState(now: now)
         guard isActivitySourceHealthy || !isStarted else { return }
 
-        let waitingTasks = sortedTasks(in: .waitingApproval)
+        let approvalWaitingTasks = sortedTasks(in: .waitingForApproval)
         let runningTasks = sortedTasks(in: .running)
         let recentCompletions = completions.sorted(by: Self.recentFirst(\.completedAt, \.id))
         let recentTerminations = terminations.sorted(by: Self.recentFirst(\.terminatedAt, \.id))
 
         let newSnapshot = ActivitySnapshot(
-            waitingTasks: waitingTasks.map(\.snapshot),
+            approvalWaitingTasks: approvalWaitingTasks.map(\.snapshot),
             runningTasks: runningTasks.map(\.snapshot),
             recentCompletions: recentCompletions,
             recentTerminations: recentTerminations

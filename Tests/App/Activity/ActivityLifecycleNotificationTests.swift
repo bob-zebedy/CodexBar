@@ -12,7 +12,7 @@ struct ActivityLifecycleNotificationTests {
         if threadID?.isEmpty == false {
             let input = try JSONDecoder().decode(ActivityInput.self, from: data)
             #expect(input.kind.isThreadLifecycleChange)
-            #expect(input.params.turnId == nil)
+            #expect(input.params.turnID == nil)
         } else {
             #expect(throws: DecodingError.self) { try JSONDecoder().decode(ActivityInput.self, from: data) }
         }
@@ -25,8 +25,8 @@ struct ActivityLifecycleNotificationTests {
         var graph = ActivityTaskGraph()
         let parent = ActivityThread(id: "parent", status: .init(type: .active), origin: .main)
         let child = ActivityThread(id: "child", status: .init(type: .active), origin: .auxiliary, parentThreadID: "parent")
-        var events = reducer.reconcile(thread: parent, turns: [.init(id: "root", status: .running, rootTurnId: "root", startedAt: now)], now: now)
-        events += reducer.reconcile(thread: child, turns: [.init(id: "child-turn", status: .running, rootTurnId: "root", startedAt: now)], now: now)
+        var events = reducer.reconcile(thread: parent, turns: [.init(id: "root", status: .running, rootTurnID: "root", startedAt: now)], now: now)
+        events += reducer.reconcile(thread: child, turns: [.init(id: "child-turn", status: .running, rootTurnID: "root", startedAt: now)], now: now)
         reducer.applyTokenUsage(.init(threadID: "parent", position: 1, turns: ["root": TestFixtures.tokenUsage(100)]))
         reducer.applyTokenUsage(.init(threadID: "child", position: 2, turns: ["child-turn": TestFixtures.tokenUsage(50)]))
         let verified = Dictionary(uniqueKeysWithValues: reducer.states.keys.map { ($0, now) })
@@ -58,11 +58,11 @@ struct ActivityLifecycleNotificationTests {
         var reducer = AppServerActivityReducer()
         let events = reducer.reconcile(
             thread: .init(id: "parent", status: .init(type: .active), origin: .main),
-            turns: [.init(id: "root", status: .running, rootTurnId: "root", startedAt: now)], now: now
+            turns: [.init(id: "root", status: .running, rootTurnID: "root", startedAt: now)], now: now
         )
         _ = reducer.reconcile(
             thread: .init(id: "child", status: .init(type: .active), origin: .auxiliary, parentThreadID: "parent"),
-            turns: [.init(id: "child-turn", status: .running, rootTurnId: "root", startedAt: now)], now: now
+            turns: [.init(id: "child-turn", status: .running, rootTurnID: "root", startedAt: now)], now: now
         )
         var graph = ActivityTaskGraph()
         let verified = Dictionary(uniqueKeysWithValues: reducer.states.keys.map { ($0, now) })
@@ -89,8 +89,8 @@ struct ActivityLifecycleNotificationTests {
         _ = reducer.reconcile(
             thread: .init(id: "main", status: .init(type: .active, activeFlags: [.waitingOnApproval]), origin: .main),
             turns: [
-                .init(id: "old", status: .completed, rootTurnId: "old", completedAt: now.addingTimeInterval(-5)),
-                .init(id: "current", status: .running, rootTurnId: "current", startedAt: now)
+                .init(id: "old", status: .completed, rootTurnID: "old", completedAt: now.addingTimeInterval(-5)),
+                .init(id: "current", status: .running, rootTurnID: "current", startedAt: now)
             ], now: now
         )
         reducer.retireTurns(threadID: "main", turnIDs: ["old"], removed: true)
@@ -113,7 +113,7 @@ struct ActivityLifecycleNotificationTests {
         let phase = Mutex(0)
         let reads = Mutex<[String: Int]>([:])
         let timestamp = Date().addingTimeInterval(30).timeIntervalSince1970
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             try Self.initialize(peer)
             while let request = try? peer.readMessage() {
                 let params = request["params"] as? [String: Any] ?? [:]
@@ -192,7 +192,7 @@ struct ActivityLifecycleNotificationTests {
         let directory = try TestDirectory()
         defer { try? directory.remove() }
         let requests = Mutex<[String]>([])
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             try Self.initialize(peer)
             var first = true
             while let request = try? peer.readMessage() {
@@ -232,7 +232,7 @@ struct ActivityLifecycleNotificationTests {
         let release = DispatchSemaphore(value: 0)
         defer { release.signal() }
         let timestamp = Date().addingTimeInterval(-60).timeIntervalSince1970
-        let server = try SharedServerFixture(connections: 2, concurrentConnections: true) { peer in
+        let server = try AppServerWebSocketFixture(connections: 2, concurrentConnections: true) { peer in
             try Self.initialize(peer)
             while let request = try? peer.readMessage() {
                 switch request["method"] as? String {
@@ -300,7 +300,7 @@ struct ActivityLifecycleNotificationTests {
         defer { try? directory.remove() }
         let sent = Mutex(false)
         let timestamp = Date().timeIntervalSince1970
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             try Self.initialize(peer)
             while let request = try? peer.readMessage() {
                 switch request["method"] as? String {
@@ -346,12 +346,12 @@ struct ActivityLifecycleNotificationTests {
         #expect(probe.graph.tasks.isEmpty)
         #expect(probe.graph.completions.count == 1)
         #expect(await reader.stop())
-        #expect(try await store.loadSnapshot().aggregates.reduce(0) { $0 + $1.tokenUsage.totalTokens } == 15)
+        #expect(try await store.refreshSnapshot().aggregates.reduce(0) { $0 + $1.tokenUsage.totalTokens } == 15)
         #expect(try directory.historyRecords().contains(where: { $0.activityData?.eventKind == .turnCompleted }))
         try server.finish()
     }
 
-    private nonisolated static func initialize(_ peer: SharedServerFixture.Peer) throws {
+    private nonisolated static func initialize(_ peer: AppServerWebSocketFixture.Peer) throws {
         let request = try peer.readMessage()
         #expect(request["method"] as? String == "initialize")
         try peer.reply(to: request, result: ["userAgent": "codex/0.167.0", "platformFamily": "unix", "platformOs": "macos"])

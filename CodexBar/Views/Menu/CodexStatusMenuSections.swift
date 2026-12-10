@@ -333,7 +333,7 @@ struct UpdatedAtRow: View {
     var body: some View {
         HStack {
             HStack(spacing: MenuMetrics.statusIconSpacing) {
-                AutoRefreshCountdownTimeline(
+                AutoRefreshCountdownView(
                     startedAt: updatedAt,
                     interval: countdownInterval,
                     isActive: isCountdownActive,

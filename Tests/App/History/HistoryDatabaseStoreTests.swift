@@ -55,12 +55,12 @@ struct HistoryDatabaseStoreTests {
         try await store.access {
             try $0.execute("CREATE TEMP TRIGGER reject_aggregate BEFORE INSERT ON main.aggregates BEGIN SELECT RAISE(ABORT, 'injected failure'); END")
         }
-        let failed = await history.loadSnapshotWithMaintenance(synchronize: false, trigger: .manual, now: now)
+        let failed = await history.refreshSnapshotWithMaintenance(synchronize: false, trigger: .manual, now: now)
         #expect(failed.counts?.attemptedDateCount == 1)
         #expect(failed.counts?.failed == 1)
         #expect(try await store.access { try $0.activityDataAggregates().isEmpty })
         try await store.access { try $0.execute("DROP TRIGGER reject_aggregate") }
-        let recovered = await history.loadSnapshotWithMaintenance(synchronize: false, trigger: .manual, now: now)
+        let recovered = await history.refreshSnapshotWithMaintenance(synchronize: false, trigger: .manual, now: now)
         #expect(recovered.counts?.attemptedDateCount == 1)
         #expect(recovered.counts?.eventCountDelta == 1)
         #expect(recovered.counts?.written == 1)
@@ -156,7 +156,7 @@ struct HistoryDatabaseStoreTests {
         #expect(try await tokens.snapshot(threadID: "thread").turns["turn"]?.totalTokens == 5)
         let replacementDirectory = directory.url.appendingPathComponent("replacement", isDirectory: true)
         let replacement = Self.observation(tokens: 20, at: now)
-        try HistoryDatabase(directoryURL: replacementDirectory).append(AppServerEventRecord(tokenUsage: replacement, recordedAt: now))
+        try HistoryDatabase(directoryURL: replacementDirectory).append(HistoryEventRecord(tokenUsage: replacement, recordedAt: now))
         // 替换容器目录以改变数据库身份, 避免直接重命名 SQLite 监视的文件
         try FileManager.default.moveItem(at: activeDirectory, to: directory.url.appendingPathComponent("previous", isDirectory: true))
         try FileManager.default.moveItem(at: replacementDirectory, to: activeDirectory)
@@ -255,7 +255,7 @@ struct HistoryDatabaseStoreTests {
         defer { try? external.execute("ROLLBACK") }
         try external.execute("DELETE FROM aggregates")
 
-        let snapshot = await history.loadSnapshot()
+        let snapshot = await history.refreshSnapshot()
         #expect(snapshot.isActivityDataComplete)
         #expect(snapshot.activityData.map(\.startDate) == [date])
         #expect(snapshot.activityData.first?.turnCount == 1)

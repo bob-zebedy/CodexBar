@@ -3,7 +3,7 @@ import Darwin
 import Foundation
 
 /// Bridge 在发送首条用户消息前登记根线程 ID 的哈希, 供 Debug 和 Release 识别来源为 user 的交互线程
-nonisolated struct BridgeInteractiveThreads: Sendable {
+nonisolated struct BridgeInteractiveThreadRegistry: Sendable {
     static let shared = Self(directory: AppStoragePaths.directoryURL().deletingLastPathComponent().appendingPathComponent("CodexBar Shared/Bridge/InteractiveThreads"))
     let directory: URL
 

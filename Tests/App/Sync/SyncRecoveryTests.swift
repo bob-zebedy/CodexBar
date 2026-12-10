@@ -69,7 +69,7 @@ struct SyncRecoveryTests {
         } else {
             var changed = local
             changed.eventCount = 9
-            try ActivityDataRecordCodec.apply(changed.syncedAggregate, deviceID: #require(remote["deviceID"] as? String), to: remote)
+            try ActivityDataSyncRecordCodec.apply(changed.syncedAggregate, deviceID: #require(remote["deviceID"] as? String), to: remote)
             await database.storeRecord(remote)
         }
 
@@ -131,14 +131,14 @@ struct SyncRecoveryTests {
         let url = directory.url.appendingPathComponent("Sync/activityData.json")
         let original = try Data(contentsOf: url)
         let remote = CKRecord(recordType: "ActivityData", recordID: CKRecord.ID(recordName: "activityData_remote_\(date)", zoneID: SyncTestFixtures.zone))
-        try ActivityDataRecordCodec.apply(daily, deviceID: "remote", to: remote)
+        try ActivityDataSyncRecordCodec.apply(daily, deviceID: "remote", to: remote)
         remote["updatedAt"] = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down)) as CKRecordValue
         let deleted = CKRecord(recordType: "ActivityData", recordID: CKRecord.ID(recordName: "activityData_deleted_\(date)", zoneID: SyncTestFixtures.zone))
-        try ActivityDataRecordCodec.apply(daily, deviceID: "deleted", to: deleted)
+        try ActivityDataSyncRecordCodec.apply(daily, deviceID: "deleted", to: deleted)
         let expiredDate = HistoryStorage.dateKey(for: HistoryStorage.retentionCutoffDate().addingTimeInterval(-86400))
         let expiredDaily = TestFixtures.activityDataAggregate(date: expiredDate).syncedAggregate
         let expired = CKRecord(recordType: "ActivityData", recordID: CKRecord.ID(recordName: "activityData_remote_\(expiredDate)", zoneID: SyncTestFixtures.zone))
-        try ActivityDataRecordCodec.apply(expiredDaily, deviceID: "remote", to: expired)
+        try ActivityDataSyncRecordCodec.apply(expiredDaily, deviceID: "remote", to: expired)
         let metadata = CKRecord(recordType: "Metadata", recordID: CKRecord.ID(recordName: "ignored", zoneID: SyncTestFixtures.zone))
         let first = SyncChanges(
             records: [remote.recordID: .success(remote), deleted.recordID: .success(deleted), expired.recordID: .success(expired), metadata.recordID: .success(metadata)],
@@ -157,7 +157,7 @@ struct SyncRecoveryTests {
             #expect(try Data(contentsOf: url) == original)
             #expect(result.activityData == [stale])
         } else {
-            let expected = try #require(try ActivityDataRecordCodec.remoteDailyRecord(from: remote))
+            let expected = try #require(try ActivityDataSyncRecordCodec.remoteDailyRecord(from: remote))
             #expect(result.activityData == [expected])
             #expect(try store.load().sortedRecords == [expected])
         }
@@ -449,7 +449,7 @@ extension SyncRecoveryTests {
             recordType: "ActivityData",
             recordID: CKRecord.ID(recordName: ActivityDataSyncRecord.recordName(deviceID: "other", date: date), zoneID: SyncTestFixtures.zone)
         )
-        try ActivityDataRecordCodec.apply(other.syncedAggregate, deviceID: "other", to: otherActivityData)
+        try ActivityDataSyncRecordCodec.apply(other.syncedAggregate, deviceID: "other", to: otherActivityData)
         await database.storeRecord(otherActivityData)
         try await database.storeRecord(SyncTestFixtures.tokenUsageRecord(TokenUsageSyncRecord(deviceID: "other", date: date, tokenUsage: SyncTestFixtures.counts(900))))
 
@@ -468,7 +468,7 @@ extension SyncRecoveryTests {
         #expect(reduced.tokenUsageByDate?[date] == SyncTestFixtures.counts(950))
         #expect(await database.activityDataRecords().count == 2)
         let saved = try #require(try await database.records(for: [activityDataID], desiredKeys: nil)[activityDataID]?.get())
-        #expect(try ActivityDataRecordCodec.remoteDailyRecord(from: saved)?.activityData.counts.turnCount == 1)
+        #expect(try ActivityDataSyncRecordCodec.remoteDailyRecord(from: saved)?.activityData.counts.turnCount == 1)
     }
 
     @Test func dailyTokenUsageReplaceOneDeviceDateIncludingDecreasesAndZero() async throws {
@@ -550,7 +550,7 @@ extension SyncRecoveryTests {
         try HistoryDatabase(directoryURL: directory.url).execute("""
         UPDATE aggregates SET tokenUsage = NULL
         """)
-        let recovered = try await TokenUsageHistoryStore(directoryURL: directory.url).loadSnapshot(now: now).aggregates
+        let recovered = try await TokenUsageHistoryStore(directoryURL: directory.url).refreshSnapshot(now: now).aggregates
         try await sync.synchronize(local: recovered, accountScopedDeviceID: "device", zoneID: SyncTestFixtures.zone)
         #expect(await database.savedTypes == ["TokenUsage", "TokenUsage"])
     }

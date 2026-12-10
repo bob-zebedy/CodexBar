@@ -42,7 +42,7 @@ struct AccountNotificationTests {
     @Test func accountSessionCoalescesInterleavedAndIdleNotifications() throws {
         let release = DispatchSemaphore(value: 0)
         defer { release.signal() }
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             let request = try peer.readMessage()
             for _ in 0 ..< 20 {
                 try peer.send(["method": "account/rateLimits/updated", "params": [:]])
@@ -77,7 +77,7 @@ struct AccountNotificationTests {
             login.signal()
             logout.signal()
         }
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             try peer.completeInitialization()
             let initialAccount = try peer.readMessage()
             try peer.reply(to: initialAccount, result: ["account": NSNull()])
@@ -128,7 +128,7 @@ struct AccountNotificationTests {
         defer { respond.signal()
             release.signal()
         }
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             try peer.completeInitialization()
             let first = try peer.readMessage()
             entered.withLock { $0 = true }
@@ -161,7 +161,7 @@ struct AccountNotificationTests {
     }
 
     @Test func closedConnectionRequestsRecoveryOnlyOnce() async throws {
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             try peer.completeInitialization()
             let account = try peer.readMessage()
             try peer.reply(to: account, result: ["account": NSNull()])
@@ -181,7 +181,7 @@ struct AccountNotificationTests {
         defer { try? directory.remove() }
         let release = DispatchSemaphore(value: 0)
         defer { release.signal() }
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             try peer.completeInitialization()
             let loaded = try peer.readMessage()
             try peer.send(["method": "account/rateLimits/updated", "params": [:]])
@@ -222,7 +222,7 @@ struct AccountNotificationTests {
         preferences.defaults.set(false, forKey: "Notification.isLowQuotaEnabled")
         let phase = OSAllocatedUnfairLock(initialState: 0)
         let resetsAt = Int(Date().addingTimeInterval(3600).timeIntervalSince1970)
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             while let request = try? peer.readMessage() {
                 let phase = phase.withLock { $0 }
                 switch request["method"] as? String {
@@ -287,7 +287,7 @@ struct AccountNotificationTests {
         preferences.defaults.set(10, forKey: "Notification.lowQuotaThresholdPercent")
         let phase = OSAllocatedUnfairLock(initialState: 0)
         let resetsAt = Int(Date().addingTimeInterval(3600).timeIntervalSince1970)
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             while let request = try? peer.readMessage() {
                 let phase = phase.withLock { $0 }
                 switch request["method"] as? String {

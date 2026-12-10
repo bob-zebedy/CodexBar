@@ -9,7 +9,7 @@ struct ActivityBackfillTests {
     @Test(arguments: [false, true])
     func shrinksSameCursorAndStopsAtOversizedItem(singleItemTooLarge: Bool) async throws {
         let attempts = Mutex<[Int]>([])
-        let server = try SharedServerFixture(connections: singleItemTooLarge ? 5 : 4) { peer in
+        let server = try AppServerWebSocketFixture(connections: singleItemTooLarge ? 5 : 4) { peer in
             try Self.initialize(peer)
             let request = try peer.readMessage()
             let params = try #require(request["params"] as? [String: Any])
@@ -48,7 +48,7 @@ struct ActivityBackfillTests {
         let release = DispatchSemaphore(value: 0)
         defer { release.signal() }
         let requests = Mutex(0)
-        let server = try SharedServerFixture(connections: 2) { peer in
+        let server = try AppServerWebSocketFixture(connections: 2) { peer in
             try Self.initialize(peer)
             _ = try peer.readMessage()
             let attempt = requests.withLock { $0 += 1
@@ -89,7 +89,7 @@ struct ActivityBackfillTests {
             releaseItems.signal()
         }
         let timestamp = Date().addingTimeInterval(-60).timeIntervalSince1970
-        let server = try SharedServerFixture(connections: outcome == .stop ? 2 : 3, concurrentConnections: true) { peer in
+        let server = try AppServerWebSocketFixture(connections: outcome == .stop ? 2 : 3, concurrentConnections: true) { peer in
             try Self.serveLiveDuringBackfill(peer, itemsStarted: itemsStarted, releaseItems: releaseItems, timestamp: timestamp, outcome: outcome)
         }
         defer { server.close() }
@@ -159,7 +159,7 @@ struct ActivityBackfillTests {
             try await Self.waitForItemReads(logs, count: 2)
             await reader.stop()
         }
-        #expect(try await store.loadSnapshot().aggregates.first?.tokenUsage.totalTokens == 50)
+        #expect(try await store.refreshSnapshot().aggregates.first?.tokenUsage.totalTokens == 50)
         try server.finish()
     }
 
@@ -188,7 +188,7 @@ struct ActivityBackfillTests {
     func backfillFailureUsesTheSameThreadPrivacyAsTheRPCResponse(privateThread: Bool) async throws {
         let directory = try TestDirectory()
         defer { try? directory.remove() }
-        let registry = BridgeInteractiveThreads(directory: directory.url.appendingPathComponent("markers"))
+        let registry = BridgeInteractiveThreadRegistry(directory: directory.url.appendingPathComponent("markers"))
         try registry.prepare()
         if privateThread {
             try registry.record("main")
@@ -197,7 +197,7 @@ struct ActivityBackfillTests {
         defer { await #expect(throws: Never.self) { try await logs.close() } }
         let diagnostic = "Fixture detail for this thread"
         let startedAt = Date().addingTimeInterval(-60).timeIntervalSince1970
-        let server = try SharedServerFixture(connections: 2, concurrentConnections: true) { peer in
+        let server = try AppServerWebSocketFixture(connections: 2, concurrentConnections: true) { peer in
             if try Self.initialize(peer) == "codex_bar_activity_backfill" {
                 let request = try peer.readMessage()
                 #expect(request["method"] as? String == "thread/items/list")
@@ -238,7 +238,7 @@ struct ActivityBackfillTests {
     }
 
     private nonisolated static func serveLiveDuringBackfill(
-        _ peer: SharedServerFixture.Peer, itemsStarted: DispatchSemaphore, releaseItems: DispatchSemaphore, timestamp: Double, outcome: BackfillOutcome
+        _ peer: AppServerWebSocketFixture.Peer, itemsStarted: DispatchSemaphore, releaseItems: DispatchSemaphore, timestamp: Double, outcome: BackfillOutcome
     ) throws {
         let name = try Self.initialize(peer)
         if name == "codex_bar_activity_backfill" {
@@ -308,7 +308,7 @@ struct ActivityBackfillTests {
     }
 
     @discardableResult
-    private nonisolated static func initialize(_ peer: SharedServerFixture.Peer) throws -> String? {
+    private nonisolated static func initialize(_ peer: AppServerWebSocketFixture.Peer) throws -> String? {
         let request = try peer.readMessage()
         #expect(request["method"] as? String == "initialize")
         let client = (request["params"] as? [String: Any])?["clientInfo"] as? [String: Any]
@@ -317,7 +317,7 @@ struct ActivityBackfillTests {
         return client?["name"] as? String
     }
 
-    private nonisolated static func sendLiveUpdates(_ peer: SharedServerFixture.Peer, timestamp: Double) throws {
+    private nonisolated static func sendLiveUpdates(_ peer: AppServerWebSocketFixture.Peer, timestamp: Double) throws {
         for index in 0 ..< 30 {
             try peer.send(["method": "item/started", "params": [
                 "threadId": "parent", "turnId": "root-turn", "item": ["id": "tool-\(index)", "type": "commandExecution"]
@@ -351,7 +351,7 @@ extension ActivityBackfillTests {
         let completedChild = Mutex(false)
         let childReads = Mutex(0)
         let timestamp = Date().addingTimeInterval(-60).timeIntervalSince1970
-        let server = try SharedServerFixture(connections: 4, concurrentConnections: true) { peer in
+        let server = try AppServerWebSocketFixture(connections: 4, concurrentConnections: true) { peer in
             if try Self.initialize(peer) == "codex_bar_activity_backfill" {
                 let request = try peer.readMessage()
                 let params = try #require(request["params"] as? [String: Any])
@@ -419,7 +419,7 @@ extension ActivityBackfillTests {
     }
 
     private nonisolated static func serveNewSubagent(
-        _ peer: SharedServerFixture.Peer, timestamp: Double, firstPage: DispatchSemaphore,
+        _ peer: AppServerWebSocketFixture.Peer, timestamp: Double, firstPage: DispatchSemaphore,
         completedChild: borrowing Mutex<Bool>, childReads: borrowing Mutex<Int>
     ) throws {
         var sent = false
@@ -474,7 +474,7 @@ extension ActivityBackfillTests {
         var reducer = AppServerActivityReducer()
         _ = reducer.reconcile(
             thread: .init(id: "main", status: .init(type: .active), origin: .main),
-            turns: [.init(id: "root", status: .running, rootTurnId: "root", startedAt: now.addingTimeInterval(-60))],
+            turns: [.init(id: "root", status: .running, rootTurnID: "root", startedAt: now.addingTimeInterval(-60))],
             now: now
         )
         let started = try TestFixtures.decode(ActivityInput.self, """
@@ -497,7 +497,7 @@ extension ActivityBackfillTests {
         let history = reducer.historicalEvents([entry], reference: reference, now: now.addingTimeInterval(10))
         #expect(history.first?.id == live.first?.id)
         #expect(reducer.states[reference]?.lastProgressAt == before.lastProgressAt)
-        #expect(reducer.states[reference]?.isWaitingApproval == before.isWaitingApproval)
+        #expect(reducer.states[reference]?.isWaitingForApproval == before.isWaitingForApproval)
         #expect(reducer.states[reference]?.terminal == nil)
         let recorder = ActivityDataRecorder(directoryURL: directory.url)
         try await recorder.record(events: historyFirst ? history : live)
@@ -519,7 +519,7 @@ extension ActivityBackfillTests {
         _ = try await initial.record(TestFixtures.tokenSample(100, at: start, start: start))
         _ = try await initial.record(TestFixtures.tokenSample(150, at: start, start: start))
         for (count, total) in [(2, 200), (3, 300)] {
-            let server = try SharedServerFixture(connections: 2, concurrentConnections: true) { peer in
+            let server = try AppServerWebSocketFixture(connections: 2, concurrentConnections: true) { peer in
                 let client = try Self.initialize(peer)
                 if client == "codex_bar_activity_backfill" {
                     let request = try peer.readMessage()
@@ -578,7 +578,7 @@ extension ActivityBackfillTests {
             let aggregate = try database.aggregateActivityData(date: HistoryStorage.dateKey(for: start))
             #expect(aggregate.toolStartedCount == count)
             #expect(aggregate.turnStartedCount == 1)
-            #expect(try await store.loadSnapshot().aggregates.first?.tokenUsage.totalTokens == Int64(total - 100))
+            #expect(try await store.refreshSnapshot().aggregates.first?.tokenUsage.totalTokens == Int64(total - 100))
             try server.finish()
         }
     }
@@ -591,7 +591,7 @@ extension ActivityBackfillTests {
         let logs = AppServerLogStore(directoryURL: directory.url.appendingPathComponent("Logs"))
         defer { await #expect(throws: Never.self) { try await logs.close() } }
         let startTask = Mutex(false)
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             try Self.initialize(peer)
             var startedAt: Double?
             while let request = try? peer.readMessage() {
@@ -647,7 +647,7 @@ extension ActivityBackfillTests {
 
     @Test(arguments: [false, true])
     func invalidHistoryCursorOrTurnFailsWithoutAcceptingPage(wrongTurn: Bool) async throws {
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             try Self.initialize(peer)
             let request = try peer.readMessage()
             try peer.reply(to: request, result: [

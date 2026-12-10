@@ -41,7 +41,7 @@ struct HistoryDatabaseTests {
         }
         for date in [expired, cutoff, now] {
             let observation = TestFixtures.tokenUsageObservation(at: date, tokenUsage: .zero)
-            try database.append(AppServerEventRecord(tokenUsage: observation, recordedAt: now))
+            try database.append(HistoryEventRecord(tokenUsage: observation, recordedAt: now))
         }
         #expect(await HistoryStorage.rebuildableEventDateKeys(in: directory.url) == [cutoff, yesterday, now].map(HistoryStorage.dateKey(for:)))
     }
@@ -213,14 +213,14 @@ struct HistoryDatabaseTests {
         TokenUsage(inputTokens: count, cachedInputTokens: 0, cacheWriteInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0, totalTokens: count)
     }
 
-    private func event(_ id: String, at date: Date) -> AppServerEventRecord {
+    private func event(_ id: String, at date: Date) -> HistoryEventRecord {
         Self.record(id, at: date)
     }
 
     private nonisolated static func record(
         _ id: String, at date: Date, kind: ActivityDataEventKind = .toolStarted, commandActionTypes: [String]? = nil
-    ) -> AppServerEventRecord {
-        AppServerEventRecord(activityData: ActivityDataRecord(
+    ) -> HistoryEventRecord {
+        HistoryEventRecord(activityData: ActivityDataRecord(
             timestamp: date, name: kind.rawValue, origin: .main, cwd: "/test",
             toolName: "read", commandActionTypes: commandActionTypes, model: nil, effort: nil, threadID: "thread", turnID: "turn", agentThreadID: nil, id: id
         ), recordedAt: date)
@@ -269,7 +269,7 @@ struct HistoryDatabaseTests {
         let now = Date()
         let date = HistoryStorage.dateKey(for: now)
         try database.append(event("one", at: now))
-        try database.append(AppServerEventRecord(tokenUsage: TestFixtures.tokenUsageObservation(at: now, tokenUsage: tokenUsage(20)), recordedAt: now))
+        try database.append(HistoryEventRecord(tokenUsage: TestFixtures.tokenUsageObservation(at: now, tokenUsage: tokenUsage(20)), recordedAt: now))
         let activityData = try database.aggregateActivityData(date: date)
         let usage = try database.aggregateTokenUsage(date: date)
         let mutation = switch damage {
@@ -298,11 +298,11 @@ struct HistoryDatabaseTests {
         let now = Date()
         let date = HistoryStorage.dateKey(for: now)
         try database.append(event("one", at: now))
-        try database.append(AppServerEventRecord(tokenUsage: TestFixtures.tokenUsageObservation(at: now, tokenUsage: tokenUsage(20)), recordedAt: now))
+        try database.append(HistoryEventRecord(tokenUsage: TestFixtures.tokenUsageObservation(at: now, tokenUsage: tokenUsage(20)), recordedAt: now))
         _ = try database.aggregateActivityData(date: date)
         _ = try database.aggregateTokenUsage(date: date)
         try database.execute("UPDATE aggregates SET activityData = CAST('broken' AS BLOB)")
-        try database.append(AppServerEventRecord(tokenUsage: TestFixtures.tokenUsageObservation(at: now, tokenUsage: tokenUsage(30)), recordedAt: now))
+        try database.append(HistoryEventRecord(tokenUsage: TestFixtures.tokenUsageObservation(at: now, tokenUsage: tokenUsage(30)), recordedAt: now))
         #expect(try database.aggregateTokenUsage(date: date).tokenUsage == tokenUsage(50))
         #expect(try database.pendingActivityDataDates() == [date])
         #expect(try database.aggregateActivityData(date: date).eventCount == 1)
@@ -337,7 +337,7 @@ struct HistoryDatabaseTests {
         let now = Date()
         let date = HistoryStorage.dateKey(for: now)
         try database.append(event("first", at: now))
-        try database.append(AppServerEventRecord(tokenUsage: TestFixtures.tokenUsageObservation(at: now, tokenUsage: tokenUsage(20)), recordedAt: now))
+        try database.append(HistoryEventRecord(tokenUsage: TestFixtures.tokenUsageObservation(at: now, tokenUsage: tokenUsage(20)), recordedAt: now))
         let tokens = try database.aggregateTokenUsage(date: date)
         let activityData = try database.aggregateActivityData(date: date)
         #expect(activityData.position == 1)
@@ -347,7 +347,7 @@ struct HistoryDatabaseTests {
         #expect(try database.pendingActivityDataDates().isEmpty)
         #expect(try database.pendingTokenUsageDates().isEmpty)
 
-        try database.append(AppServerEventRecord(tokenUsage: TestFixtures.tokenUsageObservation(at: now, tokenUsage: tokenUsage(30)), recordedAt: now))
+        try database.append(HistoryEventRecord(tokenUsage: TestFixtures.tokenUsageObservation(at: now, tokenUsage: tokenUsage(30)), recordedAt: now))
         #expect(try database.pendingActivityDataDates().isEmpty)
         #expect(try database.pendingTokenUsageDates() == [date])
         _ = try database.aggregateActivityData(date: date)
@@ -377,7 +377,7 @@ struct HistoryDatabaseTests {
         try await store.appendObservation(TestFixtures.tokenUsageObservation(at: now, tokenUsage: tokenUsage(30)), now: now)
         try database.append(event("activityData", at: now))
         try database.execute("CREATE TRIGGER reject_tokenUsage BEFORE UPDATE OF tokenUsage ON aggregates BEGIN SELECT RAISE(ABORT, 'injected failure'); END")
-        let failed = try await store.loadSnapshot(now: now)
+        let failed = try await store.refreshSnapshot(now: now)
         #expect(failed.coverage == .partial([date]))
         #expect(failed.aggregates == before)
         #expect(try database.aggregateActivityData(date: date).eventCount == 1)
@@ -385,10 +385,10 @@ struct HistoryDatabaseTests {
         #expect(try database.pendingActivityDataDates().isEmpty)
         #expect(try database.pendingTokenUsageDates() == [date])
         try database.execute("DROP TRIGGER reject_tokenUsage")
-        let recovered = try await store.loadSnapshot(now: now)
+        let recovered = try await store.refreshSnapshot(now: now)
         #expect(recovered.coverage == .complete)
         #expect(recovered.aggregates.first?.tokenUsage == tokenUsage(50))
-        #expect(try await store.loadSnapshot(now: now).aggregates == recovered.aggregates)
+        #expect(try await store.refreshSnapshot(now: now).aggregates == recovered.aggregates)
         #expect(try database.activityDataAggregates().first?.eventCount == 1)
     }
 }

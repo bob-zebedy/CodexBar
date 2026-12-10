@@ -6758,13 +6758,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Automatically try to use expiring banked resets. At least one covered limit must have less than 80% remaining"
+            "value" : "Automatically try to use expiring banked resets. At least one covered limit must have less than %@ remaining"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "自动尝试使用即将过期的留存重置。其覆盖的额度中，至少一项剩余低于 80% 才能使用"
+            "value" : "自动尝试使用即将过期的留存重置。其覆盖的额度中，至少一项剩余低于 %@ 才能使用"
           }
         }
       }

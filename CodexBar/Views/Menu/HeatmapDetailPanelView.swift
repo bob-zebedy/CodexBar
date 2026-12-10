@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct HeatmapDetailView: View {
+struct HeatmapDetailPanelView: View {
     let context: UsageHeatmapHoverContext
     let mainPanelSettings: MainPanelSettings
     @Environment(\.colorScheme) private var colorScheme

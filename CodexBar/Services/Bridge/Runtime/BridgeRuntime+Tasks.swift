@@ -63,11 +63,10 @@ extension BridgeRuntime {
         }
         subscriptions[record.id] = .reconciling(
             verified: policyMatches ? configuration.permissions : nil,
-            userThread: result["thread"]["threadSource"] == "user",
-            activity: activity
+            userThread: result["thread"]["threadSource"] == "user"
         )
         routes[record.id]?.needsFormNegotiation = false
-        try reconcileResumedThread(record.id)
+        try reconcileResumedThread(record.id, resumeActivity: activity)
     }
 
     // MARK: - 轮次核对
@@ -270,7 +269,7 @@ extension BridgeRuntime {
                 if submission.interactive {
                     return try await startInteractive(submission, in: workspace, key: key, configuration: configuration, modes: modes, presentForm: presentForm)
                 }
-                return try startThread(submission, in: workspace, key: key, configuration: configuration, modes: modes, registry: nil)
+                return try startTaskWithFirstTurn(submission, in: workspace, key: key, configuration: configuration, modes: modes, registry: nil)
             }
         case let .task(taskID, turn):
             let record = try requireTask(taskID, configurationID: configuration.id)
@@ -282,7 +281,7 @@ extension BridgeRuntime {
         return try sendInput(id, mode: mode, operation: key) { (submission.message, fingerprint) }
     }
 
-    private func startThread(_ submission: BridgeSubmission, in workspace: String, key: BridgeOperationKey, configuration: BridgeConfiguration, modes: Set<BridgeElicitationMode>, registry: BridgeInteractiveThreads?) throws -> BridgeJSON {
+    private func startTaskWithFirstTurn(_ submission: BridgeSubmission, in workspace: String, key: BridgeOperationKey, configuration: BridgeConfiguration, modes: Set<BridgeElicitationMode>, registry: BridgeInteractiveThreadRegistry?) throws -> BridgeJSON {
         var options = try configuration.permissions.threadOptions(workspace: workspace, protectedDirectories: protectedDirectories)
         options["threadSource"] = registry == nil ? "codexbar_bridge" : "user"
         let route = BridgeFormCapabilities(modes, standardInput: configuration.permissions.standardFormInput)
@@ -376,7 +375,7 @@ extension BridgeRuntime {
                     guard try requireConfiguration(configuration.id).permissions == configuration.permissions else { throw BridgeFailure("policy_mismatch") }
                     guard try resolveWorkspace(workspace) == workspace else { throw BridgeFailure("workspace_changed") }
                     try registry.prepare()
-                    result = try .success(startThread(submission, in: workspace, key: key, configuration: configuration, modes: modes, registry: registry))
+                    result = try .success(startTaskWithFirstTurn(submission, in: workspace, key: key, configuration: configuration, modes: modes, registry: registry))
                 } catch is CancellationError {
                     result = .failure(BridgeFailure("client_form_expired"))
                 } catch {

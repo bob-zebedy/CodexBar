@@ -20,7 +20,7 @@ final class SettingsWindowController: HostingWindowController {
     private let protectionSettings: ProtectionSettings
     private let keepAliveController: KeepAliveController
     private let onSyncChanged: (Bool) -> Void
-    private let onRebuildHistoryData: SyncScheduler.RebuildHandler
+    private let onRebuildHistoryData: HistoryWorkScheduler.RebuildHandler
     private let mainPanelUndoManager = UndoManager()
     private let animationState = SettingsWindowAnimationState()
     private var windowFocusObserver: AnyCancellable?
@@ -52,7 +52,7 @@ final class SettingsWindowController: HostingWindowController {
         keepAliveController: KeepAliveController,
         screenProvider: @escaping () -> NSScreen?,
         onSyncChanged: @escaping (Bool) -> Void,
-        onRebuildHistoryData: @escaping SyncScheduler.RebuildHandler
+        onRebuildHistoryData: @escaping HistoryWorkScheduler.RebuildHandler
     ) {
         self.viewModel = viewModel
         self.appUpdater = appUpdater

@@ -2,7 +2,7 @@ import Foundation
 
 /// 只管理主卡片选择, 不改变采集, 通知或任务中心的排序
 nonisolated struct ActivityCardSelection: Equatable {
-    private(set) var activities: [CodexPrimaryActivity] = []
+    private(set) var activities: [ActivityCardItem] = []
     private(set) var selectedID: String?
     private(set) var pinnedID: String?
     private(set) var manualViewingDeadline: Date?
@@ -10,9 +10,9 @@ nonisolated struct ActivityCardSelection: Equatable {
     private var orderedIDs: [String] = []
     private var automaticID: String?
     private var gestureBeganAt: Date?
-    private var gestureActivities: [CodexPrimaryActivity]?
+    private var gestureActivities: [ActivityCardItem]?
 
-    var carouselActivities: [CodexPrimaryActivity] {
+    var carouselActivities: [ActivityCardItem] {
         gestureActivities ?? activities
     }
 
@@ -20,7 +20,7 @@ nonisolated struct ActivityCardSelection: Equatable {
         gestureBeganAt != nil
     }
 
-    var current: CodexPrimaryActivity? {
+    var current: ActivityCardItem? {
         carouselActivities.first { $0.cardSelectionID == selectedID }
     }
 
@@ -59,13 +59,13 @@ nonisolated struct ActivityCardSelection: Equatable {
             // 断连期间保留会话顺序和固定关系, 恢复后再根据完整快照裁剪
             return
         }
-        let terminals = (snapshot.recentCompletions.map(CodexPrimaryActivity.completed)
-            + snapshot.recentTerminations.map(CodexPrimaryActivity.terminated))
+        let terminals = (snapshot.recentCompletions.map(ActivityCardItem.completed)
+            + snapshot.recentTerminations.map(ActivityCardItem.terminated))
             .filter { $0.cardEndedAt.map { now.timeIntervalSince($0) < ActivityRetention.terminalDisplayWindow } == true }
             .sorted { ($0.cardEndedAt ?? .distantPast) > ($1.cardEndedAt ?? .distantPast) }
-        let candidates = snapshot.panelWaitingTasks.map(CodexPrimaryActivity.waiting)
-            + snapshot.panelRunningTasks.map(CodexPrimaryActivity.running) + terminals
-        var latest: [String: CodexPrimaryActivity] = [:]
+        let candidates = snapshot.panelWaitingTasks.map(ActivityCardItem.waiting)
+            + snapshot.panelRunningTasks.map(ActivityCardItem.running) + terminals
+        var latest: [String: ActivityCardItem] = [:]
         var incomingIDs: [String] = []
         for activity in candidates {
             guard let id = activity.cardSelectionID, latest[id] == nil else { continue }
@@ -170,32 +170,5 @@ nonisolated struct ActivityCardSelection: Equatable {
     struct WaitingSides: Equatable {
         var left = false
         var right = false
-    }
-}
-
-extension CodexPrimaryActivity {
-    nonisolated var cardSelectionID: String? {
-        switch self {
-        case let .waiting(task), let .running(task): task.threadID
-        case let .completed(task): task.threadID
-        case let .terminated(task): task.threadID
-        case .idle: nil
-        }
-    }
-
-    nonisolated var isCardWaiting: Bool {
-        if case .waiting = self {
-            true
-        } else {
-            false
-        }
-    }
-
-    nonisolated var cardEndedAt: Date? {
-        switch self {
-        case let .completed(task): task.completedAt
-        case let .terminated(task): task.terminatedAt
-        default: nil
-        }
     }
 }

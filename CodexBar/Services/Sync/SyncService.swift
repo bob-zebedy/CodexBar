@@ -25,6 +25,17 @@ private nonisolated enum SyncStage: String {
     case prune
 }
 
+nonisolated enum SyncLifecycleEvent: Sendable {
+    enum Completion: Sendable {
+        case succeeded
+        case failed(String?)
+        case cancelled
+    }
+
+    case started
+    case finished(Completion)
+}
+
 /// 同步各设备的每日汇总, 本机数量只覆盖本设备记录
 actor SyncService {
     private let container: CKContainer?
@@ -32,6 +43,7 @@ actor SyncService {
     private lazy var database: any SyncDatabase = suppliedDatabase ?? (container ?? SyncCloudKit.makeContainer()).privateCloudDatabase
     private let directoryURL: URL
     private let isEnabled: @Sendable () -> Bool
+    private let onLifecycleEvent: (@MainActor @Sendable (SyncLifecycleEvent) -> Void)?
     private lazy var tokenUsageSync = TokenUsageSync(
         database: database, directoryURL: directoryURL, isEnabled: isEnabled
     )
@@ -46,12 +58,14 @@ actor SyncService {
         container: CKContainer? = nil,
         database: (any SyncDatabase)? = nil,
         directoryURL: URL = AppStoragePaths.directoryURL(),
+        onLifecycleEvent: (@MainActor @Sendable (SyncLifecycleEvent) -> Void)? = nil,
         isEnabled: @escaping @Sendable () -> Bool = { SyncSettings.isEnabled() }
     ) {
         self.container = container
         suppliedDatabase = database
         self.directoryURL = directoryURL
         self.isEnabled = isEnabled
+        self.onLifecycleEvent = onLifecycleEvent
     }
 
     // MARK: - 同步入口
@@ -109,23 +123,29 @@ actor SyncService {
         }
 
         AppLog.sync.notice("同步开始: trigger=\(trigger.rawValue, privacy: .public)")
+        // HistoryWorkScheduler 串行执行同步, 回调在原任务内执行, 让 SyncSettings 能读到本轮的取消状态
+        await onLifecycleEvent?(.started)
+        let result = await synchronizeRound(localActivityDataAggregates: localActivityDataAggregates, tokenUsage: tokenUsage, trigger: trigger)
+        await onLifecycleEvent?(.finished(Task.isCancelled ? .cancelled : result.completion))
+        return result.snapshot
+    }
+
+    private func synchronizeRound(
+        localActivityDataAggregates: [ActivityDataAggregate],
+        tokenUsage: TokenUsageHistorySnapshot,
+        trigger: LogTrigger
+    ) async -> (snapshot: SyncSnapshot, completion: SyncLifecycleEvent.Completion) {
+        guard !Task.isCancelled, isEnabled() else { return (.disabled, .cancelled) }
         let duration = LogDuration()
         var stage = SyncStage.zone
-        var didSucceed = false
-        var failureMessage: String?
-        Self.postSyncNotification(.syncDidStart)
-        defer {
-            Self.postSyncNotification(
-                .syncDidFinish,
-                didSucceed: didSucceed,
-                failureMessage: failureMessage
-            )
-        }
+        var completion: SyncLifecycleEvent.Completion = .failed(nil)
 
         var state: ActivityDataSyncState
         do { state = try activityDataStore.load().state } catch {
-            failureMessage = SyncFailureReason.classify(error).message
-            return SyncSnapshot(activityData: [], currentDeviceID: nil, isActivityDataComplete: false)
+            return (
+                SyncSnapshot(activityData: [], currentDeviceID: nil, isActivityDataComplete: false),
+                .failed(SyncFailureReason.classify(error).message)
+            )
         }
 
         let uploadableTokenUsage = tokenUsage.uploadableAggregates
@@ -133,11 +153,11 @@ actor SyncService {
         for attempt in 0 ..< 2 {
             do {
                 try SyncCancellation.check(isEnabled: isEnabled)
-                failureMessage = try await synchronizeOnce(
+                let failureMessage = try await synchronizeOnce(
                     localActivityDataAggregates: localActivityDataAggregates, localTokenUsageAggregates: uploadableTokenUsage,
                     state: &state, stage: &stage, trigger: trigger
                 )
-                didSucceed = failureMessage == nil
+                completion = failureMessage.map(SyncLifecycleEvent.Completion.failed) ?? .succeeded
                 break
             } catch {
                 var failure = error
@@ -159,15 +179,15 @@ actor SyncService {
                 if !(failure is CancellationError), !Task.isCancelled, isEnabled() {
                     let reason = SyncFailureReason.classify(failure)
                     logSyncFailed(trigger: trigger, stage: stage, elapsed: duration.elapsed, reason: reason, detail: failure.localizedDescription)
-                    failureMessage = reason.message
+                    completion = .failed(reason.message)
                 }
                 try? activityDataStore.saveState(state)
                 break
             }
         }
 
-        guard !Task.isCancelled, isEnabled() else { return .disabled }
-        return await snapshot(tokenUsage: tokenUsage)
+        guard !Task.isCancelled, isEnabled() else { return (.disabled, .cancelled) }
+        return await (snapshot(tokenUsage: tokenUsage), completion)
     }
 
     private func synchronizeOnce(
@@ -357,8 +377,8 @@ private extension SyncService {
         static let uploadTimeBudget: TimeInterval = 20
     }
 
-    typealias RecordTypes = ActivityDataRecordCodec.RecordTypes
-    typealias FieldKeys = ActivityDataRecordCodec.FieldKeys
+    typealias RecordTypes = ActivityDataSyncRecordCodec.RecordTypes
+    typealias FieldKeys = ActivityDataSyncRecordCodec.FieldKeys
 
     static let accountSaltRecordName = "accountSalt"
 
@@ -468,7 +488,7 @@ private extension SyncService {
             do {
                 let existing = try SyncRecovery.fetchedRecord(from: existingRecords[id])
                 if let existing {
-                    guard let remote = try ActivityDataRecordCodec.remoteDailyRecord(from: existing) else {
+                    guard let remote = try ActivityDataSyncRecordCodec.remoteDailyRecord(from: existing) else {
                         throw ActivityDataSyncError.invalidRecordIdentity
                     }
                     if remote.activityData == aggregate {
@@ -477,7 +497,7 @@ private extension SyncService {
                     }
                 }
                 let record = existing ?? CKRecord(recordType: RecordTypes.activityData, recordID: id)
-                try ActivityDataRecordCodec.apply(aggregate, deviceID: deviceID, to: record)
+                try ActivityDataSyncRecordCodec.apply(aggregate, deviceID: deviceID, to: record)
                 recordsToSave.append(record)
             } catch {
                 outcome.failures.record(error)
@@ -500,7 +520,7 @@ private extension SyncService {
                 guard let saved = result.saveResults[record.recordID] else {
                     throw SyncRecovery.Failure.missingRecordResult
                 }
-                guard let confirmed = try ActivityDataRecordCodec.remoteDailyRecord(from: saved.get()) else {
+                guard let confirmed = try ActivityDataSyncRecordCodec.remoteDailyRecord(from: saved.get()) else {
                     throw ActivityDataSyncError.invalidRecordIdentity
                 }
                 outcome.confirmed.append(confirmed)
@@ -589,7 +609,7 @@ private extension SyncService {
         )
         return try currentDeviceMatches.compactMap { recordID, result in
             let record = try result.get()
-            guard let decoded = try ActivityDataRecordCodec.remoteDailyRecord(from: record) else {
+            guard let decoded = try ActivityDataSyncRecordCodec.remoteDailyRecord(from: record) else {
                 throw ActivityDataSyncError.invalidRecordIdentity
             }
             return decoded.date < cutoffKey ? recordID : nil
@@ -630,7 +650,7 @@ private extension SyncService {
     ) throws {
         for modificationResult in modificationResults {
             let modification = try modificationResult.get()
-            guard let record = try ActivityDataRecordCodec.remoteDailyRecord(from: modification) else {
+            guard let record = try ActivityDataSyncRecordCodec.remoteDailyRecord(from: modification) else {
                 continue
             }
 
@@ -706,8 +726,8 @@ private extension SyncService {
             return nil
         }
         try StorageVersion.require(
-            ActivityDataRecordCodec.optionalIntValue(record[FieldKeys.schemaVersion]) ?? -1,
-            current: ActivityDataRecordCodec.metadataSchemaVersion, name: "CloudMetadata"
+            ActivityDataSyncRecordCodec.optionalIntValue(record[FieldKeys.schemaVersion]) ?? -1,
+            current: ActivityDataSyncRecordCodec.metadataSchemaVersion, name: "CloudMetadata"
         )
         guard let salt = record[FieldKeys.salt] as? Data,
               salt.count == Metrics.saltByteCount else {
@@ -720,7 +740,7 @@ private extension SyncService {
         let salt = try Self.randomSalt()
         let record = CKRecord(recordType: RecordTypes.metadata, recordID: recordID)
         record[FieldKeys.salt] = salt as CKRecordValue
-        record[FieldKeys.schemaVersion] = ActivityDataRecordCodec.metadataSchemaVersion as CKRecordValue
+        record[FieldKeys.schemaVersion] = ActivityDataSyncRecordCodec.metadataSchemaVersion as CKRecordValue
 
         do {
             try SyncCancellation.check(isEnabled: isEnabled)
@@ -798,28 +818,6 @@ private extension SyncService {
 
     func cacheID(fromRecordName recordName: String) -> String? {
         recordName.isEmpty ? nil : recordName
-    }
-
-    nonisolated static func postSyncNotification(
-        _ name: Notification.Name,
-        didSucceed: Bool? = nil,
-        failureMessage: String? = nil
-    ) {
-        Task { @MainActor in
-            var userInfo = [String: Any]()
-            if let didSucceed {
-                userInfo[SyncNotificationKey.didSucceed] = didSucceed
-            }
-            if let failureMessage {
-                userInfo[SyncNotificationKey.failureMessage] = failureMessage
-            }
-
-            NotificationCenter.default.post(
-                name: name,
-                object: nil,
-                userInfo: userInfo.isEmpty ? nil : userInfo
-            )
-        }
     }
 }
 

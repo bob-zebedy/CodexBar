@@ -97,7 +97,7 @@ struct BridgeTaskLifecycleTests {
         try await runtime.receive(Self.question(sibling, id: 41))
         try await runtime.receive(["method": "serverRequest/resolved", "params": ["threadId": sibling["taskId"], "requestId": .integer(41)]])
         upstream.enqueue(Self.question(continuing, id: 42))
-        _ = await runtime.tick()
+        _ = await runtime.pollAndReconcile()
         let page = try await runtime.execute(.wait, args: ["taskId": continuing["taskId"], "timeoutSeconds": .integer(0)], configurationID: other)
         let request = page["nextAction"]["arguments"]
         try #require(request["requestId"].text != nil)
@@ -111,7 +111,7 @@ struct BridgeTaskLifecycleTests {
         } else {
             upstream.enqueue(["method": "turn/completed", "params": ["threadId": .string(task), "turn": ["id": .string(turn), "status": "completed"]]])
         }
-        _ = await runtime.tick()
+        _ = await runtime.pollAndReconcile()
         #expect(await runtime.subscriptions[task] == nil)
         #expect(await runtime.routes[task] == nil)
         if outcome == "disconnected" {
@@ -157,7 +157,7 @@ struct BridgeTaskLifecycleTests {
             return upstream
         }
         try await restored.load()
-        _ = await restored.tick()
+        _ = await restored.pollAndReconcile()
         let wait: BridgeJSON = ["taskId": started["taskId"], "turnId": started["turnId"], "timeoutSeconds": .integer(0)]
         let first = try await restored.execute(.wait, args: wait, configurationID: owner)
         let item: BridgeJSON = ["threadId": started["taskId"], "turnId": started["turnId"], "item": ["id": "work", "type": "commandExecution"]]
@@ -166,7 +166,7 @@ struct BridgeTaskLifecycleTests {
         upstream.enqueue(["method": "serverRequest/resolved", "params": ["threadId": started["taskId"], "requestId": .integer(40)]])
         upstream.enqueue(Self.question(started, id: 41))
         upstream.enqueue(["method": "item/completed", "params": item])
-        _ = await restored.tick()
+        _ = await restored.pollAndReconcile()
         if delayed {
             let pending = try await restored.execute(.wait, args: wait, configurationID: owner)
             #expect(pending["freshness"] == "reconciling" && pending["pendingRequests"] == [] && pending["retryAfterSeconds"].int == 1)
@@ -174,7 +174,7 @@ struct BridgeTaskLifecycleTests {
             unavailable.withLock { $0 = false }
         }
         let complete = try await waitForCondition(timeout: .seconds(4), pollInterval: .milliseconds(10)) {
-            _ = await restored.tick()
+            _ = await restored.pollAndReconcile()
             return await restored.buffers[turn]?.events.last?["type"] == "item/completed"
         }
         try #require(complete)
@@ -194,7 +194,7 @@ struct BridgeTaskLifecycleTests {
         ]]
     }
 
-    @Test(arguments: ["running", "waiting", "unchanged", "revoked"])
+    @Test(arguments: ["running", "waiting", "unchanged", "revoked", "cleared", "completed"])
     func overflowingRecoveryRetainsCurrentStatusAndUnresolvedRequests(outcome: String) async throws {
         let directory = try TestDirectory()
         defer { try? directory.remove() }
@@ -218,7 +218,7 @@ struct BridgeTaskLifecycleTests {
             return upstream
         }
         try await restored.load()
-        _ = await restored.tick()
+        _ = await restored.pollAndReconcile()
         let wait: BridgeJSON = ["taskId": started["taskId"], "timeoutSeconds": .integer(0)]
         _ = try await restored.execute(.wait, args: wait, configurationID: owner)
         let epoch = try #require(await restored.buffers[turn]?.epoch)
@@ -231,7 +231,7 @@ struct BridgeTaskLifecycleTests {
             upstream.enqueue(["method": "item/started", "params": ["threadId": started["taskId"], "turnId": started["turnId"], "item": ["type": "commandExecution", "id": "work"]]])
         }
         let overflowed = try await waitForCondition(timeout: .seconds(4), pollInterval: .milliseconds(10)) {
-            _ = await restored.tick()
+            _ = await restored.pollAndReconcile()
             return await restored.buffers[turn]?.epoch != epoch
         }
         try #require(overflowed)
@@ -246,18 +246,25 @@ struct BridgeTaskLifecycleTests {
             #expect(await restored.subscriptions[task] == nil)
             #expect(upstream.subscriptionsRemoved == [task])
         } else {
-            if outcome != "unchanged" {
+            if outcome == "completed" {
+                try await restored.receive(["method": "turn/completed", "params": ["threadId": started["taskId"], "turn": ["id": started["turnId"], "status": "completed"]]])
+            } else if outcome != "unchanged" {
                 let updated: BridgeJSON = outcome == "waiting" ? ["waitingOnUserInput"] : []
-                try await restored.receive(["method": "thread/status/changed", "params": ["threadId": started["taskId"], "status": ["type": "active", "activeFlags": updated]]])
+                let status: BridgeJSON = outcome == "cleared" ? ["type": "idle"] : ["type": "active", "activeFlags": updated]
+                try await restored.receive(["method": "thread/status/changed", "params": ["threadId": started["taskId"], "status": status]])
             }
             unavailable.withLock { $0 = false }
             let recovered = try await waitForCondition(timeout: .seconds(4), pollInterval: .milliseconds(10)) {
-                _ = await restored.tick()
+                _ = await restored.pollAndReconcile()
                 return await restored.subscriptions[task]?.isTrackingTask == true
             }
             try #require(recovered)
             let page = try await restored.execute(.wait, args: wait, configurationID: owner)
-            let expected: BridgeJSON = outcome == "running" ? "running" : "waiting"
+            let expected: BridgeJSON = switch outcome {
+            case "running", "cleared": "running"
+            case "completed": "completed"
+            default: "waiting"
+            }
             #expect(page["status"] == expected && page["pendingRequests"] == [] && page["freshness"] == "current")
         }
         await restored.shutdown()
@@ -291,14 +298,14 @@ struct BridgeTaskLifecycleTests {
         let route = await runtime.route(for: task)
         await runtime.disconnect(route)
         let recovering = try await waitForCondition(timeout: .seconds(4), pollInterval: .milliseconds(10)) {
-            _ = await runtime.tick()
+            _ = await runtime.pollAndReconcile()
             return await runtime.deferredTurnRetry(for: task) != nil
         }
         try #require(recovering)
         try await runtime.receive(Self.question(next, id: 44))
         try await runtime.receive(["method": "serverRequest/resolved", "params": ["threadId": next["taskId"], "requestId": .integer(44)]])
         upstream.enqueue(Self.question(next, id: 43))
-        _ = await runtime.tick()
+        _ = await runtime.pollAndReconcile()
         let page = try await runtime.execute(.wait, args: ["taskId": first["taskId"], "after": first["cursor"], "timeoutSeconds": .integer(0)], configurationID: owner)
         #expect(page["turnId"] == first["turnId"] && page["events"].elements.contains { $0["type"] == "completed" })
         #expect(page["result"] == "First answer" && page["freshness"] == "current" && page["hasMore"] == .bool(false))
@@ -307,7 +314,7 @@ struct BridgeTaskLifecycleTests {
         #expect(upstream.answer == ["id": .integer(43), "result": ["answers": [:]]])
         #expect(await runtime.subscriptions[task] == .retiring(turn: latest))
         upstream.enqueue(["method": "turn/completed", "params": ["threadId": next["taskId"], "turn": ["id": next["turnId"], "status": "completed"]]])
-        _ = await runtime.tick()
+        _ = await runtime.pollAndReconcile()
         #expect(await runtime.subscriptions[task] == nil)
         await runtime.shutdown()
     }
@@ -365,7 +372,7 @@ struct BridgeTaskLifecycleTests {
 
         let reopened = try preferences.makeBridgeRuntime(in: directory.url) { upstream }
         try await reopened.load()
-        _ = await reopened.tick()
+        _ = await reopened.pollAndReconcile()
         let list = try await reopened.execute(.list, args: [:], configurationID: owner)
         #expect(list["tasks"].elements.first?["status"] == expected)
         #expect(try await reopened.execute(.start, args: startArgs, configurationID: owner) == started)

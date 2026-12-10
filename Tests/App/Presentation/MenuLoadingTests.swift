@@ -75,7 +75,7 @@ struct MenuLoadingTests {
         let visibility = fixture.menu.menuSurfaceVisibility
         visibility.prepareForPresentation()
         let host = fixture.host()
-        func measureCard() throws -> ActivityCardEvents.EventRegion {
+        func measureCard() throws -> ActivityCardInteractionView.EventRegion {
             host.setFrameSize(host.fittingSize)
             host.layoutSubtreeIfNeeded()
             return try #require(eventRegion(in: host))
@@ -111,7 +111,7 @@ struct MenuLoadingTests {
         let second = try #require(presentation.selection.activities.compactMap(\.cardSelectionID).first { $0 != first })
         let card = ActivityCard(
             activityMonitor: monitor, centerPresentation: fixture.menu.activityCenterPresentationState,
-            cardPresentation: presentation, keepAliveController: fixture.menu.keepAliveController, onTaskCenterTap: { _ in }
+            cardPresentation: presentation, keepAliveController: fixture.menu.keepAliveController, onActivityCenterTap: { _ in }
         )
         fixture.settings.setAnimationsEnabled(animations)
         let host = NSHostingView(rootView: card.contentAnimations(settings: fixture.settings)
@@ -176,8 +176,8 @@ struct MenuLoadingTests {
         #expect(presentation.selection.returnDeadline != nil)
     }
 
-    private func eventRegion(in view: NSView) -> ActivityCardEvents.EventRegion? {
-        view as? ActivityCardEvents.EventRegion ?? view.subviews.lazy.compactMap { eventRegion(in: $0) }.first
+    private func eventRegion(in view: NSView) -> ActivityCardInteractionView.EventRegion? {
+        view as? ActivityCardInteractionView.EventRegion ?? view.subviews.lazy.compactMap { eventRegion(in: $0) }.first
     }
 
     @Test(.tags(.integration), arguments: [true, false])
@@ -244,8 +244,8 @@ struct MenuLoadingTests {
         try server.finish()
     }
 
-    private func makeServer(signedIn: Bool) throws -> SharedServerFixture {
-        try SharedServerFixture { peer in
+    private func makeServer(signedIn: Bool) throws -> AppServerWebSocketFixture {
+        try AppServerWebSocketFixture { peer in
             try peer.completeInitialization()
             let account = try peer.readMessage()
             if signedIn {

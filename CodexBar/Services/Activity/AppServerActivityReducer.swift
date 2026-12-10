@@ -18,7 +18,7 @@ nonisolated struct AppServerActivityReducer {
     private(set) var tokenUsageSamples: [TokenUsageSample] = []
     private var seenEvents: [String: Date] = [:]
     private var approvals: [String: ActivityTurnReference] = [:]
-    private var waitingSince: [String: Date] = [:]
+    private var approvalWaitingSinceByThreadID: [String: Date] = [:]
     private(set) var pendingTokenUsageByTurn: [ActivityTurnReference: TokenUsage] = [:]
     private var isTokenUsageRecordingEnabled = true
 
@@ -30,7 +30,7 @@ nonisolated struct AppServerActivityReducer {
 
     mutating func reconnect() {
         approvals.removeAll()
-        waitingSince.removeAll()
+        approvalWaitingSinceByThreadID.removeAll()
         for key in states.keys {
             states[key]?.presentation = nil
             states[key]?.pendingApprovals.removeAll()
@@ -52,11 +52,11 @@ nonisolated struct AppServerActivityReducer {
             states[reference]?.tracking = tracking
             states[reference]?.presentation = nil
             states[reference]?.pendingApprovals.removeAll()
-            states[reference]?.isWaitingApproval = false
+            states[reference]?.isWaitingForApproval = false
         }
         approvals = approvals.filter { !references.contains($0.value) }
-        if !states.values.contains(where: { $0.requestedThreadID == threadID && $0.tracking == .live && $0.isWaitingApproval == true }) {
-            waitingSince[threadID] = nil
+        if !states.values.contains(where: { $0.requestedThreadID == threadID && $0.tracking == .live && $0.isWaitingForApproval == true }) {
+            approvalWaitingSinceByThreadID[threadID] = nil
         }
     }
 
@@ -65,10 +65,10 @@ nonisolated struct AppServerActivityReducer {
             states[key]?.readStatus = .unavailable
             states[key]?.presentation = nil
             states[key]?.pendingApprovals.removeAll()
-            states[key]?.isWaitingApproval = false
+            states[key]?.isWaitingForApproval = false
         }
         approvals = approvals.filter { $0.value.threadID != id }
-        waitingSince[id] = nil
+        approvalWaitingSinceByThreadID[id] = nil
     }
 
     mutating func takeTokenUsageSamples() -> [TokenUsageSample] {
@@ -131,7 +131,7 @@ nonisolated struct AppServerActivityReducer {
             events.append(value)
         }
         if !preservingThreadState {
-            updateWaiting(threadID: thread.id, status: thread.status, now: now)
+            updateApprovalWaitingState(threadID: thread.id, status: thread.status, now: now)
         }
         if !preservingThreadState, let key = activeReference(thread.id) {
             var live = states[key]?.presentation ?? ActivityLivePresentation()
@@ -145,7 +145,7 @@ nonisolated struct AppServerActivityReducer {
     mutating func mergeSubagentContexts(threadID: String, turns: [ActivityTurn], now: Date) {
         for turn in turns {
             mergeTurnMetadata(turn, threadID: threadID)
-            for item in turn.items ?? [] where item.agentThreadId.map({ subagentContexts[$0] == nil }) == true {
+            for item in turn.items ?? [] where item.agentThreadID.map({ subagentContexts[$0] == nil }) == true {
                 recordSubagentContext(item, threadID: threadID, turnID: turn.id)
             }
         }
@@ -156,7 +156,7 @@ nonisolated struct AppServerActivityReducer {
         let key = reference(threadID, turn.id)
         guard var state = states[key] else { return }
         state.startedAt = state.startedAt ?? turn.startedAt
-        state.rootTurnID = state.rootTurnID ?? turn.rootTurnId.flatMap { $0.isEmpty ? nil : $0 }
+        state.rootTurnID = state.rootTurnID ?? turn.rootTurnID.flatMap { $0.isEmpty ? nil : $0 }
         state.parentThreadID = state.parentThreadID ?? threads[threadID]?.parentThreadID
         states[key] = state
     }
@@ -167,21 +167,21 @@ nonisolated struct AppServerActivityReducer {
         let category = notification.kind.category
         guard category != .ignored else { return [] }
         let params = notification.params
-        guard let threadID = params.threadId ?? params.thread?.id else { return [] }
+        guard let threadID = params.threadID ?? params.thread?.id else { return [] }
         if let thread = params.thread {
             threads[threadID] = thread
         }
         guard threads[threadID] != nil else { return [] }
         threadLastObserved[threadID] = now
         let date = (params.completedAt ?? params.startedAt) ?? now
-        let turnID = params.turnId ?? params.turn?.id
+        let turnID = params.turnID ?? params.turn?.id
         var events: [ActivityDataRecord] = []
         switch notification.kind {
         case .threadDiscovered:
             break
         case .threadStatusChanged:
             threads[threadID]?.status = params.status
-            updateWaiting(threadID: threadID, status: params.status, now: now)
+            updateApprovalWaitingState(threadID: threadID, status: params.status, now: now)
         case .turnStarted, .turnFinished:
             guard let turn = params.turn, turn.status != .unknown else { break }
             events.append(turnEvent(turn, threadID: threadID, now: now))
@@ -210,13 +210,13 @@ nonisolated struct AppServerActivityReducer {
                 item: item,
                 identity: identity
             ))
-            states[reference]?.isWaitingApproval = true
-            states[reference]?.approvalChangedAt = waitingSince[threadID] ?? date
+            states[reference]?.isWaitingForApproval = true
+            states[reference]?.approvalChangedAt = approvalWaitingSinceByThreadID[threadID] ?? date
         case .requestResolved:
-            if let id = params.requestId, let reference = approvals.removeValue(forKey: id) {
+            if let id = params.requestID, let reference = approvals.removeValue(forKey: id) {
                 states[reference]?.pendingApprovals.removeValue(forKey: id)
-                let isWaiting = !(states[reference]?.pendingApprovals.isEmpty ?? true)
-                states[reference]?.isWaitingApproval = isWaiting
+                let isWaitingForApproval = !(states[reference]?.pendingApprovals.isEmpty ?? true)
+                states[reference]?.isWaitingForApproval = isWaitingForApproval
                 states[reference]?.approvalChangedAt = now
             }
         case .usageUpdated:
@@ -242,7 +242,7 @@ nonisolated struct AppServerActivityReducer {
             activeReference(threadID)
         case .requestResolved:
             // resolved 不携带 turnId, 必须先匹配原请求, 不能误清除新轮次的等待
-            notification.params.requestId.flatMap { id in
+            notification.params.requestID.flatMap { id in
                 states.keys.first { $0.threadID == threadID && states[$0]?.presentation?.requests[id] != nil }
             }
         default:
@@ -279,10 +279,10 @@ nonisolated struct AppServerActivityReducer {
             method: notification.provenanceMethod, threadID: threadID, turnID: turnID,
             parentThreadID: threads[threadID]?.parentThreadID,
             rootThreadID: state?.rootThreadID, rootTurnID: state?.rootTurnID,
-            itemID: params.item?.id ?? params.itemId,
+            itemID: params.item?.id ?? params.itemID,
             itemType: item?.type.rawValue, itemStatus: params.item?.status,
-            agentThreadID: params.item?.agentThreadId, itemKind: params.item?.kind,
-            requestID: notification.id ?? params.requestId,
+            agentThreadID: params.item?.agentThreadID, itemKind: params.item?.kind,
+            requestID: notification.id ?? params.requestID,
             turnStatus: params.turn?.status,
             turnStartedAt: params.turn?.startedAt,
             turnCompletedAt: params.turn?.completedAt,
@@ -337,14 +337,14 @@ nonisolated struct AppServerActivityReducer {
         subagentContexts = subagentContexts.filter { retainedThreads.contains($0.key) || retained.contains($0.value.parentTurn) }
         tokenUsagePositions = tokenUsagePositions.filter { retainedThreads.contains($0.key) }
         pendingTokenUsageByTurn = pendingTokenUsageByTurn.filter { retained.contains($0.key) }
-        waitingSince = waitingSince.filter { retainedThreads.contains($0.key) }
+        approvalWaitingSinceByThreadID = approvalWaitingSinceByThreadID.filter { retainedThreads.contains($0.key) }
         approvals = approvals.filter { states[$0.value]?.terminal == nil && states[$0.value] != nil }
     }
 
     private func approvalIdentity(_ notification: ActivityInput) -> String? {
         let params = notification.params
-        guard let item = params.itemId, let started = params.startedAt else { return nil }
-        let callback = params.approvalId.map { "callback:" + $0 } ?? "started:\(started.timeIntervalSince1970)"
+        guard let item = params.itemID, let started = params.startedAt else { return nil }
+        let callback = params.approvalID.map { "callback:" + $0 } ?? "started:\(started.timeIntervalSince1970)"
         return [notification.kind.rawValue, item, callback].joined(separator: ":")
     }
 
@@ -397,7 +397,7 @@ nonisolated struct AppServerActivityReducer {
                     method: "thread/items/list", threadID: threadID, turnID: turnID,
                     parentThreadID: threads[threadID]?.parentThreadID, rootThreadID: state?.rootThreadID, rootTurnID: state?.rootTurnID,
                     itemID: item.id, itemType: item.type.rawValue, itemStatus: item.status,
-                    agentThreadID: item.agentThreadId, itemKind: item.kind, turnStartedAt: state?.startedAt
+                    agentThreadID: item.agentThreadID, itemKind: item.kind, turnStartedAt: state?.startedAt
                 )
                 return event
             }
@@ -426,7 +426,7 @@ nonisolated struct AppServerActivityReducer {
     }
 
     private func approvalItem(_ notification: ActivityInput) -> ActivityItem? {
-        guard let id = notification.params.itemId else { return nil }
+        guard let id = notification.params.itemID else { return nil }
         switch notification.kind {
         case .commandApprovalRequested:
             return ActivityItem(id: id, type: .commandExecution, commandActions: notification.params.commandActions)
@@ -472,12 +472,12 @@ nonisolated struct AppServerActivityReducer {
             requestedThreadID: threadID, turnID: turn.id, startedAt: start ?? previous?.startedAt,
             effort: threads[threadID]?.reasoningEffort, lastProgressAt: previous?.lastProgressAt ?? start,
             terminal: terminal, readStatus: terminal == nil && (!isLoaded || turn.status != .running) ? .unavailable : .complete,
-            contextObservedAt: now, rootTurnID: turn.rootTurnId.flatMap { $0.isEmpty ? nil : $0 } ?? previous?.rootTurnID,
+            contextObservedAt: now, rootTurnID: turn.rootTurnID.flatMap { $0.isEmpty ? nil : $0 } ?? previous?.rootTurnID,
             rootThreadID: nil,
             parentThreadID: threads[threadID]?.parentThreadID,
             tokenUsage: previous?.tokenUsage ?? pendingTokenUsageByTurn.removeValue(forKey: reference),
             isHistoricalTerminal: previous?.terminal == nil ? historical : previous?.isHistoricalTerminal ?? historical,
-            isWaitingApproval: previous?.isWaitingApproval, approvalChangedAt: previous?.approvalChangedAt
+            isWaitingForApproval: previous?.isWaitingForApproval, approvalChangedAt: previous?.approvalChangedAt
         )
         if terminal != nil {
             state.terminalObservedAt = previous?.terminalObservedAt ?? now
@@ -490,25 +490,25 @@ nonisolated struct AppServerActivityReducer {
         if terminal != nil {
             state.presentation = nil
             state.pendingApprovals.removeAll()
-            state.isWaitingApproval = false
+            state.isWaitingForApproval = false
             approvals = approvals.filter { $0.value != reference }
         }
         states[reference] = state
     }
 
-    private mutating func updateWaiting(threadID: String, status: ActivityThreadStatus?, now: Date) {
+    private mutating func updateApprovalWaitingState(threadID: String, status: ActivityThreadStatus?, now: Date) {
         guard let status, status.type == .active || status.type == .idle else { return }
-        if status.isWaiting, waitingSince[threadID] == nil {
-            waitingSince[threadID] = now
+        if status.isWaitingForApproval, approvalWaitingSinceByThreadID[threadID] == nil {
+            approvalWaitingSinceByThreadID[threadID] = now
         }
         for key in states.keys where key.threadID == threadID && states[key]?.terminal == nil {
-            if states[key]?.isWaitingApproval != status.isWaiting {
-                states[key]?.approvalChangedAt = waitingSince[threadID] ?? now
+            if states[key]?.isWaitingForApproval != status.isWaitingForApproval {
+                states[key]?.approvalChangedAt = approvalWaitingSinceByThreadID[threadID] ?? now
             }
-            states[key]?.isWaitingApproval = status.isWaiting
+            states[key]?.isWaitingForApproval = status.isWaitingForApproval
         }
-        if !status.isWaiting {
-            waitingSince.removeValue(forKey: threadID)
+        if !status.isWaitingForApproval {
+            approvalWaitingSinceByThreadID.removeValue(forKey: threadID)
             approvals = approvals.filter { $0.value.threadID != threadID }
             for key in states.keys where key.threadID == threadID {
                 states[key]?.pendingApprovals.removeAll()
@@ -569,7 +569,7 @@ nonisolated struct AppServerActivityReducer {
     }
 
     private mutating func recordSubagentContext(_ item: ActivityItem, threadID: String, turnID: String) {
-        guard item.type == .subAgentActivity, item.kind == "started", let agentThreadID = item.agentThreadId else { return }
+        guard item.type == .subAgentActivity, item.kind == "started", let agentThreadID = item.agentThreadID else { return }
         subagentContexts[agentThreadID] = SubagentContext(
             parentTurn: reference(threadID, turnID), model: item.model, effort: item.reasoningEffort
         )
@@ -603,7 +603,7 @@ nonisolated struct AppServerActivityReducer {
         let thread = threads[threadID]
         let state = states[reference(threadID, turnID)]
         let isChild = thread?.parentThreadID != nil
-        let agentThreadID = item?.agentThreadId ?? (isChild ? threadID : nil)
+        let agentThreadID = item?.agentThreadID ?? (isChild ? threadID : nil)
         let isAgentActivity = item?.type == .subAgentActivity
         let agentThread = agentThreadID.flatMap { threads[$0] }
         let context = agentThreadID.flatMap { subagentContexts[$0] }

@@ -241,10 +241,10 @@ struct TaskGlowTests {
                 current: ActivityLiveLabel(waiting ? "waiting-input" : "replying"),
                 waiting: waiting ? ActivityLiveWait(label: ActivityLiveLabel("waiting-input"), since: TestFixtures.now) : nil
             )
-            let snapshot = ActivitySnapshot(waitingTasks: [], runningTasks: [task], recentCompletions: [], recentTerminations: [])
+            let snapshot = ActivitySnapshot(approvalWaitingTasks: [], runningTasks: [task], recentCompletions: [], recentTerminations: [])
             presentation.update(snapshot: snapshot, terminalEvents: [], isEnabled: true, acceptsBriefEvents: true, now: TestFixtures.now)
             presentation.refresh(now: TestFixtures.now, terminalDuration: 10)
-            #expect(snapshot.waitingCount == 0)
+            #expect(snapshot.approvalWaitingTaskCount == 0)
             #expect(snapshot.runningCount == 1)
             #expect(snapshot.panelWaitingTasks.isEmpty == !waiting)
             #expect(presentation.state == (waiting ? .waiting : .running))
@@ -266,7 +266,7 @@ struct TaskGlowTests {
             )
         }
         let snapshot = ActivitySnapshot(
-            waitingTasks: [], runningTasks: [running],
+            approvalWaitingTasks: [], runningTasks: [running],
             recentCompletions: completedSnapshot().recentCompletions, recentTerminations: []
         )
         presentation.update(snapshot: snapshot, terminalEvents: [], isEnabled: true, acceptsBriefEvents: true, now: TestFixtures.now)
@@ -286,6 +286,6 @@ struct TaskGlowTests {
             id: UUID(), projectName: nil, modelName: nil,
             effort: nil, completedAt: TestFixtures.now, duration: 60, threadID: "completed-thread"
         )
-        return ActivitySnapshot(waitingTasks: [], runningTasks: [], recentCompletions: [completion], recentTerminations: [])
+        return ActivitySnapshot(approvalWaitingTasks: [], runningTasks: [], recentCompletions: [completion], recentTerminations: [])
     }
 }

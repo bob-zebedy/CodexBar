@@ -8,8 +8,7 @@ import ServiceManagement
 @MainActor
 final class KeepAliveController: ObservableObject {
     @Published private(set) var isEnabled: Bool
-    @Published private(set) var powerHelperStatus = PowerHelperStatus.notRegistered
-    @Published private(set) var isPreventingSleep = false
+    @Published private(set) var powerHelperRegistrationStatus = PowerHelperRegistrationStatus.notRegistered
     @Published private(set) var sleepPreventionSource = CodexBarSleepPreventionSource.none
     @Published private(set) var lowBatteryThreshold: LowBatteryThreshold
     /// 是否将审批等待和明确阻塞的提问计入防睡眠
@@ -44,7 +43,7 @@ final class KeepAliveController: ObservableObject {
 
     var powerHelperInstallationStatus: PowerHelperInstallationStatus {
         PowerHelperInstallationStatus(
-            registration: powerHelperStatus,
+            registration: powerHelperRegistrationStatus,
             packageIssue: powerHelperPackageValidation.issue,
             registrationError: registrationErrorMessage
         )
@@ -52,7 +51,7 @@ final class KeepAliveController: ObservableObject {
 
     /// 时长上限的状态转发给 UI, 使调用方不必知道 limiter 的存在
     var maximumDuration: MaximumDuration {
-        durationLimiter.duration
+        durationLimiter.maximumDuration
     }
 
     var isLowBatteryProtectionEnabled: Bool {
@@ -81,6 +80,10 @@ final class KeepAliveController: ObservableObject {
         isEnabled && isPreventingSleep
     }
 
+    private var isPreventingSleep: Bool {
+        sleepPreventionSource != .none
+    }
+
     private let activityMonitor: ActivityMonitor
     private let defaults: UserDefaults
     private let systemSleepService = SystemSleepService()
@@ -94,7 +97,7 @@ final class KeepAliveController: ObservableObject {
     /// 同一 App 进程内跨 XPC 重连保持不变, Power Helper 据此把连接变化与租约所有权分开
     private let powerHelperClientSessionID = UUID().uuidString
     private var connection: NSXPCConnection?
-    private var appliedSleepPreventionRequested: Bool?
+    private var lastSleepPreventionRequestTarget: Bool?
     /// Power Helper 可能已收到防睡眠请求, 只是回复丢了, 要等它确认释放才能清除此标记
     private var mayHavePowerHelperLease = false
     private var requestInFlight = false
@@ -104,7 +107,7 @@ final class KeepAliveController: ObservableObject {
     private var requestTimeoutTask: Task<Void, Never>?
     private let powerHelperRuntimeClient = PowerHelperRuntimeClient()
     private let powerHelperManager = PowerHelperManagerClient()
-    private var isPowerHelperStatusAvailable = false
+    private var isPowerHelperRegistrationStatusAvailable = false
     private var powerHelperFailureTask: Task<Void, Never>?
     private var powerHelperLifecycleGeneration: UInt64 = 0
     private var sleepRetry = SleepPreventionRetry()
@@ -288,7 +291,7 @@ final class KeepAliveController: ObservableObject {
     }
 
     func setMaximumDuration(_ duration: MaximumDuration) {
-        durationLimiter.setDuration(duration)
+        durationLimiter.setMaximumDuration(duration)
     }
 
     /// 开关关闭时, 等待任务不计入活动任务数, 沿用 noTasks 判定
@@ -491,12 +494,12 @@ final class KeepAliveController: ObservableObject {
                     powerHelperRegistrationTask = nil
                 }
             }
-            guard await refreshPowerHelperStatus(), isStarted, !Task.isCancelled else { return }
-            switch powerHelperStatus {
+            guard await refreshPowerHelperRegistrationStatus(), isStarted, !Task.isCancelled else { return }
+            switch powerHelperRegistrationStatus {
             case .enabled, .requiresApproval:
                 if PowerHelperConfiguration.registrationNeedsRefresh(defaults: defaults, fingerprint: fingerprint) {
                     await refreshRegisteredPowerHelper()
-                } else if powerHelperStatus == .enabled,
+                } else if powerHelperRegistrationStatus == .enabled,
                           let updateIdentifier = PowerHelperConfiguration.pendingUpdateIdentifier(
                               defaults: defaults, fingerprint: fingerprint
                           ) {
@@ -513,9 +516,9 @@ final class KeepAliveController: ObservableObject {
                         AppLog.keepAlive.error("Power Helper 注册失败: detail=\(error.localizedDescription, privacy: .public)")
                         registrationErrorMessage = KeepAliveLocalizedMessage.registrationFailed
                     }
-                    guard await refreshPowerHelperStatus(), !Task.isCancelled else { return }
-                    PowerHelperConfiguration.recordRegistration(defaults: defaults, status: powerHelperStatus, fingerprint: fingerprint)
-                    if powerHelperStatus == .enabled,
+                    guard await refreshPowerHelperRegistrationStatus(), !Task.isCancelled else { return }
+                    PowerHelperConfiguration.recordRegistration(defaults: defaults, status: powerHelperRegistrationStatus, fingerprint: fingerprint)
+                    if powerHelperRegistrationStatus == .enabled,
                        let updateIdentifier = PowerHelperConfiguration.pendingUpdateIdentifier(defaults: defaults, fingerprint: fingerprint) {
                         await completePendingPowerHelperUpdate(updateIdentifier)
                     }
@@ -528,7 +531,7 @@ final class KeepAliveController: ObservableObject {
     }
 
     private func refreshRegisteredPowerHelper() async {
-        let requiresSleepReset = powerHelperStatus == .enabled
+        let requiresSleepReset = powerHelperRegistrationStatus == .enabled
         guard let fingerprint = powerHelperPackageValidation.fingerprint, autoResetWakeScheduler.beginPowerHelperInterruptionPreparation() else {
             return
         }
@@ -561,18 +564,18 @@ final class KeepAliveController: ObservableObject {
             }
 
             guard isStarted,
-                  !Task.isCancelled, await refreshPowerHelperStatus() else { return }
+                  !Task.isCancelled, await refreshPowerHelperRegistrationStatus() else { return }
             var powerHelperWasUpdated = false
             if updateError == nil,
-               powerHelperStatus.isRegisteredOrAwaitingApproval {
+               powerHelperRegistrationStatus.isRegisteredOrAwaitingApproval {
                 PowerHelperConfiguration.recordRegistration(
                     defaults: defaults,
-                    status: powerHelperStatus,
+                    status: powerHelperRegistrationStatus,
                     fingerprint: fingerprint
                 )
                 if !requiresSleepReset {
                     powerHelperWasUpdated = true
-                } else if powerHelperStatus == .enabled {
+                } else if powerHelperRegistrationStatus == .enabled {
                     powerHelperWasUpdated = await completePowerHelperUpdate(updateIdentifier)
                 } else {
                     // 从 enabled 更新后若需要系统批准, 睡眠状态核对会在批准后继续
@@ -588,15 +591,13 @@ final class KeepAliveController: ObservableObject {
                 registrationErrorMessage = KeepAliveLocalizedMessage.updateFailed
             }
 
-            assign(!powerHelperWasUpdated && powerHelperStatus == .enabled, to: \.isRefreshingPowerHelper)
+            assign(!powerHelperWasUpdated && powerHelperRegistrationStatus == .enabled, to: \.isRefreshingPowerHelper)
             reconcileSleepState(trigger: .powerHelperRegistered, force: true)
             reconcileAutoResetWakeSchedule()
         }
     }
 
-    /// @Published 在 willSet 无条件发布变化, 同值赋值也会刷新菜单面板和设置页
-    /// refreshPowerHelperStatus 每次 App 激活时执行, releaseSleepPrevention 每条活动快照都会调用
-    /// 这两处只有值变化时才写入, 用户操作和一次性操作的结果仍直接赋值
+    /// @Published 写入相同的值也会通知订阅者, 跳过同值赋值可以避免菜单面板和设置页重复刷新
     private func assign<Value: Equatable>(
         _ value: Value,
         to keyPath: ReferenceWritableKeyPath<KeepAliveController, Value>
@@ -608,7 +609,7 @@ final class KeepAliveController: ObservableObject {
     }
 
     @discardableResult
-    private func refreshPowerHelperStatus() async -> Bool {
+    private func refreshPowerHelperRegistrationStatus() async -> Bool {
         let status: SMAppService.Status
         do {
             status = try await powerHelperManager.perform(.status)
@@ -618,18 +619,18 @@ final class KeepAliveController: ObservableObject {
         } catch {
             AppLog.keepAlive.error("Power Helper 注册状态查询失败: detail=\(error.localizedDescription, privacy: .public)")
             registrationErrorMessage = KeepAliveLocalizedMessage.connectionFailed
-            isPowerHelperStatusAvailable = false
+            isPowerHelperRegistrationStatusAvailable = false
             cancelRetryTask()
             invalidateConnection()
             reconcileSleepState(trigger: .statusRefresh)
             reconcileAutoResetWakeSchedule()
             return false
         }
-        isPowerHelperStatusAvailable = true
-        let previousStatus = powerHelperStatus
-        assign(PowerHelperStatus(status), to: \.powerHelperStatus)
+        isPowerHelperRegistrationStatusAvailable = true
+        let previousStatus = powerHelperRegistrationStatus
+        assign(PowerHelperRegistrationStatus(status), to: \.powerHelperRegistrationStatus)
         // App 每次激活都会查询注册状态, 只在前后两次结果不同时记日志
-        let currentStatus = powerHelperStatus
+        let currentStatus = powerHelperRegistrationStatus
         if currentStatus != previousStatus {
             let details = LogFields.joined(
                 "from=\(String(describing: previousStatus))",
@@ -637,7 +638,7 @@ final class KeepAliveController: ObservableObject {
             )
             AppLog.keepAlive.notice("Power Helper 注册状态变化: \(details, privacy: .public)")
         }
-        if powerHelperStatus == .enabled {
+        if powerHelperRegistrationStatus == .enabled {
             // 注册恢复正常后只清除注册错误
             // 操作类结果 (例如重试耗尽) 必须留到下一次操作有结论为止
             assign(nil, to: \.registrationErrorMessage)
@@ -646,7 +647,7 @@ final class KeepAliveController: ObservableObject {
             cancelRetryTask()
             invalidateConnection()
             assign(nil, to: \.operationErrorMessage)
-            if powerHelperStatus != .requiresApproval {
+            if powerHelperRegistrationStatus != .requiresApproval {
                 durationLimiter.reset()
             }
             publishDerivedState(blockReason: sleepBlockReason)
@@ -667,9 +668,9 @@ final class KeepAliveController: ObservableObject {
         logSleepConditionsIfChanged(blockReason: blockReason, trigger: trigger)
 
         // Power Helper 未授权或刷新期间不发普通租约请求, 未确认的租约留待恢复后清理
-        guard isPowerHelperStatusAvailable, powerHelperStatus == .enabled, !isRefreshingPowerHelper else {
+        guard isPowerHelperRegistrationStatusAvailable, powerHelperRegistrationStatus == .enabled, !isRefreshingPowerHelper else {
             cancelRetryTask()
-            releaseSleepPrevention()
+            releaseLocalSleepPrevention()
             return
         }
 
@@ -678,14 +679,14 @@ final class KeepAliveController: ObservableObject {
                 applySleepPreventionRequested(false)
             } else {
                 cancelRetryTask()
-                releaseSleepPrevention()
+                releaseLocalSleepPrevention()
             }
             return
         }
 
         if force {
             cancelRetryTask()
-            appliedSleepPreventionRequested = nil
+            lastSleepPreventionRequestTarget = nil
         }
         applySleepPreventionRequested(true)
     }
@@ -734,7 +735,7 @@ final class KeepAliveController: ObservableObject {
             blockReason: blockReason,
             enabled: isEnabled,
             tasks: hasKeepAliveTasks,
-            powerHelper: powerHelperStatus,
+            powerHelper: powerHelperRegistrationStatus,
             refreshing: isRefreshingPowerHelper,
             battery: isLowBatteryActive,
             limited: hasReachedMaximumDuration
@@ -783,7 +784,7 @@ final class KeepAliveController: ObservableObject {
             completion?(false)
             return
         }
-        guard force || appliedSleepPreventionRequested != requested else {
+        guard force || lastSleepPreventionRequestTarget != requested else {
             completion?(true)
             return
         }
@@ -802,7 +803,7 @@ final class KeepAliveController: ObservableObject {
         powerHelperRuntimeClient.cancelRequest()
         completePendingRequest(success: false)
         let connection = connection ?? makeConnection()
-        appliedSleepPreventionRequested = requested
+        lastSleepPreventionRequestTarget = requested
         if requested {
             // 发出后就要按可能被 Power Helper 接收处理, 不能等回复才记这笔租约
             mayHavePowerHelperLease = true
@@ -899,7 +900,6 @@ final class KeepAliveController: ObservableObject {
         }
 
         cancelRetryTask()
-        isPreventingSleep = requested
         operationErrorMessage = nil
         let previousSource = sleepPreventionSource
         updateSleepPreventionSource(source, requested: requested)
@@ -1028,7 +1028,7 @@ final class KeepAliveController: ObservableObject {
                 self?.handleConnectionFailure(error)
             },
             onTimeout: { [weak self] in
-                self?.handlePowerHelperStatusTimeout()
+                self?.handlePowerHelperRuntimeRequestTimeout()
             }
         )
     }
@@ -1046,12 +1046,12 @@ final class KeepAliveController: ObservableObject {
                 self?.handleConnectionFailure(error)
             },
             onTimeout: { [weak self] in
-                self?.handlePowerHelperStatusTimeout()
+                self?.handlePowerHelperRuntimeRequestTimeout()
             }
         )
     }
 
-    private func handlePowerHelperStatusTimeout() {
+    private func handlePowerHelperRuntimeRequestTimeout() {
         handlePowerHelperFailure(
             KeepAliveLocalizedMessage.noResponse,
             retrying: isPreventingSleep ? shouldDisableSleep : nil
@@ -1065,7 +1065,7 @@ final class KeepAliveController: ObservableObject {
         logSleepConditionsIfChanged(blockReason: blockReason, trigger: trigger)
 
         guard mayHavePowerHelperLease || isPreventingSleep else {
-            releaseSleepPrevention()
+            releaseLocalSleepPrevention()
             return true
         }
 
@@ -1132,8 +1132,8 @@ final class KeepAliveController: ObservableObject {
                     powerHelperFailureTask = nil
                 }
             }
-            guard await refreshPowerHelperStatus(), isStarted, !Task.isCancelled,
-                  powerHelperStatus == .enabled else { return }
+            guard await refreshPowerHelperRegistrationStatus(), isStarted, !Task.isCancelled,
+                  powerHelperRegistrationStatus == .enabled else { return }
             if let message, requestGeneration == failureGeneration {
                 operationErrorMessage = message
             }
@@ -1186,17 +1186,16 @@ final class KeepAliveController: ObservableObject {
             AppLog.keepAlive.notice("Power Helper XPC 已断开: mayHaveLease=\(mayHaveLease)")
         }
         // 断连不能清 mayHavePowerHelperLease, 请求可能已在 Power Helper 执行只是回复丢了
-        appliedSleepPreventionRequested = nil
+        lastSleepPreventionRequestTarget = nil
         requestInFlight = false
-        releaseSleepPrevention()
+        releaseLocalSleepPrevention()
     }
 
     /// 释放空闲断言并清除防睡眠展示状态, 避免界面已关闭而断言仍生效
     /// 同时停止屏幕常亮和时长累计, 仍需防睡眠时由重试重新建立
-    private func releaseSleepPrevention() {
+    private func releaseLocalSleepPrevention() {
         _ = systemSleepService.endPreventingIdleSleep()
         cancelExternalObservation()
-        assign(false, to: \.isPreventingSleep)
         assign(.none, to: \.sleepPreventionSource)
         reconcileDisplayAwake()
         durationLimiter.pause()
@@ -1205,7 +1204,6 @@ final class KeepAliveController: ObservableObject {
     /// pmset 轮询统一由 Power Helper 执行, App 这里只读取缓存状态来刷新来源显示
     private func reconcileExternalObservation() {
         guard sleepPreventionSource == .external,
-              isPreventingSleep,
               shouldDisableSleep else {
             cancelExternalObservation()
             return
@@ -1215,7 +1213,6 @@ final class KeepAliveController: ObservableObject {
         ) { [weak self] in
             guard let self,
                   sleepPreventionSource == .external,
-                  isPreventingSleep,
                   shouldDisableSleep else {
                 self?.cancelExternalObservation()
                 return
@@ -1230,7 +1227,6 @@ final class KeepAliveController: ObservableObject {
 
     private func handleExternalObservation(_ status: PowerHelperRuntimeStatus) {
         guard sleepPreventionSource == .external,
-              isPreventingSleep,
               shouldDisableSleep else {
             return
         }
@@ -1308,7 +1304,7 @@ final class KeepAliveController: ObservableObject {
 
     private func scheduleRetryIfNeeded(for requested: Bool) {
         guard isStarted,
-              powerHelperStatus == .enabled,
+              powerHelperRegistrationStatus == .enabled,
               requested == shouldDisableSleep,
               retryTask == nil else {
             return
@@ -1334,7 +1330,7 @@ final class KeepAliveController: ObservableObject {
 
         retryTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: delay)
-            guard !Task.isCancelled, let self, await refreshPowerHelperStatus(), isStarted, !Task.isCancelled, powerHelperStatus == .enabled else {
+            guard !Task.isCancelled, let self, await refreshPowerHelperRegistrationStatus(), isStarted, !Task.isCancelled, powerHelperRegistrationStatus == .enabled else {
                 return
             }
             retryTask = nil
@@ -1342,7 +1338,7 @@ final class KeepAliveController: ObservableObject {
                 reconcileSleepState(trigger: .retry)
                 return
             }
-            appliedSleepPreventionRequested = nil
+            lastSleepPreventionRequestTarget = nil
             applySleepPreventionRequested(requested, isRetry: true)
         }
     }
@@ -1373,7 +1369,7 @@ final class KeepAliveController: ObservableObject {
             return .userOff
         }
         // 先检查 Power Helper 授权, 否则没有任务时会误把未授权的设置入口显示出来
-        if !isPowerHelperStatusAvailable || powerHelperStatus != .enabled {
+        if !isPowerHelperRegistrationStatusAvailable || powerHelperRegistrationStatus != .enabled {
             return .powerHelperUnavailable
         }
         if !hasKeepAliveTasks {
@@ -1436,7 +1432,7 @@ extension KeepAliveController {
     }
 
     private var isPowerHelperReadyForAutoResetWake: Bool {
-        guard isPowerHelperStatusAvailable, powerHelperStatus == .enabled,
+        guard isPowerHelperRegistrationStatusAvailable, powerHelperRegistrationStatus == .enabled,
               !isRefreshingPowerHelper,
               let fingerprint = powerHelperPackageValidation.fingerprint,
               !PowerHelperConfiguration.registrationNeedsRefresh(defaults: defaults, fingerprint: fingerprint) else {
@@ -1465,7 +1461,7 @@ private extension KeepAliveController {
         if !succeeded {
             registrationErrorMessage = KeepAliveLocalizedMessage.updateFailed
         }
-        assign(!succeeded && powerHelperStatus == .enabled, to: \.isRefreshingPowerHelper)
+        assign(!succeeded && powerHelperRegistrationStatus == .enabled, to: \.isRefreshingPowerHelper)
         reconcileSleepState(trigger: .powerHelperRegistered, force: true)
         reconcileAutoResetWakeSchedule()
     }
@@ -1479,7 +1475,7 @@ private extension KeepAliveController {
                 return false
             }
 
-            guard await refreshPowerHelperStatus(), powerHelperStatus == .enabled else {
+            guard await refreshPowerHelperRegistrationStatus(), powerHelperRegistrationStatus == .enabled else {
                 continue
             }
             if await resetSleepAfterPowerHelperUpdate(updateIdentifier) {
@@ -1488,7 +1484,7 @@ private extension KeepAliveController {
                     defaults: defaults
                 )
                 mayHavePowerHelperLease = false
-                appliedSleepPreventionRequested = nil
+                lastSleepPreventionRequestTarget = nil
                 operationErrorMessage = nil
                 return true
             }

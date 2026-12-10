@@ -16,7 +16,7 @@ struct HoldToConfirmPressTests {
         #expect(press.progress == 1)
 
         press.release(at: deadline)
-        #expect(press.isConfirmed)
+        #expect(press.hasCompletedHold)
         #expect(press.advance(at: deadline) == false)
         #expect(press.begin(at: deadline) == false)
     }
@@ -42,7 +42,7 @@ struct HoldToConfirmPressTests {
         #expect(press.advance(at: retractedAt) == false)
         #expect(press.progress == 0)
         #expect(press.advance(at: start.advanced(by: .seconds(1))) == false)
-        #expect(!press.isConfirmed)
+        #expect(!press.hasCompletedHold)
     }
 
     @Test(arguments: [(35, 0.375, 625), (70, 0.25, 750), (140, 0, 1000)])
@@ -64,6 +64,6 @@ struct HoldToConfirmPressTests {
         #expect(press.advance(at: deadline.advanced(by: .milliseconds(-1))) == true)
         #expect(press.progress < 1)
         #expect(press.advance(at: deadline) == false)
-        #expect(press.isConfirmed)
+        #expect(press.hasCompletedHold)
     }
 }

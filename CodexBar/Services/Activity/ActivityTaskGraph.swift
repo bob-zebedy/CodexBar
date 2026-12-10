@@ -18,7 +18,7 @@ nonisolated struct ActivityTaskGraph {
         events: [ActivityDataRecord], source: ActivityEventSource, lifecycle: TurnLifecycleSnapshot
     ) -> [ActivityTransition] {
         let previouslyWaiting = Set(tasks.values.filter { $0.blockingWaitStartedAt != nil }.map(\.displayID))
-        let previouslyAwaitingApproval = Set(tasks.values.filter { $0.state == .waitingApproval }.map(\.displayID))
+        let previouslyAwaitingApproval = Set(tasks.values.filter { $0.state == .waitingForApproval }.map(\.displayID))
         let currentEvents = events.filter { event in
             guard event.eventKind != .turnCompleted, event.eventKind != .turnAborted,
                   let thread = event.agentThreadID ?? event.threadID, let turn = event.turnID else { return true }
@@ -26,7 +26,7 @@ nonisolated struct ActivityTaskGraph {
         }
         var transitions = consume(currentEvents, source: source)
         transitions += reconcile(lifecycle.lifecycleStates(for: lifecycleReferences()))
-        for (key, task) in tasks where task.state == .waitingApproval && !previouslyAwaitingApproval.contains(task.displayID) {
+        for (key, task) in tasks where task.state == .waitingForApproval && !previouslyAwaitingApproval.contains(task.displayID) {
             if let approval = task.displayedApproval {
                 tasks[key]?.stateChangedAt = approval.requestedAt
             }
@@ -363,7 +363,7 @@ nonisolated struct ActivityTaskGraph {
     func waitingApprovalTransitions(_ keys: [ActivityTaskKey]) -> [ActivityTransition] {
         var seen = Set<ActivityTaskKey>()
         return keys.reversed().compactMap { key in
-            guard seen.insert(key).inserted, let task = tasks[key], task.state == .waitingApproval else { return nil }
+            guard seen.insert(key).inserted, let task = tasks[key], task.state == .waitingForApproval else { return nil }
             return .waiting(task.snapshot, since: task.blockingWaitStartedAt ?? task.stateChangedAt)
         }.reversed()
     }

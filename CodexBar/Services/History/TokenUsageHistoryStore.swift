@@ -41,7 +41,7 @@ final nonisolated class TokenUsageHistoryStore: Sendable {
     }
 
     func appendObservation(_ observation: TokenUsageObservation, now: Date = Date()) async throws {
-        _ = try await database.access { try $0.append(AppServerEventRecord(tokenUsage: observation, recordedAt: now)) }
+        _ = try await database.access { try $0.append(HistoryEventRecord(tokenUsage: observation, recordedAt: now)) }
     }
 
     func record(_ sample: TokenUsageSample) async throws -> TokenUsageThreadSnapshot {
@@ -68,7 +68,7 @@ final nonisolated class TokenUsageHistoryStore: Sendable {
         }
     }
 
-    func loadSnapshot(now: Date = Date()) async throws -> TokenUsageHistorySnapshot {
+    func refreshSnapshot(now: Date = Date()) async throws -> TokenUsageHistorySnapshot {
         try await refreshPendingDates()
         return try await database.access { database in
             // 逐日聚合期间可能写入新观测, 用同一次查询取得日总量和待处理日期

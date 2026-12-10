@@ -2,7 +2,17 @@ import Combine
 import Foundation
 import Testing
 
-struct SyncAvailabilityTests {
+struct SyncSettingsTests {
+    @Test(arguments: [false, true])
+    func syncPreferenceDefaultsOffAndReadsStoredValue(_ enabled: Bool) throws {
+        let preferences = try TestPreferences()
+        defer { preferences.remove() }
+        let defaults = preferences.defaults
+        #expect(!SyncSettings.isEnabled(defaults: defaults))
+        defaults.set(enabled, forKey: "Sync.isEnabled")
+        #expect(SyncSettings.isEnabled(defaults: defaults) == enabled)
+    }
+
     @Test func uploadTimeIgnoresOlderReadsAndPreservesValueAfterFailure() async throws {
         let preferences = try TestPreferences()
         defer { preferences.remove() }
@@ -37,7 +47,7 @@ struct SyncAvailabilityTests {
             return queries == 1 ? .unavailable(.networkUnavailable) : .available
         }, loadLastUpload: { nil })
         var synchronizations = 0
-        let scheduler = SyncScheduler(syncActivation: { settings.activation() }, maintenance: { synchronizes, _ in
+        let scheduler = HistoryWorkScheduler(syncActivation: { settings.activation() }, maintenance: { synchronizes, _ in
             if synchronizes {
                 synchronizations += 1
             }
@@ -91,6 +101,38 @@ struct SyncAvailabilityTests {
         #expect(settings.activation() == .syncOff)
         settings.refreshAvailabilityIfNeeded(now: Date().addingTimeInterval(240))
         #expect(queries == 1)
+    }
+
+    @Test func cancelledSyncCannotReportFailureAfterReenabling() async throws {
+        let preferences = try TestPreferences()
+        defer { preferences.remove() }
+        preferences.defaults.set(true, forKey: "Sync.isEnabled")
+        let settings = SyncSettings(defaults: preferences.defaults, queryAvailability: { .available }, loadLastUpload: { nil })
+        try await waitUntil { settings.isEffectivelyActive }
+
+        let completion = TestCheckpoint()
+        let oldRun = Task { @MainActor in
+            settings.receiveSyncLifecycleEvent(.started)
+            await completion.waitIgnoringCancellation()
+            settings.receiveSyncLifecycleEvent(.finished(.failed(SyncFailureReason.retryLater.message)))
+        }
+        defer {
+            oldRun.cancel()
+            completion.signal()
+        }
+        try await waitUntil { settings.isSyncing }
+
+        #expect(settings.setEnabled(false))
+        oldRun.cancel()
+        #expect(settings.setEnabled(true))
+        completion.signal()
+        await oldRun.value
+
+        #expect(!settings.isSyncing && !settings.hasSyncFailure)
+        settings.receiveSyncLifecycleEvent(.started)
+        settings.receiveSyncLifecycleEvent(.finished(.failed(SyncFailureReason.networkUnavailable.message)))
+        #expect(!settings.isSyncing)
+        #expect(settings.syncFailureMessage == SyncFailureReason.networkUnavailable.message)
     }
 
     private func waitUntil(_ condition: () -> Bool) async throws {

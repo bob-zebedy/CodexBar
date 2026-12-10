@@ -6,7 +6,7 @@ import Testing
 @Suite(.tags(.integration))
 struct AppServerSessionTests {
     @Test func acceptsResponseLargerThanSixteenMiB() throws {
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             let request = try peer.readMessage()
             try peer.reply(to: request, result: ["value": 7, "output": String(repeating: "a", count: 17 * 1024 * 1024)])
         }
@@ -21,7 +21,7 @@ struct AppServerSessionTests {
     @Test(arguments: [true, false])
     func notificationQueueUsesExplicitByteBudget(capped: Bool) throws {
         let notification = Data(#"{"method":"probe/event","params":{}}"#.utf8)
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             let request = try peer.readMessage()
             try peer.sendRaw(notification)
             try peer.sendRaw(notification)
@@ -55,7 +55,7 @@ struct AppServerSessionTests {
     @Test(arguments: [false, true])
     func oversizedMessageClosesSocketBeforeReadingBody(fragmented: Bool) throws {
         let limit = fragmented ? 1024 : 64 * 1024 * 1024
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             _ = try peer.readMessage()
             if fragmented {
                 try peer.sendRaw(Data(repeating: 32, count: 512), final: false)
@@ -83,7 +83,7 @@ struct AppServerSessionTests {
     }
 
     @Test func invalidControlFrameIsNotClassifiedAsOversizedHistory() throws {
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             _ = try peer.readMessage()
             try peer.sendHeader(length: 64 * 1024 * 1024 + 1, opcode: 9)
         }
@@ -112,7 +112,7 @@ struct AppServerSessionTests {
         ("account", "codex/0.159.0")
     ] as [(String, String?)])
     func connectionsShareHandshakeValidation(_ connection: String, userAgent: String?) throws {
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             let request = try peer.readMessage()
             var result: [String: Any] = [:]
             result["userAgent"] = userAgent
@@ -145,7 +145,7 @@ struct AppServerSessionTests {
     }
 
     @Test func accountRetriesUseNewIDsAndRememberUnsupportedMethods() throws {
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             let first = try peer.readMessage()
             #expect(first["method"] as? String == "account/read")
             try peer.send(["id": true, "result": ["value": -1]])
@@ -175,7 +175,7 @@ struct AppServerSessionTests {
 
     @Test(arguments: [false, true])
     func accountRequestTimeoutAppliesToInitialAttemptAndRetry(_ retries: Bool) async throws {
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             let first = try peer.readMessage()
             if retries {
                 try peer.send(["id": #require(first["id"]), "error": ["code": -32000, "message": "temporary failure"]])
@@ -212,7 +212,7 @@ struct AppServerSessionTests {
         defer { try? directory.remove() }
         let releaseServer = DispatchSemaphore(value: 0)
         defer { releaseServer.signal() }
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             let initialize = try peer.readMessage()
             #expect(initialize["method"] as? String == "initialize")
             try peer.send(["id": true, "result": ["userAgent": "invalid"]])
@@ -279,7 +279,7 @@ struct AppServerSessionTests {
         defer { await #expect(throws: Never.self) { try await storage.close() } }
         let (filtered, retained) = try logDeliveryMessages()
         let messages = filtered + retained
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             let request = try peer.readMessage()
             if interleaved {
                 for message in messages {
@@ -449,7 +449,7 @@ struct AppServerSessionTests {
     }
 
     @Test func accountHandshakeUsesSharedSocketAndLeavesServerAvailable() throws {
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             let initialize = try peer.readMessage()
             #expect(initialize["method"] as? String == "initialize")
             #expect((initialize["params"] as? [String: Any])?["capabilities"] as? [String: Bool] == ["experimentalApi": false])
@@ -472,7 +472,7 @@ struct AppServerSessionTests {
     }
 
     @Test func accountMatchesResponseAfterNotificationAndPreservesPayloadErrorBoundary() throws {
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             let first = try peer.readMessage()
             try peer.send(["method": "thread/tokenUsage/updated", "params": [:]])
             try peer.reply(to: first, result: ["value": "invalid"])
@@ -498,7 +498,7 @@ struct AppServerSessionTests {
     }
 
     @Test func activityRetainsInterleavedApprovalWithoutAnsweringIt() throws {
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             let request = try peer.readMessage()
             try peer.send(["id": "approval", "method": "item/commandExecution/requestApproval", "params": [:]])
             try peer.reply(to: request, result: ["value": 7])
@@ -532,7 +532,7 @@ struct AppServerSessionTests {
     }
 
     @Test func disconnectedServerClosesAccountTransport() throws {
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             _ = try peer.readMessage()
         }
         defer { server.close() }
@@ -550,7 +550,7 @@ struct AppServerSessionTests {
         defer { try? directory.remove() }
         let storage = AppServerLogStore(directoryURL: directory.url)
         defer { await #expect(throws: Never.self) { try await storage.close() } }
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             let request = try peer.readMessage()
             try peer.send(["id": #require(request["id"]), "error": ["message": "body and secret", "code": -1]])
         }
@@ -578,7 +578,7 @@ struct AppServerSessionTests {
         defer { try? directory.remove() }
         let storage = AppServerLogStore(directoryURL: directory.url)
         defer { await #expect(throws: Never.self) { try await storage.close() } }
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             let request = try peer.readMessage()
             try peer.send(["method": "thread/tokenUsage/updated", "params": ["token": 123]])
             try peer.send(["id": #require(request["id"]), "method": "item/commandExecution/requestApproval", "params": ["command": "original"]])
@@ -626,7 +626,7 @@ struct AppServerSessionTests {
         defer { try? directory.remove() }
         let storage = AppServerLogStore(directoryURL: directory.url)
         defer { await #expect(throws: Never.self) { try await storage.close() } }
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             _ = try peer.readMessage()
             try peer.sendRaw(Data("{broken JSON".utf8))
         }

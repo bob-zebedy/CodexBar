@@ -9,7 +9,6 @@ final class CodexBarLifecycle: NSObject, NSApplicationDelegate {
     private let desktopLaunchSettings = CodexDesktopLaunchSettings()
     private lazy var appServerStartup = AppServerStartup(onFirstReady: desktopLaunchSettings.applySavedPreference)
     lazy var viewModel = CodexStatusViewModel(service: codexStatusService, serviceStatusMonitor: serviceStatusMonitor)
-    let historyViewModel = HistoryViewModel()
     lazy var tuiNotificationSettings = TUINotificationSettings(
         codexStatusService: codexStatusService,
         connectionAvailability: viewModel.$codexConnectionInfo.map { $0 != nil }.eraseToAnyPublisher()
@@ -22,7 +21,12 @@ final class CodexBarLifecycle: NSObject, NSApplicationDelegate {
         activityMonitor: activityMonitor
     )
     let syncSettings = SyncSettings()
-    private lazy var syncScheduler = SyncScheduler(viewModel: historyViewModel) { [syncSettings] in
+    private lazy var historyViewModel = HistoryViewModel(service: HistoryService(
+        syncService: SyncService(onLifecycleEvent: { [weak syncSettings] in
+            syncSettings?.receiveSyncLifecycleEvent($0)
+        })
+    ))
+    private lazy var historyWorkScheduler = HistoryWorkScheduler(viewModel: historyViewModel) { [syncSettings] in
         syncSettings.activation()
     }
 
@@ -39,7 +43,7 @@ final class CodexBarLifecycle: NSObject, NSApplicationDelegate {
     private var statusItemController: StatusItemController?
     private var appearanceObserver: AnyCancellable?
     private var historyObservers = Set<AnyCancellable>()
-    private var appearanceTransition: AppearanceTransition?
+    private var windowAppearanceTransition: WindowAppearanceTransition?
     private var taskGlowController: TaskGlowController?
     private var notificationService: NotificationService?
     private var autoResetController: AutoResetController?
@@ -118,37 +122,60 @@ final class CodexBarLifecycle: NSObject, NSApplicationDelegate {
     }
 
     private func installStatusItem() -> StatusItemController {
+        // 先让 TUI 通知设置订阅 app-server 连接, 不等首次打开设置窗口
+        let settingsWindowFactory: StatusItemController.SettingsWindowFactory = { [weak self, tuiNotificationSettings] screenProvider in
+            self?.makeSettingsWindowController(tuiNotificationSettings: tuiNotificationSettings, screenProvider: screenProvider)
+        }
         let controller = StatusItemController(
             viewModel: viewModel,
             historyViewModel: historyViewModel,
-            tuiNotificationSettings: tuiNotificationSettings,
             activityMonitor: activityMonitor,
+            syncSettings: syncSettings,
+            globalHotKeySettings: globalHotKeySettings,
+            menuBarIndicatorSettings: menuBarIndicatorSettings,
+            appearanceSettings: appearanceSettings,
+            mainPanelSettings: mainPanelSettings,
+            serviceStatusMonitor: serviceStatusMonitor,
+            keepAliveController: keepAliveController,
+            appUpdater: appUpdater,
+            makeSettingsWindowController: settingsWindowFactory
+        )
+        controller.install()
+        statusItemController = controller
+        return controller
+    }
+
+    private func makeSettingsWindowController(
+        tuiNotificationSettings: TUINotificationSettings,
+        screenProvider: @escaping () -> NSScreen?
+    ) -> SettingsWindowController {
+        SettingsWindowController(
+            viewModel: viewModel,
+            appUpdater: appUpdater,
+            tuiNotificationSettings: tuiNotificationSettings,
             syncSettings: syncSettings,
             globalHotKeySettings: globalHotKeySettings,
             desktopLaunchSettings: desktopLaunchSettings,
             menuBarIndicatorSettings: menuBarIndicatorSettings,
             appearanceSettings: appearanceSettings,
             mainPanelSettings: mainPanelSettings,
-            serviceStatusMonitor: serviceStatusMonitor,
             taskGlowSettings: taskGlowSettings,
             notificationSettings: notificationSettings,
             autoResetSettings: autoResetSettings,
+            protectionSettings: protectionSettings,
             keepAliveController: keepAliveController,
-            appUpdater: appUpdater,
+            screenProvider: screenProvider,
             onSyncChanged: { [weak self] _ in
-                self?.syncScheduler.requestSync(trigger: .settings)
+                self?.historyWorkScheduler.requestSync(trigger: .settings)
             },
             onRebuildHistoryData: { [weak self] dateKeys, completion in
                 guard let self else {
                     completion(.failure(CancellationError()))
                     return
                 }
-                syncScheduler.requestRebuild(for: dateKeys, completion: completion)
+                historyWorkScheduler.requestRebuild(for: dateKeys, completion: completion)
             }
         )
-        controller.install()
-        statusItemController = controller
-        return controller
     }
 
     private func observeHistoryMaintenance() {
@@ -157,7 +184,7 @@ final class CodexBarLifecycle: NSObject, NSApplicationDelegate {
             .sink { [weak self] _ in
                 guard let self else { return }
                 syncSettings.refreshAvailabilityIfNeeded()
-                syncScheduler.requestMaintenance(trigger: viewModel.lastRefreshTrigger)
+                historyWorkScheduler.requestMaintenance(trigger: viewModel.lastRefreshTrigger)
             }
             .store(in: &historyObservers)
 
@@ -167,14 +194,14 @@ final class CodexBarLifecycle: NSObject, NSApplicationDelegate {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] availability in
                 guard let self, availability == syncSettings.syncAvailability else { return }
-                syncScheduler.requestSync(trigger: .settings)
+                historyWorkScheduler.requestSync(trigger: .settings)
             }
             .store(in: &historyObservers)
     }
 
     private func configureAppearance() {
         NSApplication.shared.appearance = appearanceSettings.theme.appearance
-        appearanceTransition = AppearanceTransition { [weak self] in
+        windowAppearanceTransition = WindowAppearanceTransition { [weak self] in
             self?.mainPanelSettings.areAnimationsEnabled ?? false
         }
         appearanceObserver = appearanceSettings.$theme
@@ -187,7 +214,7 @@ final class CodexBarLifecycle: NSObject, NSApplicationDelegate {
                 // 连续选择只应用最终主题及其来源, 即使外观未变也要清除本次保存的过渡起点
                 let origin = appearanceSettings.takeTransitionOrigin()
                 guard NSApplication.shared.appearance?.name != theme.appearance?.name else { return }
-                appearanceTransition?.performChange(from: origin) {
+                windowAppearanceTransition?.performChange(from: origin) {
                     NSApplication.shared.appearance = theme.appearance
                     statusItemController?.applyAppearance(theme.appearance)
                 }
@@ -196,7 +223,7 @@ final class CodexBarLifecycle: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_: Notification) {
         AppLog.app.notice("App 即将退出: reason=userQuit")
-        appearanceTransition?.stop()
+        windowAppearanceTransition?.stop()
         startupTask?.cancel()
         startupTask = nil
         terminationPreparationTask?.cancel()
@@ -204,7 +231,7 @@ final class CodexBarLifecycle: NSObject, NSApplicationDelegate {
         AppProcessDiagnostics.recordCleanExit()
         statusItemController?.uninstall()
         historyObservers.removeAll()
-        syncScheduler.cancel()
+        historyWorkScheduler.cancel()
         autoResetController?.stop()
         keepAliveController.stop()
         taskGlowController?.stop()

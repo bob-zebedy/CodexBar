@@ -101,7 +101,7 @@ actor BridgeRuntime {
     private var deferredTurns: [String: DeferredTurnEvents] = [:]
     private var deferredTurnBytes = 0
     enum ThreadSubscription: Equatable {
-        case reconciling(verified: BridgePermissions?, userThread: Bool, activity: ThreadActivity?)
+        case reconciling(verified: BridgePermissions?, userThread: Bool)
         case verified(BridgePermissions, userThread: Bool = false), unverified, retiring(turn: String)
 
         var isTrackingTask: Bool {
@@ -578,8 +578,8 @@ actor BridgeRuntime {
         guard isEnabled, pump == nil else { return }
         pump = Task { [weak self] in
             while !Task.isCancelled {
-                let interval = await self?.tick() ?? 1.0
-                do { try await Task.sleep(for: .seconds(interval)) } catch { break }
+                let nextPollDelaySeconds = await self?.pollAndReconcile() ?? 1.0
+                do { try await Task.sleep(for: .seconds(nextPollDelaySeconds)) } catch { break }
             }
         }
     }
@@ -606,16 +606,16 @@ actor BridgeRuntime {
         deferredTurns[task]?.retryAt
     }
 
-    func reconcileResumedThread(_ task: String) throws {
-        guard case let .reconciling(permissions, userThread, activity) = subscriptions[task] else { return }
+    func reconcileResumedThread(_ task: String, resumeActivity: ThreadActivity? = nil) throws {
+        guard case let .reconciling(permissions, userThread) = subscriptions[task] else { return }
         if let retry = deferredTurns[task]?.retryAt, retry > .now {
             throw BridgeFailure("bridge_reconnecting")
         }
         do {
-            try refreshDeferredSnapshot(for: task, resumeActivity: activity)
+            try refreshDeferredSnapshot(for: task, resumeActivity: resumeActivity)
         } catch {
             // 订阅已经恢复, 只需重查轮次历史, 等待期间收到的实时事件先留在这个线程的队列里
-            deferredTurns[task, default: DeferredTurnEvents(activity: activity)].postponeSnapshot()
+            deferredTurns[task, default: DeferredTurnEvents(activity: resumeActivity)].postponeSnapshot()
             throw error
         }
         subscriptions[task] = permissions.map { .verified($0, userThread: userThread) } ?? .unverified
@@ -634,7 +634,7 @@ actor BridgeRuntime {
         if queued?.needsSnapshot == true, let completed = queued?.completedTurn, completed.id == turn, completed.status.isTerminal {
             try setStatus(completed.status, taskID: task, turnID: turn)
         } else {
-            // 新轮次开始或原轮次结束时会清掉旧的活动状态, 此时不能再用恢复订阅时的旧值
+            // 实时事件可能清空队列里的 activity, 只有队列不存在时才用 thread/resume 返回的状态
             let latest = if let queued {
                 queued.activity
             } else {
@@ -766,7 +766,7 @@ actor BridgeRuntime {
         try restoreForObservation(task)
     }
 
-    func tick() -> Double {
+    func pollAndReconcile() -> Double {
         guard isEnabled else { return 1 }
         var readEvent = false
         do {

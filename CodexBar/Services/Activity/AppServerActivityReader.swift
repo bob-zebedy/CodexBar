@@ -847,7 +847,7 @@ actor AppServerActivityReader {
             try await activityDataRecorder.record(events: events)
             guard isRunning, generation == current, backfillEpoch == epoch, !Task.isCancelled, backfillScans[reference]?.id == scanID else { return }
             for entry in page.items where entry.item.type == .subAgentActivity && entry.item.kind == "started" {
-                if let child = entry.item.agentThreadId, lifecycleChanges[child]?.kind != .threadDeleted, backfillThreads.count < 10000 {
+                if let child = entry.item.agentThreadID, lifecycleChanges[child]?.kind != .threadDeleted, backfillThreads.count < 10000 {
                     backfillThreads[child] = backfillThreads[child] ?? Date()
                 }
             }
@@ -891,8 +891,8 @@ actor AppServerActivityReader {
 
     private func consumeDeferred(for id: String) {
         guard reducer.threads[id] != nil else { return }
-        let pending = deferredNotifications.filter { ($0.params.threadId ?? $0.params.thread?.id) == id }
-        deferredNotifications.removeAll { ($0.params.threadId ?? $0.params.thread?.id) == id }
+        let pending = deferredNotifications.filter { ($0.params.threadID ?? $0.params.thread?.id) == id }
+        deferredNotifications.removeAll { ($0.params.threadID ?? $0.params.thread?.id) == id }
         for notification in pending {
             consume(notification)
         }
@@ -947,7 +947,7 @@ actor AppServerActivityReader {
             invalidateThread(threadID, method: method)
             return
         }
-        let id = notification.params.threadId ?? notification.params.thread?.id
+        let id = notification.params.threadID ?? notification.params.thread?.id
         if let thread = notification.params.thread, ignoreIfNeeded(thread) {
             return
         }
@@ -1026,7 +1026,7 @@ actor AppServerActivityReader {
         case .threadStatusChanged: notification.params.status?.type == .active
         case .turnStarted, .turnFinished: notification.params.turn?.id.isEmpty == false
         case .itemStarted, .itemFinished, .usageUpdated, .replyProgress, .reasoningProgress, .reasoningSummaryProgress, .commandProgress:
-            notification.params.turnId?.isEmpty == false
+            notification.params.turnID?.isEmpty == false
         default: false
         }
         guard hasActivity else { return }
@@ -1042,7 +1042,7 @@ actor AppServerActivityReader {
         guard let source = thread.threadSource, Self.ignoredThreadSources.contains(source) else { return ignoredThreads.contains(thread.id) }
         ignoredThreads.insert(thread.id)
         invalidThreads.remove(thread.id)
-        deferredNotifications.removeAll { ($0.params.threadId ?? $0.params.thread?.id) == thread.id }
+        deferredNotifications.removeAll { ($0.params.threadID ?? $0.params.thread?.id) == thread.id }
         return true
     }
 
@@ -1050,11 +1050,11 @@ actor AppServerActivityReader {
         stateChanged = true
         recordStateChange(notification)
         let events = reducer.consume(notification, now: Date())
-        if let id = notification.params.threadId ?? notification.params.thread?.id, lifecycleChanges[id]?.kind == .threadDeleted {
+        if let id = notification.params.threadID ?? notification.params.thread?.id, lifecycleChanges[id]?.kind == .threadDeleted {
             applyLifecycleChange(id)
         }
         pendingPublication += events
-        if let id = notification.params.threadId ?? notification.params.thread?.id, invalidThreads.contains(id) {
+        if let id = notification.params.threadID ?? notification.params.thread?.id, invalidThreads.contains(id) {
             reducer.invalidateThread(id)
         }
         let samples = reducer.takeTokenUsageSamples()
@@ -1062,7 +1062,7 @@ actor AppServerActivityReader {
     }
 
     private func recordStateChange(_ notification: ActivityInput) {
-        guard let id = notification.params.threadId ?? notification.params.thread?.id else { return }
+        guard let id = notification.params.threadID ?? notification.params.thread?.id else { return }
         let previousRevision = revisions[id, default: 0]
         switch notification.kind {
         case .threadDiscovered, .threadStatusChanged, .turnStarted, .turnFinished,
@@ -1250,7 +1250,7 @@ actor AppServerActivityReader {
         do {
             for event in events {
                 guard !isHistoryRecordingPaused else { return }
-                let bytes = try AppServerEventRecord(activityData: event).jsonLineData().count
+                let bytes = try HistoryEventRecord(activityData: event).jsonLineData().count
                 pendingEvents.append((event, bytes))
                 pendingStorageBytes += bytes
                 enforceStorageLimit()

@@ -13,7 +13,7 @@ struct ActivitySchedulingTests {
             release.signal()
         }
         let timestamp = Date().timeIntervalSince1970
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             try Self.bootstrap(peer, timestamp: timestamp)
             let loaded = try peer.readMessage()
             try peer.reply(to: loaded, result: ["data": ["thread"]])
@@ -48,7 +48,7 @@ struct ActivitySchedulingTests {
         }
         #expect(ready)
         #expect(await reader.drainForRecovery(generation: UUID()).status == .partial)
-        #expect(lifecycle.graph.tasks[.init(thread: "thread", turn: "turn")]?.state == .waitingApproval)
+        #expect(lifecycle.graph.tasks[.init(thread: "thread", turn: "turn")]?.state == .waitingForApproval)
         await reader.stop()
         release.signal()
         try server.finish()
@@ -60,7 +60,7 @@ struct ActivitySchedulingTests {
         let release = DispatchSemaphore(value: 0)
         defer { release.signal() }
         let timestamp = Date().addingTimeInterval(-60).timeIntervalSince1970
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             try Self.bootstrap(peer, timestamp: timestamp)
             for total in [100, 120, 150] {
                 let tokenUsage = ["inputTokens": total, "cachedInputTokens": 0, "outputTokens": 0, "reasoningOutputTokens": 0, "totalTokens": total]
@@ -92,7 +92,7 @@ struct ActivitySchedulingTests {
         #expect(receivedFollowup)
         #expect(!failed)
         await reader.stop()
-        #expect(try await store.loadSnapshot().aggregates.first?.tokenUsage.totalTokens == 50)
+        #expect(try await store.refreshSnapshot().aggregates.first?.tokenUsage.totalTokens == 50)
         release.signal()
         try server.finish()
     }
@@ -104,7 +104,7 @@ struct ActivitySchedulingTests {
         let state = Mutex(ParentScheduleScenario())
         let initial = ContinuousClock.now
         let clock = Mutex(initial)
-        let server = try SharedServerFixture { try Self.serveParentSchedule($0, parentLoaded: parentLoaded, state: state) }
+        let server = try AppServerWebSocketFixture { try Self.serveParentSchedule($0, parentLoaded: parentLoaded, state: state) }
         defer { server.close() }
         var ready = false
         let reader = AppServerActivityReader(
@@ -161,7 +161,7 @@ struct ActivitySchedulingTests {
         defer { release.signal() }
         let discoveries = Mutex(0)
         let timestamp = Date().addingTimeInterval(-60).timeIntervalSince1970
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             try Self.serveMissingRollout(peer, timestamp: timestamp, release: release) {
                 discoveries.withLock { $0 += 1 }
             }
@@ -212,7 +212,7 @@ struct ActivitySchedulingTests {
         let blocker = try directory.write("block maintenance directory", to: "event.db")
         let release = DispatchSemaphore(value: 0)
         defer { release.signal() }
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             try Self.bootstrap(peer, timestamp: Date().addingTimeInterval(-60).timeIntervalSince1970)
             try peer.send(["method": "item/started", "params": ["threadId": "thread", "turnId": "turn", "item": ["id": "tool", "type": "commandExecution"]]])
             _ = release.wait(timeout: .now() + 5)
@@ -274,7 +274,7 @@ struct ActivitySchedulingTests {
     }
 
     private nonisolated static func serveParentSchedule(
-        _ peer: SharedServerFixture.Peer, parentLoaded: Bool, state: borrowing Mutex<ParentScheduleScenario>
+        _ peer: AppServerWebSocketFixture.Peer, parentLoaded: Bool, state: borrowing Mutex<ParentScheduleScenario>
     ) throws {
         while let request = try? peer.readMessage() {
             let method = request["method"] as? String ?? ""
@@ -318,7 +318,7 @@ struct ActivitySchedulingTests {
     }
 
     private nonisolated static func serveMissingRollout(
-        _ peer: SharedServerFixture.Peer,
+        _ peer: AppServerWebSocketFixture.Peer,
         timestamp: Double,
         release: DispatchSemaphore,
         onDiscovery: @Sendable () -> Void
@@ -381,7 +381,7 @@ struct ActivitySchedulingTests {
         ["id": "thread", "source": "cli", "createdAt": timestamp, "cwd": "/tmp", "status": ["type": status, "activeFlags": []]]
     }
 
-    private nonisolated static func bootstrap(_ peer: SharedServerFixture.Peer, timestamp: Double) throws {
+    private nonisolated static func bootstrap(_ peer: AppServerWebSocketFixture.Peer, timestamp: Double) throws {
         try peer.completeInitialization()
         let loaded = try peer.readMessage()
         try peer.reply(to: loaded, result: ["data": ["thread"]])
@@ -404,7 +404,7 @@ extension ActivitySchedulingTests {
         let release = DispatchSemaphore(value: 0)
         defer { release.signal() }
         let timestamp = Date().addingTimeInterval(-60).timeIntervalSince1970
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             try Self.bootstrap(peer, timestamp: timestamp)
             let loaded = try peer.readMessage()
             try peer.reply(to: loaded, result: ["data": ["thread"]])
@@ -447,7 +447,7 @@ extension ActivitySchedulingTests {
         let release = DispatchSemaphore(value: 0)
         defer { release.signal() }
         let timestamp = Date().addingTimeInterval(-60).timeIntervalSince1970
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             try Self.bootstrap(peer, timestamp: timestamp)
             let loaded = try peer.readMessage()
             try peer.reply(to: loaded, result: ["data": ["thread"]])
@@ -497,7 +497,7 @@ extension ActivitySchedulingTests {
         let directory = try TestDirectory()
         defer { try? directory.remove() }
         let timestamp = Date().addingTimeInterval(-60).timeIntervalSince1970
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             try Self.bootstrap(peer, timestamp: timestamp)
             var total = 100
             while let request = try? peer.readMessage() {
@@ -553,7 +553,7 @@ extension ActivitySchedulingTests {
         let release = DispatchSemaphore(value: 0)
         defer { release.signal() }
         let timestamp = Date().addingTimeInterval(-60).timeIntervalSince1970
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             try Self.bootstrap(peer, timestamp: timestamp)
             for cycle in 0 ..< 2 {
                 let loaded = try peer.readMessage()
@@ -625,7 +625,7 @@ extension ActivitySchedulingTests {
         let blocker = try directory.write("block maintenance directory", to: "event.db")
         let release = DispatchSemaphore(value: 0)
         defer { release.signal() }
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             try Self.bootstrap(peer, timestamp: Date().addingTimeInterval(-60).timeIntervalSince1970)
             try peer.send(["method": "item/started", "params": ["threadId": "thread", "turnId": "turn", "item": ["id": "tool", "type": "commandExecution"]]])
             _ = release.wait(timeout: .now() + 5)

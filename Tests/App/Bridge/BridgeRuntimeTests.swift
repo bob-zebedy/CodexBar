@@ -398,7 +398,7 @@ struct BridgeRuntimeTests {
             await runtime.disconnect(route)
             let previousReads = upstream.turnPageReads
             let recovered = try await waitForCondition(timeout: .seconds(5), pollInterval: .milliseconds(25)) {
-                _ = await runtime.tick()
+                _ = await runtime.pollAndReconcile()
                 return upstream.turnPageReads > previousReads
             }
             try #require(recovered)
@@ -564,7 +564,7 @@ struct BridgeRuntimeTests {
         }
         let snapshot = try await runtime.execute(.wait, args: ["taskId": task], configurationID: configurationID)
         #expect(snapshot["status"] == (afterCompletion ? "completed" : "running"))
-        #expect(await runtime.tick() == (afterCompletion ? 0.25 : 0.05))
+        #expect(await runtime.pollAndReconcile() == (afterCompletion ? 0.25 : 0.05))
         #expect(snapshot["pendingRequests"].elements.count == (afterCompletion ? 2 : 1))
         let question = try #require(snapshot["pendingRequests"].elements.first { $0["summary"].text?.hasPrefix("Pick one") == true })
         let args: BridgeJSON = ["taskId": task, "requestId": question["requestId"]]

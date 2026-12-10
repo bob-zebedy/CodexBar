@@ -189,7 +189,6 @@ actor CodexStatusService {
                 throw AutoResetServiceError.accountChanged
             }
 
-            connection.accountResponse = accountResponse
             // 每次重发前重查, 排队和认证刷新都可能跨过截止时间
             try AppServerRequestBudget.checkCurrent()
             guard Date() < AutoResetSchedule.cutoff(for: expirationDate) else {
@@ -213,9 +212,9 @@ actor CodexStatusService {
         trace: inout CodexFetchTrace
     ) -> CodexFetchOutcome {
         let connection: AppServerConnection
-        let reused: Bool
+        let initialAccountResponse: AccountReadResponse?
         do {
-            (connection, reused) = try ensureConnection()
+            (connection, initialAccountResponse) = try ensureConnection()
         } catch AppServerError.authenticationRequired {
             trace.failureStage = .account
             return .authenticationRequired
@@ -227,17 +226,17 @@ actor CodexStatusService {
             return .initializationFailed
         }
 
+        let reused = initialAccountResponse == nil
         trace.connection = reused ? .reused : .new
         do {
             let snapshot = try fetchData(
                 using: connection,
-                refreshAccountInfo: reused,
+                initialAccountResponse: initialAccountResponse,
                 trace: &trace
             )
             return .data(snapshot)
         } catch AppServerError.notLoggedIn {
             supplementalDataCache = SupplementalDataCache()
-            connection.accountResponse = AccountReadResponse(account: nil)
             return .notLoggedIn
         } catch AppServerError.authenticationRequired {
             return .authenticationRequired
@@ -290,7 +289,7 @@ actor CodexStatusService {
                 throw error
             }
             try AppServerRequestBudget.checkCurrent()
-            try Self.refreshAccount(using: connection)
+            _ = try Self.refreshAccount(using: connection)
 
             do {
                 return try operation(connection)
@@ -303,14 +302,15 @@ actor CodexStatusService {
         }
     }
 
-    private func ensureConnection() throws -> (connection: AppServerConnection, reused: Bool) {
+    /// initialAccountResponse 为 nil 表示复用了连接, 响应中的 account 为 nil 表示当前未登录
+    private func ensureConnection() throws -> (connection: AppServerConnection, initialAccountResponse: AccountReadResponse?) {
         if let connection, connection.session.isOpen {
-            return (connection, true)
+            return (connection, nil)
         }
         teardownConnection()
-        let connection = try Self.openConnection(socketURL: socketURL, logStorage: logStorage)
+        let (connection, initialAccountResponse) = try Self.openConnection(socketURL: socketURL, logStorage: logStorage)
         self.connection = connection
-        return (connection, false)
+        return (connection, initialAccountResponse)
     }
 
     private func teardownConnection() {
@@ -328,7 +328,6 @@ actor CodexStatusService {
             throw AppServerError.notLoggedIn
         }
 
-        connection.accountResponse = accountResponse
         if supplementalDataCache.useAccount(account) {
             AppLog.app.notice("额度缓存已丢弃: reason=accountChanged")
         }
@@ -344,12 +343,13 @@ actor CodexStatusService {
         )
     }
 
-    /// 额度和用量分别读取, 两次读取共用一次认证刷新机会, 传输故障交给外层重连
+    /// 同一次连接尝试的账户、额度和用量共用一次认证刷新机会, 传输故障交给外层重连
     private func fetchData(
         using connection: AppServerConnection,
-        refreshAccountInfo: Bool,
+        initialAccountResponse: AccountReadResponse?,
         trace: inout CodexFetchTrace
     ) throws -> CodexQuotaSnapshot {
+        var currentAccountResponse = initialAccountResponse
         var didRefresh = false
 
         func readWithAuthRefresh<Value>(_ read: () throws -> Value) throws -> Value {
@@ -358,19 +358,19 @@ actor CodexStatusService {
             } catch let error as AppServerError where error.isAuthenticationRequired {
                 guard !didRefresh else { throw AppServerError.authenticationRequired }
                 didRefresh = true
-                try Self.refreshAccount(using: connection)
+                currentAccountResponse = try Self.refreshAccount(using: connection)
                 return try read()
             }
         }
 
         func readSupplemental<Value: Decodable>(
             _ request: AppServerRequest<Value>,
+            expectedAccount: CodexAccount,
             cache: inout Value?
         ) throws -> CachedSupplementalRead<Value> {
-            let account = connection.accountResponse.account
             // 缓存回退只包住接口读取, 认证刷新失败必须继续上抛
-            return try readWithAuthRefresh {
-                guard connection.accountResponse.account == account else { throw SupplementalReadError.accountChanged }
+            try readWithAuthRefresh {
+                guard currentAccountResponse?.account == expectedAccount else { throw SupplementalReadError.accountChanged }
                 do {
                     let value = try Self.read(request, using: connection)
                     cache = value
@@ -390,29 +390,29 @@ actor CodexStatusService {
 
         // 新建连接时已读过账户信息, 复用连接才需要再读一次
         trace.failureStage = .account
-        if refreshAccountInfo {
+        if initialAccountResponse == nil {
             let response = try readWithAuthRefresh {
                 try Self.read(AccountRequests.account(refreshToken: false), using: connection)
             }
             guard response.account != nil else { throw AppServerError.notLoggedIn }
-            connection.accountResponse = response
+            currentAccountResponse = response
             trace.account = didRefresh ? .refreshed : .ok
         } else {
             trace.account = .skipped
         }
 
         func readSnapshot() throws -> CodexQuotaSnapshot {
-            let accountResponse = connection.accountResponse
-            guard let account = accountResponse.account else { throw AppServerError.notLoggedIn }
+            guard let accountResponse = currentAccountResponse,
+                  let account = accountResponse.account else { throw AppServerError.notLoggedIn }
             trace.failureStage = .snapshot
             if supplementalDataCache.useAccount(account) {
                 AppLog.app.notice("额度缓存已丢弃: reason=accountChanged")
             }
 
-            let rateLimitsRead = try readSupplemental(AccountRequests.rateLimits, cache: &supplementalDataCache.rateLimits)
+            let rateLimitsRead = try readSupplemental(AccountRequests.rateLimits, expectedAccount: account, cache: &supplementalDataCache.rateLimits)
             trace.rateLimits = rateLimitsRead.step
 
-            let usageRead = try readSupplemental(AccountRequests.usage, cache: &supplementalDataCache.usage)
+            let usageRead = try readSupplemental(AccountRequests.usage, expectedAccount: account, cache: &supplementalDataCache.usage)
             trace.usage = usageRead.step
 
             trace.resetCredits = Self.resetCreditsStepResult(
@@ -485,7 +485,7 @@ actor CodexStatusService {
         }
     }
 
-    private static func refreshAccount(using connection: AppServerConnection) throws {
+    private static func refreshAccount(using connection: AppServerConnection) throws -> AccountReadResponse {
         let response: AccountReadResponse
         do {
             response = try connection.session.perform(AccountRequests.account(refreshToken: true))
@@ -501,14 +501,15 @@ actor CodexStatusService {
             throw AppServerError.serverConnectionClosed
         }
 
-        connection.accountResponse = response
-        if response.account == nil {
-            throw AppServerError.notLoggedIn
-        }
+        guard response.account != nil else { throw AppServerError.notLoggedIn }
+        return response
     }
 
     /// 握手和账户读取成功即可保留连接, 账户为空时继续监听登录变化
-    private static func openConnection(socketURL: URL, logStorage: AppServerLogStore?) throws -> AppServerConnection {
+    private static func openConnection(
+        socketURL: URL,
+        logStorage: AppServerLogStore?
+    ) throws -> (connection: AppServerConnection, initialAccountResponse: AccountReadResponse) {
         let session: AccountSession
         do {
             session = try AccountSession(socketURL: socketURL, logStorage: logStorage)
@@ -524,11 +525,7 @@ actor CodexStatusService {
                 version: initialized.version
             )
 
-            return AppServerConnection(
-                session: session,
-                accountResponse: initialized.account,
-                connectionInfo: connectionInfo
-            )
+            return (AppServerConnection(session: session, connectionInfo: connectionInfo), initialized.account)
         } catch let error as AppServerError where error.isAuthenticationRequired {
             throw AppServerError.authenticationRequired
         } catch let AppServerError.unsupportedVersion(minimum) {
@@ -546,18 +543,7 @@ actor CodexStatusService {
     }
 }
 
-private final nonisolated class AppServerConnection {
+private nonisolated struct AppServerConnection {
     let session: AccountSession
     let connectionInfo: CodexServerConnectionInfo
-    var accountResponse: AccountReadResponse
-
-    init(
-        session: AccountSession,
-        accountResponse: AccountReadResponse,
-        connectionInfo: CodexServerConnectionInfo
-    ) {
-        self.session = session
-        self.accountResponse = accountResponse
-        self.connectionInfo = connectionInfo
-    }
 }

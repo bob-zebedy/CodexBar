@@ -11,11 +11,11 @@ struct HistoryDatabaseIndexTests {
         let database = try HistoryDatabase(directoryURL: directory.url)
         let now = TestFixtures.now
         let date = HistoryStorage.dateKey(for: now)
-        let activity = AppServerEventRecord(activityData: ActivityDataRecord(
+        let activity = HistoryEventRecord(activityData: ActivityDataRecord(
             timestamp: now, name: "toolStarted", origin: .main, cwd: nil, toolName: "read",
             model: nil, effort: nil, threadID: "thread", turnID: "turn", agentThreadID: nil, id: "event"
         ))
-        let usage = AppServerEventRecord(tokenUsage: TestFixtures.tokenUsageObservation(at: now, tokenUsage: .zero), recordedAt: now)
+        let usage = HistoryEventRecord(tokenUsage: TestFixtures.tokenUsageObservation(at: now, tokenUsage: .zero), recordedAt: now)
         try database.append(activity)
         try database.append(usage)
         let activityAggregate = try database.aggregateActivityData(date: date, now: now)

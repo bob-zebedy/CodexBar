@@ -50,7 +50,7 @@ final nonisolated class HistoryDatabase {
     struct Entry {
         /// 数据库分配的写入序号, 用于增量读取, 不表示业务事件发生顺序
         let position: Int64
-        let record: AppServerEventRecord
+        let record: HistoryEventRecord
     }
 
     init(directoryURL: URL) throws {
@@ -170,12 +170,12 @@ final nonisolated class HistoryDatabase {
     // MARK: - 原始事件与累计用量
 
     @discardableResult
-    func append(_ record: AppServerEventRecord) throws -> Bool {
+    func append(_ record: HistoryEventRecord) throws -> Bool {
         try transaction { try insert(record) }
     }
 
     @discardableResult
-    private func insert(_ record: AppServerEventRecord) throws -> Bool {
+    private func insert(_ record: HistoryEventRecord) throws -> Bool {
         let date = HistoryStorage.dateKey(for: record.activityData?.timestamp ?? record.tokenUsage?.aggregationDate ?? record.recordedAt)
         let data = try StorageJSON.stableEncoder.encode(record)
         guard data.count <= 1024 * 1024 else { throw StorageCompatibilityError.incompleteSource }
@@ -198,7 +198,7 @@ final nonisolated class HistoryDatabase {
             WHERE kind = 'tokenUsage' AND CASE WHEN json_valid(CAST(payload AS TEXT)) THEN json_extract(CAST(payload AS TEXT), '$.tokenUsage.threadID') END = ?
             ORDER BY position DESC LIMIT 1
             """, [.text(sample.threadID)]) {
-                latest = try AppServerEventRecord.decode(from: Self.data($0, at: 0)).tokenUsage
+                latest = try HistoryEventRecord.decode(from: Self.data($0, at: 0)).tokenUsage
             }
             guard latest?.current.total != sample.current.total || latest?.turnID != sample.turnID else { return }
             // 不可比较的累计值只建立新基线, 不将上下文估算或回退当成消耗
@@ -211,7 +211,7 @@ final nonisolated class HistoryDatabase {
                 id: sample.id, observedAt: sample.observedAt, threadID: sample.threadID, turnID: sample.turnID,
                 turnStartedAt: sample.turnStartedAt, previous: previous, current: sample.current
             )
-            try insert(AppServerEventRecord(tokenUsage: observation, recordedAt: sample.observedAt))
+            try insert(HistoryEventRecord(tokenUsage: observation, recordedAt: sample.observedAt))
         }
     }
 
@@ -231,7 +231,7 @@ final nonisolated class HistoryDatabase {
         WHERE kind = 'tokenUsage' AND CASE WHEN json_valid(CAST(payload AS TEXT)) THEN json_extract(CAST(payload AS TEXT), '$.tokenUsage.threadID') END = ? AND position > ?
         ORDER BY position
         """, [.text(previous.threadID), .integer(previous.position)]) { row in
-            guard let observation = try AppServerEventRecord.decode(from: Self.data(row, at: 1)).tokenUsage,
+            guard let observation = try HistoryEventRecord.decode(from: Self.data(row, at: 1)).tokenUsage,
                   let turn = observation.turnID, let delta = observation.delta,
                   let total = (snapshot.turns[turn] ?? .zero).adding(delta), total.isValid else {
                 throw StorageCompatibilityError.incompleteSource
@@ -249,7 +249,7 @@ final nonisolated class HistoryDatabase {
     func appendActivityData(_ events: [ActivityDataRecord]) throws {
         try transaction {
             for event in events where event.id != nil {
-                try insert(AppServerEventRecord(activityData: event))
+                try insert(HistoryEventRecord(activityData: event))
             }
         }
     }
@@ -260,7 +260,7 @@ final nonisolated class HistoryDatabase {
         return result
     }
 
-    func entries(after position: Int64 = 0, date: String? = nil, kind: AppServerEventRecord.Kind? = nil, consume: (Entry) throws -> Void) throws {
+    func entries(after position: Int64 = 0, date: String? = nil, kind: HistoryEventRecord.Kind? = nil, consume: (Entry) throws -> Void) throws {
         let sql = "SELECT position, payload, kind FROM events WHERE position > ?" + (date == nil ? "" : " AND date = ?")
             + (kind == nil ? "" : " AND kind = ?") + " ORDER BY position"
         var values: [Value] = [.integer(position)]
@@ -271,7 +271,7 @@ final nonisolated class HistoryDatabase {
             values.append(.text(kind.rawValue))
         }
         try query(sql, values) { row in
-            let record = try AppServerEventRecord.decode(from: Self.data(row, at: 1))
+            let record = try HistoryEventRecord.decode(from: Self.data(row, at: 1))
             guard record.kind.rawValue == Self.text(row, at: 2) else { throw StorageCompatibilityError.incompleteSource }
             try consume(Entry(position: sqlite3_column_int64(row, 0), record: record))
         }

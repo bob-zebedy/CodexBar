@@ -6,7 +6,7 @@ import Testing
 struct CodexStatusServiceTests {
     @Test(arguments: ["business", "unsupported", "invalidPayload"], [false, true])
     func supplementalFailurePreservesCacheAndUnsupportedMethodPolicy(failure: String, hasCache: Bool) async throws {
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             try peer.completeInitialization()
             let rounds = hasCache ? 2 : 1
             for round in 0 ..< rounds {
@@ -61,7 +61,7 @@ struct CodexStatusServiceTests {
 
     @Test(arguments: ["account/rateLimits/read", "account/usage/read"], ["none", "account/rateLimits/read", "account/usage/read"])
     func accountChangeDuringAuthRefreshDiscardsOldData(authMethod: String, failedRead: String) async throws {
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             func respond(_ method: String, _ result: [String: Any]) throws {
                 let request = try peer.readMessage()
                 try #require(request["method"] as? String == method)
@@ -123,7 +123,7 @@ struct CodexStatusServiceTests {
 
     @Test(arguments: ["account/rateLimits/read", "account/usage/read"])
     func accountChangeDoesNotRenewAuthenticationBudget(authMethod: String) async throws {
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             try peer.reply(to: peer.readMessage(), result: ["userAgent": "codex/0.162.0"])
             _ = try peer.readMessage()
             try peer.reply(to: peer.readMessage(), result: ["account": ["type": "chatgpt", "email": "a@example.test", "planType": "pro"]])
@@ -156,7 +156,7 @@ struct CodexStatusServiceTests {
 
     @Test(arguments: [false, true])
     func quotaReadsShareOneAuthenticationRefreshBudget(repeatsOnSameMethod: Bool) async throws {
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             try peer.completeInitialization()
             let account = try peer.readMessage()
             try peer.reply(to: account, result: ["account": ["type": "apiKey"]])
@@ -197,7 +197,7 @@ struct CodexStatusServiceTests {
         ("invalidPayload", false), ("connectionClosed", false)
     ])
     func authenticationRefreshFailurePreservesOutcomeAndRejectsCache(failure: String, hasCache: Bool) async throws {
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             try peer.completeInitialization()
             let rounds = hasCache ? 2 : 1
             for round in 0 ..< rounds {
@@ -255,7 +255,7 @@ struct CodexStatusServiceTests {
 
     @Test(arguments: ["authentication", "invalidPayload", "unsupportedVersion"], [false, true])
     func connectionFailurePreservesFetchStageAndOperationError(failure: String, readsConfiguration: Bool) async throws {
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             let initialize = try peer.readMessage()
             try peer.reply(to: initialize, result: ["userAgent": failure == "unsupportedVersion" ? "codex/0.161.0" : "codex/0.162.0"])
             guard failure != "unsupportedVersion" else { return }
@@ -298,7 +298,7 @@ struct CodexStatusServiceTests {
     }
 
     @Test func autoResetAuthenticationRetryKeepsCreditIdentityAndFreshAccountCheck() async throws {
-        let server = try SharedServerFixture { peer in
+        let server = try AppServerWebSocketFixture { peer in
             try peer.completeInitialization()
             for refreshToken in [false, false] {
                 let account = try peer.readMessage()

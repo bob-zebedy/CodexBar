@@ -4,7 +4,7 @@ import Foundation
 import Testing
 
 /// 只绑定临时 Unix socket, 不访问用户的 Codex 服务或配置
-final nonisolated class SharedServerFixture: @unchecked Sendable {
+final nonisolated class AppServerWebSocketFixture: @unchecked Sendable {
     let url = URL(fileURLWithPath: "/tmp/\(UUID().uuidString).sock")
     private let descriptor: Int32
     private let completed = DispatchSemaphore(value: 0)

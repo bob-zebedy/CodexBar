@@ -42,7 +42,7 @@ final class FallbackPanelController {
     func orderOut() {
         cancelPendingResize()
         panel?.orderOut(nil)
-        AppearanceTransition.dismissSnapshots(in: panel)
+        WindowAppearanceTransition.dismissSnapshots(in: panel)
     }
 
     func resizeIfVisible(contentHeight: CGFloat) {

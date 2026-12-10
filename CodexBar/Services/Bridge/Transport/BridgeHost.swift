@@ -35,12 +35,12 @@ actor BridgeHost {
     }
 
     private var stopping = false
-    private var listeners: [UUID: AsyncStream<Bool>.Continuation] = [:]
+    private var listeningStateObservers: [UUID: AsyncStream<Bool>.Continuation] = [:]
     private var restoration: Task<Void, Error>?
-    private var listener: BridgeSocketListener? {
+    private var socketListener: BridgeSocketListener? {
         didSet {
-            for continuation in listeners.values {
-                continuation.yield(listener != nil)
+            for continuation in listeningStateObservers.values {
+                continuation.yield(socketListener != nil)
             }
         }
     }
@@ -56,17 +56,17 @@ actor BridgeHost {
         self.runtime = runtime
     }
 
-    func listeningUpdates() -> AsyncStream<Bool> {
+    func listeningStateUpdates() -> AsyncStream<Bool> {
         let id = UUID()
         let (stream, continuation) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        listeners[id] = continuation
-        continuation.yield(listener != nil)
-        continuation.onTermination = { [weak self] _ in Task { await self?.removeListener(id) } }
+        listeningStateObservers[id] = continuation
+        continuation.yield(socketListener != nil)
+        continuation.onTermination = { [weak self] _ in Task { await self?.removeListeningStateObserver(id) } }
         return stream
     }
 
-    private func removeListener(_ id: UUID) {
-        listeners[id] = nil
+    private func removeListeningStateObserver(_ id: UUID) {
+        listeningStateObservers[id] = nil
     }
 
     func restoreAtLaunch() async {
@@ -131,7 +131,7 @@ actor BridgeHost {
     }
 
     private func stopListening() -> [Session] {
-        listener = nil
+        socketListener = nil
         let active = Array(sessions.values)
         sessions.removeAll()
         return active
@@ -159,9 +159,9 @@ actor BridgeHost {
     private func start() async throws {
         try Task.checkCancellation()
         guard !stopping else { throw CancellationError() }
-        guard runtime.isEnabled, listener == nil else { return }
+        guard runtime.isEnabled, socketListener == nil else { return }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        listener = try BridgeSocketListener(in: directory, queue: queue) { [weak self] descriptor in
+        socketListener = try BridgeSocketListener(in: directory, queue: queue) { [weak self] descriptor in
             guard let self else {
                 Darwin.close(descriptor)
                 return
@@ -173,7 +173,7 @@ actor BridgeHost {
     }
 
     private func add(_ descriptor: Int32) {
-        guard listener != nil, sessions.count < 32 else {
+        guard socketListener != nil, sessions.count < 32 else {
             Darwin.close(descriptor)
             return
         }

@@ -167,7 +167,7 @@ extension TestPreferences {
 
     func makeBridgeRuntime(in directory: URL, connect: @escaping BridgeRuntime.Connector) throws -> BridgeRuntime {
         guard let defaults = UserDefaults(suiteName: suite) else { throw CocoaError(.fileReadUnknown) }
-        let registry = BridgeInteractiveThreads(directory: directory.appendingPathComponent("InteractiveThreads"))
+        let registry = BridgeInteractiveThreadRegistry(directory: directory.appendingPathComponent("InteractiveThreads"))
         return BridgeRuntime(directory: directory, defaults: defaults, privacy: BridgeLogPrivacy(interactive: registry), connect: connect)
     }
 }

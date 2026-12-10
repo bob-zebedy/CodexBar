@@ -27,7 +27,7 @@ struct BridgeTransportTests {
         let host = BridgeHost(runtime: runtime)
         let path = directory.url.appendingPathComponent("mcp.sock")
         try Data().write(to: path)
-        var states = await host.listeningUpdates().makeAsyncIterator()
+        var states = await host.listeningStateUpdates().makeAsyncIterator()
         let failure = await #expect(throws: BridgeFailure.self) { try await host.restore() }
         #expect(failure?.code == "unsafe_socket_path" && runtime.isEnabled)
         #expect(await states.next() == false)

@@ -5,10 +5,10 @@ struct ActivityCardPresentationStateTests {
     @Test(arguments: [CodexLoadState.notInstalled, .initializationFailed, .notLoggedIn, .loaded], [false, true])
     func unavailableTaskSectionReflectsInstallationState(loadState: CodexLoadState, hasTasks: Bool) {
         #expect(CodexStatusMenuView.showsActivitySection(
-            loadState: loadState, hasTaskCenterContent: hasTasks, isSourceHealthy: false
+            loadState: loadState, hasActivityCenterContent: hasTasks, isSourceHealthy: false
         ) == (loadState != .notInstalled))
         #expect(CodexStatusMenuView.showsActivitySection(
-            loadState: loadState, hasTaskCenterContent: hasTasks, isSourceHealthy: true
+            loadState: loadState, hasActivityCenterContent: hasTasks, isSourceHealthy: true
         ) == hasTasks)
     }
 

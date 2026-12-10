@@ -3,7 +3,7 @@ import Foundation
 
 // MARK: - CloudKit 记录编解码
 
-nonisolated enum ActivityDataRecordCodec {
+nonisolated enum ActivityDataSyncRecordCodec {
     static let schemaVersion = 1
     static let metadataSchemaVersion = 1
 
