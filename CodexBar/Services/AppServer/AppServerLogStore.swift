@@ -255,10 +255,12 @@ final nonisolated class AppServerLogStore: @unchecked Sendable {
 
     private func append(_ entry: AppServerLogEntry, bodyRetention: BodyRetention) {
         let entry = entry.bounded(to: limits.bodyLimit(for: bodyRetention))
-        enqueue(cost: (entry.request?.utf8.count ?? 0) + (entry.detail?.utf8.count ?? 0)
-            + (entry.method?.utf8.count ?? 0) + (entry.connection?.utf8.count ?? 0) + 1024) { storage in
-                try storage.transaction { try storage.save(entry, inserting: true) }
-            }
+        enqueue(
+            cost: (entry.request?.utf8.count ?? 0) + (entry.detail?.utf8.count ?? 0)
+                + (entry.method?.utf8.count ?? 0) + (entry.connection?.utf8.count ?? 0) + 1024
+        ) { storage in
+            try storage.transaction { try storage.save(entry, inserting: true) }
+        }
     }
 
     private func complete(_ id: UUID, status: AppServerLogEntry.Status, detail: String, bodyRetention: BodyRetention) {

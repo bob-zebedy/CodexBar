@@ -8,10 +8,12 @@ struct ActivityStatusTextTests {
     @Test(arguments: [90.0, 260.0], [true, false])
     func removingSupplementAnimatesBeforeItDisappears(width: CGFloat, animations: Bool) throws {
         let state = Status()
-        let host = NSHostingView(rootView: Label(state: state)
-            .frame(width: width, height: 64, alignment: .topLeading)
-            .background(.black)
-            .environment(\.contentAnimationsEnabled, animations))
+        let host = NSHostingView(
+            rootView: Label(state: state)
+                .frame(width: width, height: 64, alignment: .topLeading)
+                .background(.black)
+                .environment(\.contentAnimationsEnabled, animations)
+        )
         host.frame = CGRect(x: 0, y: 0, width: width, height: 64)
         func textBrightness(after interval: TimeInterval) throws -> CGFloat {
             host._renderForTest(interval: interval)

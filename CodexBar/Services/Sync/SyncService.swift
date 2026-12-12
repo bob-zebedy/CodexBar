@@ -143,7 +143,7 @@ actor SyncService {
         var state: ActivityDataSyncState
         do { state = try activityDataStore.load().state } catch {
             return (
-                SyncSnapshot(activityData: [], currentDeviceID: nil, isActivityDataComplete: false),
+                SyncSnapshot(activityDataByID: [:], currentDeviceID: nil, isActivityDataComplete: false),
                 .failed(SyncFailureReason.classify(error).message)
             )
         }
@@ -340,7 +340,7 @@ actor SyncService {
 
     private func snapshot(tokenUsage: TokenUsageHistorySnapshot) async -> SyncSnapshot {
         let store = activityDataStore
-        let cache: ActivityDataSyncCache?
+        var cache: ActivityDataSyncCache?
         let accountScopedDeviceID: String?
         do {
             let loaded = try store.load()
@@ -351,8 +351,9 @@ actor SyncService {
             cache = try? store.load()
             accountScopedDeviceID = nil
         }
+        cache?.prune()
         var result = SyncSnapshot(
-            activityData: cache.map { Self.filteredRetained(records: $0.sortedRecords) } ?? [],
+            activityDataByID: cache?.records ?? [:],
             currentDeviceID: cache?.state.deviceID,
             isActivityDataComplete: cache != nil
         )
@@ -830,13 +831,6 @@ extension SyncService {
 }
 
 private extension SyncService {
-    static func filteredRetained(
-        records: [ActivityDataSyncRecord]
-    ) -> [ActivityDataSyncRecord] {
-        let cutoffKey = HistoryStorage.dateKey(for: HistoryStorage.retentionCutoffDate())
-        return records.filter { $0.date >= cutoffKey }
-    }
-
     static func randomSalt() throws -> Data {
         var bytes = [UInt8](repeating: 0, count: Metrics.saltByteCount)
         let status = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
@@ -876,15 +870,15 @@ private extension SyncService {
     }
 }
 
-/// activityData 包含所有设备的日聚合, 不含 threadIDs 和 turnIds
+/// activityDataByID 包含所有设备的日聚合, 不含 threadIDs 和 turnIDs
 /// currentDeviceID 用于展示时替换本机云端副本, 避免重复计数
 nonisolated struct SyncSnapshot: Equatable {
-    let activityData: [ActivityDataSyncRecord]
+    let activityDataByID: [String: ActivityDataSyncRecord]
     let currentDeviceID: String?
     var tokenUsageByDate: [String: TokenUsage]?
     var isActivityDataComplete = true
 
-    static let disabled = SyncSnapshot(activityData: [], currentDeviceID: nil)
+    static let disabled = SyncSnapshot(activityDataByID: [:], currentDeviceID: nil)
 }
 
 private nonisolated enum SyncError: Error {

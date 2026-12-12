@@ -231,24 +231,37 @@ struct HistoryMergeTests {
     @Test func localDailyCountsReplaceCachedCountsEvenWhenLower() throws {
         let local = TestFixtures.aggregate(events: 2, turns: 1)
         let remote = try record(TestFixtures.aggregate(events: 4, turns: 2))
-        #expect(snapshot(local, [remote]).activityData.first?.turnCount == 1)
-        #expect(snapshot(TestFixtures.aggregate(events: 6, turns: 3), [remote]).activityData.first?.turnCount == 3)
+        #expect(snapshot(local, [remote]).activityDataByDate[local.date]?.turnCount == 1)
+        #expect(snapshot(TestFixtures.aggregate(events: 6, turns: 3), [remote]).activityDataByDate[local.date]?.turnCount == 3)
     }
 
     @Test func localAndCachedDeviceCountOnceWhileOtherDevicesAdd() throws {
         let local = TestFixtures.aggregate()
         let remote = try record(TestFixtures.aggregate())
         let otherDevice = try record(TestFixtures.aggregate(turns: 4), device: "other")
-        #expect(snapshot(local, [remote, otherDevice]).activityData.first?.turnCount == 5)
+        #expect(snapshot(local, [remote, otherDevice]).activityDataByDate[local.date]?.turnCount == 5)
     }
 
     @Test func remoteOnlyDaysRemainVisible() throws {
-        let result = try HistorySnapshot(localActivityDataAggregates: [], syncedActivityDataRecords: [record(TestFixtures.aggregate(turns: 4))], currentDeviceID: "device")
-        #expect(result.activityData.first?.turnCount == 4)
+        let remote = try record(TestFixtures.aggregate(turns: 4))
+        let result = HistorySnapshot(localActivityDataAggregates: [], syncedActivityDataRecords: [remote.id: remote], currentDeviceID: "device")
+        #expect(result.activityDataByDate[remote.date]?.turnCount == 4)
+    }
+
+    @Test func duplicateLocalDateOnlyInvalidatesThatDay() {
+        let local = TestFixtures.aggregate()
+        let other = TestFixtures.activityDataAggregate(date: "2026-09-16")
+        let result = HistorySnapshot(localActivityDataAggregates: [local, other, local], syncedActivityDataRecords: [:], currentDeviceID: "device")
+        #expect(result.unavailableActivityDataDates == [local.date])
+        #expect(result.activityDataByDate[other.date] == other.metrics)
     }
 
     private func snapshot(_ local: ActivityDataAggregate, _ remote: [ActivityDataSyncRecord]) -> HistorySnapshot {
-        HistorySnapshot(localActivityDataAggregates: [local], syncedActivityDataRecords: remote, currentDeviceID: "device")
+        HistorySnapshot(
+            localActivityDataAggregates: [local],
+            syncedActivityDataRecords: Dictionary(uniqueKeysWithValues: remote.map { ($0.id, $0) }),
+            currentDeviceID: "device"
+        )
     }
 }
 

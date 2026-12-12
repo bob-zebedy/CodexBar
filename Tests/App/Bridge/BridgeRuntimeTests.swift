@@ -1200,7 +1200,7 @@ struct BridgeRuntimeTests {
         #expect(privacy.trackThreadsAndCheckRedaction(nil, threadID: "another"))
     }
 
-    @Test func loggingRecognizesBridgeThreadAndApprovalArgumentsAreClosed() throws {
+    @Test func loggingRecognizesBridgeThreadAndApprovalArgumentsAreClosed() {
         let privacy = BridgeLogPrivacy()
         #expect(!privacy.trackThreadsAndCheckRedaction(["params": ["threadId": "other"]]))
         let itemPage = ["result": ["data": [["id": "item", "threadSource": "codexbar_bridge"]]]]

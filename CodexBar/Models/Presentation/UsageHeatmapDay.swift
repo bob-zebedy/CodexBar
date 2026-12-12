@@ -41,9 +41,6 @@ nonisolated struct UsageHeatmapDay: Equatable, Identifiable {
     ) -> [UsageHeatmapDay?] {
         let todayTokenCount = usage?.tokenCount(on: today)
         let hasDailyUsageBuckets = usage?.hasDailyUsageBuckets == true
-        let historyByDate = history.activityData.reduce(into: [String: ActivityDataMetrics]()) { result, metrics in
-            result[metrics.startDate] = metrics
-        }
         let todayString = CodexDateFormat.dayString(from: today)
 
         return CodexWeekGrid.dates(
@@ -69,7 +66,7 @@ nonisolated struct UsageHeatmapDay: Equatable, Identifiable {
                 startDate: startDate,
                 tokenState: tokenState,
                 activityData: history.unavailableActivityDataDates.contains(startDate) ? .unavailable(startDate: startDate)
-                    : historyByDate[startDate] ?? (history.isActivityDataComplete ? .empty(startDate: startDate) : .unavailable(startDate: startDate)),
+                    : history.activityDataByDate[startDate] ?? (history.isActivityDataComplete ? .empty(startDate: startDate) : .unavailable(startDate: startDate)),
                 tokenUsage: history.tokenUsageByDate[startDate]
             )
         }

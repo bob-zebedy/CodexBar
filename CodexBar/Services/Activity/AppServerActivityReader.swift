@@ -999,9 +999,10 @@ actor AppServerActivityReader {
             }
         }
         applyLifecycleChange(id)
-        if kind == .threadClosed || kind == .threadArchived {
+        // 回退核对优先保留, 此时上一步只暂停轮次, 关闭或归档仍需清理实时状态
+        if effectiveKind == .threadReverted, kind == .threadClosed || kind == .threadArchived {
             reducer.threads[id]?.status = ActivityThreadStatus(type: .notLoaded)
-            reducer.retireTurns(threadID: id, removed: effectiveKind == .threadDeleted)
+            reducer.retireTurns(threadID: id, removed: false)
         }
         isReconciliationComplete = false
         stateChanged = true

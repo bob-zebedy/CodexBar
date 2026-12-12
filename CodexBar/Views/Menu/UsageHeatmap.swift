@@ -261,14 +261,18 @@ struct UsageHeatmapGrid: View {
             let isFilled = row >= Metrics.rowCount - filledRows
             let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
             shape
-                .fill(isFilled
-                    ? (colorScheme == .dark ? CodexDarkPalette.heatmap : Color.blue).opacity(0.82)
-                    : (colorScheme == .dark ? CodexDarkPalette.raisedSurface.opacity(0.70) : Color.secondary.opacity(0.09)))
+                .fill(
+                    isFilled
+                        ? (colorScheme == .dark ? CodexDarkPalette.heatmap : Color.blue).opacity(0.82)
+                        : (colorScheme == .dark ? CodexDarkPalette.raisedSurface.opacity(0.70) : Color.secondary.opacity(0.09))
+                )
                 .overlay {
                     shape
-                        .fill(isFilled
-                            ? (colorScheme == .dark ? Color.white.opacity(0.25) : Color.black.opacity(0.25))
-                            : CodexDarkPalette.heatmap.opacity(0.20))
+                        .fill(
+                            isFilled
+                                ? (colorScheme == .dark ? Color.white.opacity(0.25) : Color.black.opacity(0.25))
+                                : CodexDarkPalette.heatmap.opacity(0.20)
+                        )
                         .opacity(isHovered ? 1 : 0)
                         .animation(.snappy(duration: 0.14), value: isHovered)
                         .allowsHitTesting(false)

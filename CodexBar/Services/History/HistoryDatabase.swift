@@ -319,29 +319,27 @@ final nonisolated class HistoryDatabase {
             try query("SELECT 1 FROM days WHERE date = ?", [.text(date)]) { _ in hasSource = true }
             guard hasSource else { throw HistoryDataRebuildError.sourceUnavailable }
             var base: ActivityDataAggregate?
-            var position: Int64 = 0
             if !rebuilding {
                 try query("SELECT activityData FROM aggregates WHERE date = ?", [.text(date)]) { row in
                     guard let aggregate = try? StorageJSON.decoder.decode(ActivityDataAggregate.self, from: Self.data(row, at: 0)),
                           aggregate.aggregationVersion == AggregationVersion.activityData else { return }
                     base = aggregate
-                    position = aggregate.position
                 }
             }
             var accumulator = base.map { ActivityDataAccumulator(appending: $0) }
                 ?? ActivityDataAccumulator(rebuilding: date)
-            if let base, !base.supportsIncrementalAggregation {
-                try entries(date: date, kind: .activityData) { entry in
-                    if entry.position <= position, let event = entry.record.activityData {
-                        accumulator.restoreIdentity(from: event)
-                    }
-                }
-            }
-            try entries(after: position, date: date, kind: .activityData) { entry in
-                if let event = entry.record.activityData {
+            // ID 已压缩时按位置顺序先恢复旧身份, 只有原进度之后的事件才计入增量
+            let previousPosition = base?.position ?? 0
+            let startPosition = base?.supportsIncrementalAggregation == false ? 0 : previousPosition
+            var position = previousPosition
+            try entries(after: startPosition, date: date, kind: .activityData) { entry in
+                guard let event = entry.record.activityData else { throw StorageCompatibilityError.incompleteSource }
+                if entry.position <= previousPosition {
+                    accumulator.restoreIdentity(from: event)
+                } else {
                     accumulator.record(event)
+                    position = entry.position
                 }
-                position = entry.position
             }
             let cutoff = HistoryStorage.dateKey(for: HistoryStorage.identifierRetentionCutoffDate(today: now))
             var aggregate = accumulator.finalized(identifierStorage: date >= cutoff ? .retained : .compacted)

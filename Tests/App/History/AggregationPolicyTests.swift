@@ -20,7 +20,7 @@ struct AggregationPolicyTests {
         #expect(object["observedAt"] != nil)
     }
 
-    @Test func unsupportedTokenUsageAlgorithmCannotEnterLocalSnapshots() throws {
+    @Test func unsupportedTokenUsageAlgorithmCannotEnterLocalSnapshots() {
         let first = TestFixtures.tokenUsageAggregate(at: Date())
         var unsupported = first
         unsupported.aggregationVersion = 999

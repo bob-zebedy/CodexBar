@@ -152,9 +152,11 @@ struct StatusItemIconView: View {
         }
 
         // 只在图形或屏幕倍率首次出现时栅格化, 缩放过程复用普通图片
-        let renderer = ImageRenderer(content: symbolContent(named: name)
-            .foregroundStyle(Color.white)
-            .environment(\.displayScale, displayScale))
+        let renderer = ImageRenderer(
+            content: symbolContent(named: name)
+                .foregroundStyle(Color.white)
+                .environment(\.displayScale, displayScale)
+        )
         renderer.scale = scale
         guard let image = renderer.cgImage else {
             return nil

@@ -59,11 +59,7 @@ final class TUINotificationSettings: ObservableObject {
             return
         }
 
-        runLatestUpdate(operation: .read) { settings, generation in
-            let enabledOnServer = try await settings.read()
-            try settings.ensureCurrentUpdate(generation)
-            return enabledOnServer
-        }
+        runLatestUpdate(.read)
     }
 
     func setEnabled(_ enabled: Bool) {
@@ -72,23 +68,13 @@ final class TUINotificationSettings: ObservableObject {
         }
         AppLog.settings.notice("Codex TUI 通知变更: enabled=\(enabled ? 1 : 0)")
 
-        runLatestUpdate(operation: .write) { settings, generation in
-            try await settings.write(enabled)
-            try settings.ensureCurrentUpdate(generation)
-
-            let enabledOnServer = try await settings.read()
-            try settings.ensureCurrentUpdate(generation)
-            guard enabledOnServer == enabled else {
-                throw SettingsError.verificationFailed
-            }
-            return enabled
-        }
+        runLatestUpdate(.write(enabled))
     }
 
     /// 操作文案和日志阶段在这里定义, 使用固定字面量方便检索
     private enum ConfigOperation {
         case read
-        case write
+        case write(Bool)
 
         var errorPrefix: String {
             switch self {
@@ -105,23 +91,29 @@ final class TUINotificationSettings: ObservableObject {
         }
     }
 
-    private func runLatestUpdate(
-        operation: ConfigOperation,
-        body: @escaping @MainActor @Sendable (TUINotificationSettings, Int) async throws -> Bool
-    ) {
+    private func runLatestUpdate(_ operation: ConfigOperation) {
         isUpdating = true
         errorMessage = nil
         updateCoordinator.start { [weak self] generation in
-            guard let self else {
-                return
+            guard let self else { return }
+            defer {
+                updateCoordinator.finish(generation) {
+                    isUpdating = false
+                }
             }
 
             do {
-                let isEnabled = try await body(self, generation)
-                guard updateCoordinator.canCommit(generation) else {
-                    return
+                guard updateCoordinator.canCommit(generation) else { return }
+                if case let .write(enabled) = operation {
+                    try await write(enabled)
+                    guard updateCoordinator.canCommit(generation) else { return }
                 }
-                self.isEnabled = isEnabled
+                let enabledOnServer = try await read()
+                guard updateCoordinator.canCommit(generation) else { return }
+                if case let .write(expected) = operation, enabledOnServer != expected {
+                    throw SettingsError.verificationFailed
+                }
+                isEnabled = enabledOnServer
             } catch is CancellationError {
                 return
             } catch {
@@ -135,21 +127,10 @@ final class TUINotificationSettings: ObservableObject {
                 )
                 AppLog.settings.error("Codex TUI 通知失败: \(details, privacy: .public)")
                 errorMessage = operation.errorPrefix
-                if operation == .read {
+                if case .read = operation {
                     isEnabled = nil
                 }
             }
-
-            updateCoordinator.finish(generation) {
-                isUpdating = false
-            }
-        }
-    }
-
-    private func ensureCurrentUpdate(_ generation: Int) throws {
-        try Task.checkCancellation()
-        guard updateCoordinator.canCommit(generation) else {
-            throw CancellationError()
         }
     }
 

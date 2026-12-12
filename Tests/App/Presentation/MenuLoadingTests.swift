@@ -27,6 +27,50 @@ struct MenuLoadingTests {
         #expect(contentTop == 0)
     }
 
+    @Test(arguments: [false, true])
+    func staleContentFadesOnlyWhenVisibleAndAnimationsEnabled(initiallyStale: Bool) async throws {
+        let preferences = try TestPreferences()
+        defer { preferences.remove() }
+        let settings = MainPanelSettings(defaults: preferences.defaults)
+        let start: CGFloat = initiallyStale ? 0.55 : 1
+        let target: CGFloat = initiallyStale ? 1 : 0.55
+
+        for (animations, visible) in [(true, true), (false, true), (true, false)] {
+            settings.setAnimationsEnabled(animations)
+            func content(stale: Bool) -> some View {
+                Color.black
+                    .frame(width: 20, height: 20)
+                    .markStale(stale)
+                    .contentAnimations(settings: settings, isVisible: visible)
+            }
+            let host = NSHostingView(rootView: content(stale: initiallyStale))
+            func opacity() throws -> CGFloat {
+                // 离屏宿主没有窗口驱动刷新, 采样前主动推进布局
+                host.setFrameSize(host.fittingSize)
+                host.needsLayout = true
+                host.layoutSubtreeIfNeeded()
+                let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: bitmap)
+                return try #require(bitmap.colorAt(x: bitmap.pixelsWide / 2, y: bitmap.pixelsHigh / 2)).alphaComponent
+            }
+
+            #expect(try abs(opacity() - start) < 0.01)
+            host.rootView = content(stale: !initiallyStale)
+            var current = try opacity()
+            if animations, visible {
+                var samples = [current]
+                for _ in 0 ..< 30 {
+                    try await Task.sleep(for: .milliseconds(15))
+                    current = try opacity()
+                    samples.append(current)
+                    if abs(current - target) < 0.01 { break }
+                }
+                #expect(samples.contains { $0 > 0.56 && $0 < 0.99 })
+            }
+            #expect(abs(current - target) < 0.01)
+        }
+    }
+
     @Test func initialLoadingKeepsOneAccountAndPlaceholderAcrossLayouts() async throws {
         let fixture = try Fixture()
         defer { await fixture.cleanUp() }
@@ -114,8 +158,10 @@ struct MenuLoadingTests {
             cardPresentation: presentation, keepAliveController: fixture.menu.keepAliveController, onActivityCenterTap: { _ in }
         )
         fixture.settings.setAnimationsEnabled(animations)
-        let host = NSHostingView(rootView: card.contentAnimations(settings: fixture.settings)
-            .frame(width: CodexStatusMenuView.menuWidth).fixedSize(horizontal: false, vertical: true))
+        let host = NSHostingView(
+            rootView: card.contentAnimations(settings: fixture.settings)
+                .frame(width: CodexStatusMenuView.menuWidth).fixedSize(horizontal: false, vertical: true)
+        )
         func layout() {
             host.setFrameSize(host.fittingSize)
             host.layoutSubtreeIfNeeded()

@@ -59,10 +59,10 @@ actor HistoryService {
         } else {
             await syncService.snapshotFromCacheIfEnabled(tokenUsage: tokenUsageSnapshot)
         }
-        var snapshot = HistorySnapshot(localActivityDataAggregates: aggregates, syncedActivityDataRecords: sync.activityData, currentDeviceID: sync.currentDeviceID)
+        var snapshot = HistorySnapshot(localActivityDataAggregates: aggregates, syncedActivityDataRecords: sync.activityDataByID, currentDeviceID: sync.currentDeviceID)
         snapshot.tokenUsageByDate = sync.tokenUsageByDate ?? TokenUsageAggregate.tokenUsageByDate(tokenUsageSnapshot.aggregates)
         snapshot.isActivityDataComplete = snapshot.isActivityDataComplete && readable && sync.isActivityDataComplete
-        let known = Set(aggregates.map(\.date)).union(sync.activityData.filter { $0.deviceID == sync.currentDeviceID }.map(\.date))
+        let known = Set(aggregates.map(\.date)).union(sync.activityDataByID.values.lazy.filter { $0.deviceID == sync.currentDeviceID }.map(\.date))
         snapshot.unavailableActivityDataDates.formUnion(pending.subtracting(known))
         return snapshot
     }

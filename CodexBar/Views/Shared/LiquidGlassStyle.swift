@@ -130,7 +130,9 @@ extension View {
 
     /// 数据为缓存回退 (本轮刷新失败) 时弱化显示
     func markStale(_ isStale: Bool) -> some View {
-        opacity(isStale ? 0.55 : 1)
+        animation(.codexStatus) { content in
+            content.opacity(isStale ? 0.55 : 1)
+        }
     }
 
     /// 侧边详情面板共用玻璃背景, 背板填充, 描边和圆角

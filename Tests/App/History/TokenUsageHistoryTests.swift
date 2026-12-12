@@ -54,7 +54,7 @@ struct TokenUsageHistoryTests {
         #expect(fields["position"] == nil)
     }
 
-    @Test func invalidCountersCannotReplaceCommittedAggregate() throws {
+    @Test func invalidCountersCannotReplaceCommittedAggregate() {
         var value = TokenUsageAggregate(date: day)
         let invalid = TokenUsage(inputTokens: 100, cachedInputTokens: 0, cacheWriteInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0, totalTokens: 50)
         let observation = TokenUsageObservation(observedAt: TestFixtures.now, previous: .zero, current: TokenUsageUpdate(total: invalid, last: invalid))

@@ -112,6 +112,28 @@ struct SyncRecoveryTests {
         #expect(try ActivityDataSyncStore(directoryURL: directory.url).load().cursor == nil)
     }
 
+    @Test func cachedSnapshotFiltersExpiredActivityWithoutChangingStoredRecordsOrCursor() async throws {
+        let directory = try TestDirectory()
+        defer { try? directory.remove() }
+        func record(_ day: Date) throws -> ActivityDataSyncRecord {
+            let date = HistoryStorage.dateKey(for: day)
+            let id = ActivityDataSyncRecord.recordName(deviceID: "device", date: date)
+            return try ActivityDataSyncRecord(deviceID: "device", activityData: ActivityDataAggregate(date: date).syncedAggregate, recordName: id)
+        }
+        let cutoff = HistoryStorage.retentionCutoffDate()
+        let expired = try record(cutoff.addingTimeInterval(-1))
+        let retained = try record(cutoff)
+        let cache = ActivityDataSyncCache(
+            state: ActivityDataSyncState(deviceID: "device"), records: [expired.id: expired, retained.id: retained], cursor: Data("cursor".utf8)
+        )
+        let original = try StorageJSON.stableEncoder.encode(cache)
+        let url = try directory.write(original, to: "Sync/activityData.json")
+        let service = SyncService(database: SyncDatabaseFixture(), directoryURL: directory.url, isEnabled: { true })
+        let snapshot = await service.snapshotFromCacheIfEnabled(tokenUsage: .empty)
+        #expect(snapshot.activityDataByID == [retained.id: retained])
+        #expect(try Data(contentsOf: url) == original)
+    }
+
     @Test(arguments: [false, true])
     func activityDataRebuildCommitsOnlyAfterAllPagesSucceed(failSecondPage: Bool) async throws {
         let directory = try TestDirectory()
@@ -146,19 +168,21 @@ struct SyncRecoveryTests {
         )
         let last = SyncChanges(records: [:], deletions: [(deleted.recordID, "ActivityData")], token: nil, moreComing: false)
         // 同步在上传前后各拉取一次, 两次都要独立得到完整结果
-        await database.setChangesPages(failSecondPage
-            ? [.success(first), .failure(CKError(.networkFailure))]
-            : [.success(first), .success(last), .success(first), .success(last)])
+        await database.setChangesPages(
+            failSecondPage
+                ? [.success(first), .failure(CKError(.networkFailure))]
+                : [.success(first), .success(last), .success(first), .success(last)]
+        )
         let queriesBefore = await database.queryCount
         let result = await service.synchronizeIfEnabled(localActivityDataAggregates: [], trigger: .manual)
         #expect(await database.queryCount == queriesBefore)
         #expect(await database.remainingChangesPages == 0)
         if failSecondPage {
             #expect(try Data(contentsOf: url) == original)
-            #expect(result.activityData == [stale])
+            #expect(result.activityDataByID == [stale.id: stale])
         } else {
             let expected = try #require(try ActivityDataSyncRecordCodec.remoteDailyRecord(from: remote))
-            #expect(result.activityData == [expected])
+            #expect(result.activityDataByID == [expected.id: expected])
             #expect(try store.load().sortedRecords == [expected])
         }
     }
@@ -372,7 +396,7 @@ struct SyncRecoveryTests {
         let result = await service.synchronizeIfEnabled(localActivityDataAggregates: [local], trigger: .manual)
         #expect(await database.deletedIDs.isEmpty)
         #expect(await database.activityDataRecords().map(\.recordID) == before)
-        #expect(result.activityData.count == before.count)
+        #expect(result.activityDataByID.count == before.count)
         #expect(try await SyncTestFixtures.activityDataEventCount(database.activityDataRecords().first) == 3)
     }
 
@@ -454,8 +478,8 @@ extension SyncRecoveryTests {
         try await database.storeRecord(SyncTestFixtures.tokenUsageRecord(TokenUsageSyncRecord(deviceID: "other", date: date, tokenUsage: SyncTestFixtures.counts(900))))
 
         let combined = await sync.synchronizeIfEnabled(localActivityDataAggregates: [local], tokenUsage: .complete([turn]), trigger: .manual)
-        let snapshot = HistorySnapshot(localActivityDataAggregates: [local], syncedActivityDataRecords: combined.activityData, currentDeviceID: combined.currentDeviceID)
-        #expect(snapshot.activityData.first?.turnCount == 5)
+        let snapshot = HistorySnapshot(localActivityDataAggregates: [local], syncedActivityDataRecords: combined.activityDataByID, currentDeviceID: combined.currentDeviceID)
+        #expect(snapshot.activityDataByDate[date]?.turnCount == 5)
         #expect(combined.tokenUsageByDate?[date] == SyncTestFixtures.counts(1000))
         #expect(await database.savedTypes.filter { $0 == "ActivityData" }.count == 1)
         #expect(await database.savedTypes.filter { $0 == "TokenUsage" }.count == 1)
@@ -463,8 +487,8 @@ extension SyncRecoveryTests {
         local.turnCount = 1
         turn.tokenUsage = SyncTestFixtures.counts(50)
         let reduced = await sync.synchronizeIfEnabled(localActivityDataAggregates: [local], tokenUsage: .complete([turn]), trigger: .manual)
-        let updated = HistorySnapshot(localActivityDataAggregates: [local], syncedActivityDataRecords: reduced.activityData, currentDeviceID: reduced.currentDeviceID)
-        #expect(updated.activityData.first?.turnCount == 4)
+        let updated = HistorySnapshot(localActivityDataAggregates: [local], syncedActivityDataRecords: reduced.activityDataByID, currentDeviceID: reduced.currentDeviceID)
+        #expect(updated.activityDataByDate[date]?.turnCount == 4)
         #expect(reduced.tokenUsageByDate?[date] == SyncTestFixtures.counts(950))
         #expect(await database.activityDataRecords().count == 2)
         let saved = try #require(try await database.records(for: [activityDataID], desiredKeys: nil)[activityDataID]?.get())

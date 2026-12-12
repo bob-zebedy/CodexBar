@@ -129,20 +129,22 @@ final class SettingsWindowController: HostingWindowController {
                 desktopLaunchSettings?.refresh()
             }
         // 关闭后 hosting controller 仍然保留, 必须按窗口可见性停止持续动画
-        windowVisibilityObserver = Publishers.MergeMany([
-            NSWindow.didChangeOcclusionStateNotification,
-            NSWindow.didMiniaturizeNotification,
-            NSWindow.didDeminiaturizeNotification,
-            NSWindow.willCloseNotification
-        ].map { NotificationCenter.default.publisher(for: $0, object: window) })
-            .sink { [weak self, weak window] notification in
-                guard let self, let window else { return }
-                let isClosing = notification.name == NSWindow.willCloseNotification
-                animationState.update(for: window, isClosing: isClosing)
-                if isClosing {
-                    removeOptionsDismissMonitor()
-                }
+        windowVisibilityObserver = Publishers.MergeMany(
+            [
+                NSWindow.didChangeOcclusionStateNotification,
+                NSWindow.didMiniaturizeNotification,
+                NSWindow.didDeminiaturizeNotification,
+                NSWindow.willCloseNotification
+            ].map { NotificationCenter.default.publisher(for: $0, object: window) }
+        )
+        .sink { [weak self, weak window] notification in
+            guard let self, let window else { return }
+            let isClosing = notification.name == NSWindow.willCloseNotification
+            animationState.update(for: window, isClosing: isClosing)
+            if isClosing {
+                removeOptionsDismissMonitor()
             }
+        }
         return window
     }
 

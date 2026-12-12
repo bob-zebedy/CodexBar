@@ -132,12 +132,15 @@ struct HistoryDatabaseTests {
         #expect(first.threadIDs == nil)
         #expect(first.threadCount == 1)
         try database.append(event("two", at: old))
+        try database.append(HistoryEventRecord(activityData: TestFixtures.event(.turnStarted, at: old, thread: "another", turn: "new"), recordedAt: old))
+        try database.append(HistoryEventRecord(activityData: TestFixtures.event(.turnCompleted, at: old, thread: "another", turn: "terminal-only"), recordedAt: old))
         let updated = try database.aggregateActivityData(date: date, now: now)
+        #expect(try database.aggregateActivityData(date: date, now: now) == updated)
         let rebuilt = try database.aggregateActivityData(date: date, rebuilding: true, now: now)
         #expect(updated == rebuilt)
-        #expect(updated.eventCount == 2)
-        #expect(updated.threadCount == 1)
-        #expect(updated.turnCount == 1)
+        #expect(updated.eventCount == 4)
+        #expect(updated.threadCount == 2)
+        #expect(updated.turnCount == 2)
     }
 
     @Test func retentionRemovesSourceAndAggregateInOneTransaction() throws {

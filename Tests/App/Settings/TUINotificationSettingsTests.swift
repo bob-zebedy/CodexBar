@@ -88,6 +88,71 @@ struct TUINotificationSettingsTests {
         #expect(settings.errorMessage == nil)
     }
 
+    @Test func staleWriteCannotVerifyOrFinishReconnectedRead() async throws {
+        let connection = CurrentValueSubject<Bool, Never>(true)
+        let writeStarted = TestCheckpoint()
+        let releaseWrite = TestCheckpoint()
+        let writeReturned = TestCheckpoint()
+        let readStarted = TestCheckpoint()
+        let releaseRead = TestCheckpoint()
+        defer {
+            releaseWrite.signal()
+            releaseRead.signal()
+        }
+        var reads = 0
+        let settings = TUINotificationSettings(
+            connectionAvailability: connection.eraseToAnyPublisher(),
+            read: {
+                reads += 1
+                if reads == 2 {
+                    readStarted.signal()
+                    await releaseRead.waitIgnoringCancellation()
+                }
+                return false
+            },
+            write: { _ in
+                writeStarted.signal()
+                await releaseWrite.waitIgnoringCancellation()
+                writeReturned.signal()
+            }
+        )
+        try #require(try await waitForCondition(timeout: .seconds(2), pollInterval: .milliseconds(5)) { !settings.isUpdating })
+        settings.setEnabled(true)
+        try #require(try await writeStarted.wait())
+        connection.send(false)
+        connection.send(true)
+        try #require(try await readStarted.wait())
+        releaseWrite.signal()
+        try #require(try await writeReturned.wait())
+        await Task.yield()
+        #expect(reads == 2)
+        #expect(settings.isUpdating)
+        #expect(!settings.isAvailable)
+        releaseRead.signal()
+        #expect(try await waitForCondition(timeout: .seconds(2), pollInterval: .milliseconds(5)) { !settings.isUpdating })
+        #expect(settings.isEnabled == false)
+        #expect(settings.errorMessage == nil)
+    }
+
+    @Test func cancelledReadAllowsRetryWhileConnected() async throws {
+        var reads = 0
+        let settings = TUINotificationSettings(
+            connectionAvailability: Just(true).eraseToAnyPublisher(),
+            read: {
+                reads += 1
+                if reads == 1 { throw CancellationError() }
+                return true
+            },
+            write: { _ in Issue.record("Refresh must not write configuration") }
+        )
+        try #require(try await waitForCondition(timeout: .seconds(2), pollInterval: .milliseconds(5)) { !settings.isUpdating })
+        #expect(settings.errorMessage == nil)
+        #expect(!settings.isAvailable)
+        settings.refresh()
+        #expect(try await waitForCondition(timeout: .seconds(2), pollInterval: .milliseconds(5)) { !settings.isUpdating })
+        #expect(settings.isEnabled == true)
+    }
+
     @Test func onlyExplicitAvailableChangeWritesAndVerifiesConfiguration() async throws {
         let connection = CurrentValueSubject<Bool, Never>(true)
         var serverValue = true

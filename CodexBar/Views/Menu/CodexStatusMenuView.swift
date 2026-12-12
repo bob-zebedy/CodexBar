@@ -264,7 +264,7 @@ private extension CodexStatusMenuView {
         case .quota:
             viewModel.snapshot?.limits.isEmpty == false
         case .usage:
-            viewModel.snapshot != nil || !historyViewModel.snapshot.activityData.isEmpty
+            viewModel.snapshot != nil || !historyViewModel.snapshot.activityDataByDate.isEmpty
                 || !historyViewModel.snapshot.tokenUsageByDate.isEmpty
         case .account, .activity, .status, .serviceStatus:
             false

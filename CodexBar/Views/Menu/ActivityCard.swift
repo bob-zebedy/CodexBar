@@ -393,11 +393,13 @@ struct ActivityCard: View {
     }
 
     private var retainedHeaderTaskIDs: Set<UUID> {
-        Set(snapshot.approvalWaitingTasks.map(\.id)
-            + snapshot.runningTasks.map(\.id)
-            + snapshot.recentCompletions.map { $0.taskID ?? $0.id }
-            + snapshot.recentTerminations.map { $0.taskID ?? $0.id })
-            .union([retainedContent?.taskID].compactMap(\.self))
+        Set(
+            snapshot.approvalWaitingTasks.map(\.id)
+                + snapshot.runningTasks.map(\.id)
+                + snapshot.recentCompletions.map { $0.taskID ?? $0.id }
+                + snapshot.recentTerminations.map { $0.taskID ?? $0.id }
+        )
+        .union([retainedContent?.taskID].compactMap(\.self))
     }
 
     /// 徽标组合变化会改变剩余宽度, 相同组合仍保留任务的换行状态

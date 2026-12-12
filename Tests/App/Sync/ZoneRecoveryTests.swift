@@ -55,7 +55,7 @@ struct ZoneRecoveryTests {
         #expect(await database.creations == 1)
         #expect(await database.recordCount("ActivityData") == 1)
         #expect(await database.recordCount("TokenUsage") == 1)
-        #expect(snapshot.activityData.count == 1)
+        #expect(snapshot.activityDataByID.count == 1)
         #expect(try cachedTokenUsageCount(directory) == 1)
         #expect(try ActivityDataSyncStore(directoryURL: directory.url).load().records.count == 1)
     }
@@ -80,7 +80,7 @@ struct ZoneRecoveryTests {
         #expect(await database.creations == 0)
         #expect(await database.recordCount("ActivityData") == 1)
         #expect(await database.recordCount("TokenUsage") == 1)
-        #expect(second.activityData.count == 1)
+        #expect(second.activityDataByID.count == 1)
         #expect(try cachedTokenUsageCount(directory) == 1)
     }
 
@@ -105,12 +105,12 @@ struct ZoneRecoveryTests {
         let next = service(nextDatabase, directory)
         let snapshot = await next.snapshotFromCacheIfEnabled(tokenUsage: .empty)
         #expect(snapshot.currentDeviceID == nil)
-        #expect(snapshot.activityData.isEmpty)
+        #expect(snapshot.activityDataByID.isEmpty)
         #expect(snapshot.tokenUsageByDate?.isEmpty == true)
         #expect(try store.load().records.isEmpty)
         let synced = await next.synchronizeIfEnabled(localActivityDataAggregates: [aggregate(0)], tokenUsage: .complete([turn(0)]), trigger: .manual)
         #expect(synced.currentDeviceID != nil)
-        #expect(synced.activityData.count == 1)
+        #expect(synced.activityDataByID.count == 1)
         #expect(try cachedTokenUsageCount(directory) == 1)
         #expect(await nextDatabase.recordCount("ActivityData") == 1)
         #expect(await nextDatabase.recordCount("TokenUsage") == 1)

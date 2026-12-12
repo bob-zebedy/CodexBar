@@ -257,8 +257,8 @@ struct HistoryDatabaseStoreTests {
 
         let snapshot = await history.refreshSnapshot()
         #expect(snapshot.isActivityDataComplete)
-        #expect(snapshot.activityData.map(\.startDate) == [date])
-        #expect(snapshot.activityData.first?.turnCount == 1)
+        #expect(snapshot.activityDataByDate.count == 1)
+        #expect(snapshot.activityDataByDate[date]?.turnCount == 1)
     }
 
     private static func event(at date: Date) -> ActivityDataRecord {

@@ -354,7 +354,7 @@ struct UsageHeatmapTests {
         let today = try #require(CodexDateFormat.dayDate(from: "2026-11-02"))
         let first = day("2026-11-01", tokens: 100, count: 2, models: ["previous": 1], usage: usage(input: 100, cached: 50, output: 10))
         let current = day("2026-11-02", tokens: todayTokens, count: 3, models: ["current": 2], usage: usage(input: 200, cached: 190, output: 20))
-        var history = HistorySnapshot(activityData: [first.activityData, current.activityData])
+        var history = HistorySnapshot(activityDataByDate: [first.startDate: first.activityData, current.startDate: current.activityData])
         history.tokenUsageByDate = try [first.startDate: #require(first.tokenUsage), current.startDate: #require(current.tokenUsage)]
         let summary = try TestFixtures.decode(UsageSummary.self, "{}")
         let buckets = [DailyUsageBucket(startDate: first.startDate, tokens: 100)]
@@ -392,7 +392,7 @@ struct UsageHeatmapTests {
     func weekWithoutAccountUsagePreservesMetricsOnlyInDailyView(hasDailyBuckets: Bool) throws {
         let today = try #require(CodexDateFormat.dayDate(from: "2026-11-01"))
         let current = day("2026-11-01", tokens: 30, count: 4, models: ["current": 1], usage: usage(input: 30))
-        var history = HistorySnapshot(activityData: [current.activityData])
+        var history = HistorySnapshot(activityDataByDate: [current.startDate: current.activityData])
         history.tokenUsageByDate = try [current.startDate: #require(current.tokenUsage)]
         let summary = try TestFixtures.decode(UsageSummary.self, "{}")
         let account = CodexUsageSnapshot(summary: summary, dailyBuckets: hasDailyBuckets ? [] : nil)
@@ -567,7 +567,7 @@ struct UsageHeatmapTests {
         let date = HistoryStorage.dateKey(for: now)
         var aggregate = ActivityDataAggregate(date: date)
         aggregate.turnCount = 3
-        var snapshot = HistorySnapshot(activityData: [aggregate.metrics])
+        var snapshot = HistorySnapshot(activityDataByDate: [date: aggregate.metrics])
         snapshot.isActivityDataComplete = false
         let day = UsageHeatmapDay.grid(usage: nil, history: snapshot, columnCount: 1, today: now).compactMap(\.self).first { $0.startDate == date }
         #expect(day?.activityData.turnCount == 3)

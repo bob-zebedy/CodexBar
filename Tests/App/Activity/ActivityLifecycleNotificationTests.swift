@@ -105,9 +105,15 @@ struct ActivityLifecycleNotificationTests {
         #expect(current.approvalChangedAt == now)
     }
 
+    nonisolated static let notificationSequences = methods.map { [$0] } + [
+        ["thread/reverted", "thread/closed"],
+        ["thread/reverted", "thread/archived"]
+    ]
+
     @MainActor
-    @Test(.tags(.integration), arguments: methods, [false, true])
-    func notificationDuringReadCannotRestoreOldTask(method: String, duringPagination: Bool) async throws {
+    @Test(.tags(.integration), arguments: notificationSequences, [false, true])
+    func notificationDuringReadCannotRestoreOldTask(notifications: [String], duringPagination: Bool) async throws {
+        let reloaded = notifications.contains("thread/reverted")
         let directory = try TestDirectory()
         defer { try? directory.remove() }
         let phase = Mutex(0)
@@ -121,7 +127,7 @@ struct ActivityLifecycleNotificationTests {
                 let current = phase.withLock { $0 }
                 switch request["method"] as? String {
                 case "thread/loaded/list":
-                    let loaded = current < 2 || current == 3 || method == "thread/reverted" ? ["main", "other"] : ["other"]
+                    let loaded = current < 2 || current == 3 || reloaded ? ["main", "other"] : ["other"]
                     try peer.reply(to: request, result: ["data": loaded])
                 case "thread/read", "thread/resume":
                     reads.withLock { $0[id, default: 0] += 1 }
@@ -133,7 +139,9 @@ struct ActivityLifecycleNotificationTests {
                     }
                     if id == "main", current == 1 {
                         phase.withLock { $0 = 2 }
-                        try peer.send(["method": method, "params": ["threadId": id]])
+                        for notification in notifications {
+                            try peer.send(["method": notification, "params": ["threadId": id]])
+                        }
                     }
                     let turn = current >= 2 && id == "main" ? "replacement" : "turn"
                     var result: [String: Any] = ["data": [Self.turn(turn, timestamp: timestamp)]]
@@ -147,43 +155,49 @@ struct ActivityLifecycleNotificationTests {
         }
         defer { server.close() }
         let probe = ActivityReaderProbe()
-        var ready = false
+        let ready = TestCheckpoint()
         let reader = AppServerActivityReader(
             probe: probe, socketURL: server.url, logStorage: nil, tokenUsageHistory: .init(directoryURL: directory.url),
             activityDataRecorder: .init(directoryURL: directory.url)
         ) {
             if $0.phase == .bootstrapEnd {
-                ready = true
+                ready.signal()
             }
         }
         await reader.start()
         defer { _ = await reader.stop() }
-        for _ in 0 ..< 300 where !ready {
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        try #require(ready)
+        try #require(try await ready.wait())
         #expect(probe.graph.tasks[.init(thread: "main", turn: "turn")] != nil)
         phase.withLock { $0 = 1 }
-        #expect(await reader.drainForRecovery(generation: UUID()).status == .partial)
+        let interrupted = await reader.drainForRecovery(generation: UUID())
+        checkInterruptedRead(interrupted, retired: notifications.last != "thread/reverted")
         #expect(await reader.drainForRecovery(generation: UUID()).status == .completed)
         #expect(probe.graph.tasks[.init(thread: "main", turn: "turn")] == nil)
         #expect(probe.graph.tasks[.init(thread: "other", turn: "turn")] != nil)
-        #expect((probe.graph.tasks[.init(thread: "main", turn: "replacement")] != nil) == (method == "thread/reverted"))
+        #expect((probe.graph.tasks[.init(thread: "main", turn: "replacement")] != nil) == reloaded)
         #expect(probe.graph.completions.isEmpty)
         #expect(probe.graph.terminations.isEmpty)
         #expect(probe.graph.unavailableTurns.isEmpty)
         let before = reads.withLock { $0["main"] }
         _ = await reader.drainForRecovery(generation: UUID())
-        if method != "thread/reverted" {
+        if !reloaded {
             #expect(reads.withLock { $0["main"] } == before)
         }
-        if method == "thread/closed" || method == "thread/archived" {
+        if notifications == ["thread/closed"] || notifications == ["thread/archived"] {
             phase.withLock { $0 = 3 }
             #expect(await reader.drainForRecovery(generation: UUID()).status == .completed)
             #expect(probe.graph.tasks[.init(thread: "main", turn: "replacement")] != nil)
         }
         #expect(await reader.stop())
         try server.finish()
+    }
+
+    private func checkInterruptedRead(_ result: ActivityEventDrainResult, retired: Bool) {
+        #expect(result.status == .partial)
+        guard case let .update(update) = result, retired else { return }
+        let old = ActivityTaskKey(thread: "main", turn: "turn")
+        #expect(update.graph.tasks[old] == nil)
+        #expect(!update.graph.unavailableTurns.contains(old))
     }
 
     @MainActor

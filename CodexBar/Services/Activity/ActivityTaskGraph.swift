@@ -66,8 +66,10 @@ nonisolated struct ActivityTaskGraph {
     }
 
     mutating func reconcile(_ states: [TurnLifecycleState]) -> [ActivityTransition] {
-        unavailableTurns = Set(states.filter { $0.tracking == .live && $0.readStatus != .complete }
-            .map { ActivityTaskKey(thread: $0.requestedThreadID, turn: $0.turnID) })
+        unavailableTurns = Set(
+            states.filter { $0.tracking == .live && $0.readStatus != .complete }
+                .map { ActivityTaskKey(thread: $0.requestedThreadID, turn: $0.turnID) }
+        )
         var transitions: [ActivityTransition] = []
         let retired = Set(states.filter { $0.tracking != .live }.map { ActivityTurnReference(threadID: $0.requestedThreadID, turnID: $0.turnID) })
         pendingSubagentEvents = pendingSubagentEvents.filter { subagentReference(for: $0.event).map(retired.contains) != true }
@@ -87,8 +89,10 @@ nonisolated struct ActivityTaskGraph {
     }
 
     mutating func lifecycleReferences() -> [ActivityTurnReference] {
-        Array(Set(activeTokenUsageReferences() + subagentLifecycleReferences() + terminalTokenUsageReferences()
-                + pendingTerminalTasks.values.map(\.task.turnReference)))
+        Array(Set(
+            activeTokenUsageReferences() + subagentLifecycleReferences() + terminalTokenUsageReferences()
+                + pendingTerminalTasks.values.map(\.task.turnReference)
+        ))
     }
 
     mutating func prune(now: Date) {

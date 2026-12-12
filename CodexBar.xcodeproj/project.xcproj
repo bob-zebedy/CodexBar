@@ -90,7 +90,6 @@
             "Power/Daemon/PowerHelperRuntime.swift",
             "Power/Daemon/PowerHelperWakeScheduler.swift",
             "Power/Shared/CodexBarPowerHelperXPC.swift",
-            "Power/Shared/PowerHelperManagement.swift",
           ],
         }, {
           "target": "CodexBarTests",
@@ -114,7 +113,6 @@
             "Power/Daemon/PowerHelperWakeScheduler.swift",
             "Power/Daemon/main.swift",
             "Power/Shared/CodexBarPowerHelperXPC.swift",
-            "Power/Shared/PowerHelperManagement.swift",
           ],
         },
       ],
@@ -142,7 +140,7 @@
         },
       ],
     },
-    { "kind": "folder", "path": "Shared", "target-membership": [ "CodexBar", "CodexBarPowerHelper", "CodexBarPowerHelperManager", "CodexBarPowerHelperTests", "CodexBarTests" ] },
+    { "kind": "folder", "path": "Shared", "target-membership": [ "CodexBar", "CodexBarPowerHelper", "CodexBarPowerHelperTests", "CodexBarTests" ] },
     {
       "kind": "group",
       "path": "Config",

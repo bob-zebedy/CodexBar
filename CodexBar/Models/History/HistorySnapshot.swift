@@ -120,36 +120,40 @@ nonisolated struct ActivityDataMetrics: Equatable {
 
 /// HistoryService 发布给 UI 的历史统计快照
 nonisolated struct HistorySnapshot: Equatable {
-    let activityData: [ActivityDataMetrics]
+    let activityDataByDate: [String: ActivityDataMetrics]
     var tokenUsageByDate: [String: TokenUsage] = [:]
     var unavailableActivityDataDates = Set<String>()
     var isActivityDataComplete = true
 
-    static let empty = HistorySnapshot(activityData: [])
+    static let empty = HistorySnapshot(activityDataByDate: [:])
 
-    init(activityData: [ActivityDataMetrics]) {
-        self.activityData = activityData
+    init(activityDataByDate: [String: ActivityDataMetrics]) {
+        self.activityDataByDate = activityDataByDate
     }
 
     /// 本机日期使用本地汇总, 其他设备的同日数量相加
     init(
         localActivityDataAggregates: [ActivityDataAggregate],
-        syncedActivityDataRecords: [ActivityDataSyncRecord],
+        syncedActivityDataRecords: [String: ActivityDataSyncRecord],
         currentDeviceID: String?
     ) {
-        var metricsByDate = [String: ActivityDataMetrics]()
+        var localByDate = [String: ActivityDataAggregate]()
+        for local in localActivityDataAggregates {
+            let previous = localByDate.updateValue(local, forKey: local.date)
+            if previous != nil {
+                unavailableActivityDataDates.insert(local.date)
+            }
+        }
 
-        let localByDate = Dictionary(localActivityDataAggregates.map { ($0.date, $0) }, uniquingKeysWith: { _, newer in newer })
-        unavailableActivityDataDates = Set(Dictionary(grouping: localActivityDataAggregates, by: \.date).filter { $0.value.count > 1 }.keys)
-        let remoteByID = Dictionary(syncedActivityDataRecords.map { ($0.id, $0) }, uniquingKeysWith: { _, newer in newer })
-        for record in remoteByID.values where record.deviceID != currentDeviceID || localByDate[record.date] == nil {
+        var metricsByDate = [String: ActivityDataMetrics]()
+        for record in syncedActivityDataRecords.values where record.deviceID != currentDeviceID || localByDate[record.date] == nil {
             Self.merge(record.activityData.metrics, into: &metricsByDate)
         }
         for local in localByDate.values {
             Self.merge(local.metrics, into: &metricsByDate)
         }
 
-        activityData = metricsByDate.values.sorted { $0.startDate < $1.startDate }
+        activityDataByDate = metricsByDate
     }
 
     private static func merge(

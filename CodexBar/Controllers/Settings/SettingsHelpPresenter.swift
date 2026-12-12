@@ -42,8 +42,8 @@ final class SettingsHelpPresenter {
         // 提示不参与焦点与鼠标命中, 避免收起设置子面板或触发反复进入和移出
         let panel = SidePanelSupport.makePanel(initialSize: size, ignoresMouseEvents: true)
         let contentFrame = NSRect(origin: .zero, size: size)
-        let hostingView = NSHostingView(rootView:
-            content
+        let hostingView = NSHostingView(
+            rootView: content
                 .frame(width: size.width, height: size.height, alignment: .topLeading)
                 .sidePanelChrome(cornerRadius: 10)
         )

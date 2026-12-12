@@ -651,7 +651,7 @@ extension AppServerActivityTests {
 }
 
 extension AppServerActivityTests {
-    @Test func malformedApprovalCannotInventPersistentIdentity() throws {
+    @Test func malformedApprovalCannotInventPersistentIdentity() {
         #expect(throws: DecodingError.self) {
             try TestFixtures.decode(ActivityInput.self, """
             {"id":1,"method":"item/commandExecution/requestApproval","params":{"threadId":"main","turnId":"turn","itemId":"command"}}
