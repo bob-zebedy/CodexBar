@@ -37,7 +37,7 @@ struct AppServerStartupTests {
         let installations = CodexPaths.resolveInstallations(environment: environment, bundledResourceURL: bundle.resourceURL)
         try #require(installations == .init(standalonePath: nil, bundledPath: executable.path))
         let versions = await CodexVersionService(environment: environment, installations: installations).fetchSnapshot()
-        #expect(versions.installedItems.first?.result == .success("0.162.0"))
+        #expect(versions.installedItems.first?.result == .success(CodexVersionReader.minimumAppServerVersion))
 
         let ready = directory.url.appendingPathComponent("ready")
         let startup = AppServerStartup(environment: environment, installations: installations, probeConnection: {
@@ -252,7 +252,7 @@ struct AppServerStartupTests {
         #expect(FileManager.default.fileExists(atPath: marker.path))
     }
 
-    @Test(arguments: ["0.161.0", "0.162.0-alpha.17.2", "unrecognized", "absent"])
+    @Test(arguments: ["0.164.0", "0.165.0-alpha.17.2", "unrecognized", "absent"])
     func selectsSupportedBundledVersionBeforeLaunching(cliVersion: String) async throws {
         let directory = try TestDirectory()
         defer { try? directory.remove() }
@@ -282,7 +282,7 @@ struct AppServerStartupTests {
         let directory = try TestDirectory()
         defer { try? directory.remove() }
         let command = try directory.executable("""
-        if [ "$1" = '--version' ]; then printf 'codex-cli 0.161.0'; exit 0; fi
+        if [ "$1" = '--version' ]; then printf 'codex-cli 0.164.0'; exit 0; fi
         printf unexpected > "$PROCESS_TEST_DIR/called"
         """)
         let startup = AppServerStartup(
@@ -293,7 +293,7 @@ struct AppServerStartupTests {
             try await startup.ensureStarted()
             Issue.record("Expected minimum version rejection")
         } catch let AppServerError.unsupportedVersion(minimum) {
-            #expect(minimum == "0.162.0")
+            #expect(minimum == "0.165.0")
         }
         #expect(!FileManager.default.fileExists(atPath: directory.url.appendingPathComponent("called").path))
     }
@@ -460,7 +460,7 @@ struct AppServerStartupTests {
         }
         _ = try directory.write("allow", to: "allow")
         if manual {
-            #expect(try await service.reconnect().version == "0.162.0")
+            #expect(try await service.reconnect().version == CodexVersionReader.minimumAppServerVersion)
         } else {
             clock.withLock { $0 = $0.advanced(by: .seconds(60)) }
             let recovered = await service.fetchOutcome()
@@ -477,7 +477,7 @@ struct AppServerStartupTests {
     func existingOldDaemonIsRejectedWithoutStartingAnother(manual: Bool) async throws {
         let server = try AppServerWebSocketFixture { peer in
             let initialize = try peer.readMessage()
-            try peer.reply(to: initialize, result: ["userAgent": "codex/0.161.0"])
+            try peer.reply(to: initialize, result: ["userAgent": "codex/0.164.0"])
         }
         defer { server.close() }
         let startup = AppServerStartup(environment: [:], installations: .init(standalonePath: nil, bundledPath: nil), probeConnection: {})
@@ -488,14 +488,14 @@ struct AppServerStartupTests {
                 Issue.record("Expected actual server version check")
             } catch let error as AppServerError {
                 guard case let .unsupportedVersion(minimum) = error else { throw error }
-                #expect(minimum == "0.162.0")
+                #expect(minimum == "0.165.0")
             }
         } else {
             let result = await service.fetchOutcome()
             guard case let .unsupportedVersion(minimum) = result.outcome else { Issue.record("Expected actual server version check")
                 return
             }
-            #expect(minimum == "0.162.0")
+            #expect(minimum == "0.165.0")
         }
         #expect(await service.currentConnectionInfo() == nil)
         try server.finish()
@@ -520,7 +520,7 @@ struct AppServerStartupTests {
 
     private static func executable(in directory: TestDirectory, _ body: String, named name: String = "fake codex") throws -> URL {
         try directory.executable("""
-        if [ "$1" = '--version' ]; then printf 'codex-cli 0.162.0'; exit 0; fi
+        if [ "$1" = '--version' ]; then printf 'codex-cli \(CodexVersionReader.minimumAppServerVersion)'; exit 0; fi
         \(body)
         """, named: name)
     }

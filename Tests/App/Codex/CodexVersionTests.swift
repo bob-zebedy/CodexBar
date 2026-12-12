@@ -3,10 +3,11 @@ import Testing
 
 struct CodexVersionTests {
     @Test(arguments: [
-        ("0.161.0", false),
-        ("0.162.0-alpha.2", false),
-        ("0.162.0", true),
-        ("0.162.1", true)
+        ("0.164.0", false),
+        ("0.165.0-alpha.2", false),
+        ("0.165.0-rc.1", false),
+        ("0.165.0", true),
+        ("0.165.1", true)
     ])
     func appServerRequiresMinimumVersion(_ version: String, _ expected: Bool) {
         #expect(CodexVersionReader.isVersion(version, atLeast: CodexVersionReader.minimumAppServerVersion) == expected)

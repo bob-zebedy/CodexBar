@@ -67,8 +67,7 @@ struct CodexStatusServiceTests {
                 try #require(request["method"] as? String == method)
                 try peer.reply(to: request, result: result)
             }
-            try respond("initialize", ["userAgent": "codex/0.162.0"])
-            _ = try peer.readMessage()
+            try peer.completeInitialization()
             let firstAccount: [String: Any] = ["account": ["type": "chatgpt", "email": "a@example.test", "planType": "pro"]]
             let secondAccount: [String: Any] = ["account": ["type": "chatgpt", "email": "b@example.test", "planType": "pro"]]
             try respond("account/read", firstAccount)
@@ -124,8 +123,7 @@ struct CodexStatusServiceTests {
     @Test(arguments: ["account/rateLimits/read", "account/usage/read"])
     func accountChangeDoesNotRenewAuthenticationBudget(authMethod: String) async throws {
         let server = try AppServerWebSocketFixture { peer in
-            try peer.reply(to: peer.readMessage(), result: ["userAgent": "codex/0.162.0"])
-            _ = try peer.readMessage()
+            try peer.completeInitialization()
             try peer.reply(to: peer.readMessage(), result: ["account": ["type": "chatgpt", "email": "a@example.test", "planType": "pro"]])
             if authMethod == "account/usage/read" {
                 try peer.reply(to: peer.readMessage(), result: ["rateLimits": [:], "ordinaryUsageAllowed": true])
@@ -256,10 +254,11 @@ struct CodexStatusServiceTests {
     @Test(arguments: ["authentication", "invalidPayload", "unsupportedVersion"], [false, true])
     func connectionFailurePreservesFetchStageAndOperationError(failure: String, readsConfiguration: Bool) async throws {
         let server = try AppServerWebSocketFixture { peer in
-            let initialize = try peer.readMessage()
-            try peer.reply(to: initialize, result: ["userAgent": failure == "unsupportedVersion" ? "codex/0.161.0" : "codex/0.162.0"])
-            guard failure != "unsupportedVersion" else { return }
-            #expect(try peer.readMessage()["method"] as? String == "initialized")
+            if failure == "unsupportedVersion" {
+                try peer.reply(to: peer.readMessage(), result: ["userAgent": "codex/0.164.0"])
+                return
+            }
+            try peer.completeInitialization()
             let account = try peer.readMessage()
             #expect(account["method"] as? String == "account/read")
             if failure == "authentication" {

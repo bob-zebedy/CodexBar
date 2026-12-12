@@ -104,12 +104,12 @@ struct AppServerSessionTests {
 
     @Test(arguments: [
         ("shared", nil),
-        ("shared", "0.162.0"),
+        ("shared", "0.165.0"),
         ("shared", "codex/"),
         ("shared", "codex/invalid"),
-        ("shared", "codex/0.159.0"),
+        ("shared", "codex/0.164.0"),
         ("account", "codex/invalid"),
-        ("account", "codex/0.159.0")
+        ("account", "codex/0.164.0")
     ] as [(String, String?)])
     func connectionsShareHandshakeValidation(_ connection: String, userAgent: String?) throws {
         let server = try AppServerWebSocketFixture { peer in
@@ -131,7 +131,7 @@ struct AppServerSessionTests {
             }
             Issue.record("Expected handshake rejection")
         } catch let error as AppServerError {
-            if userAgent == "codex/0.159.0" {
+            if userAgent == "codex/0.164.0" {
                 guard case .unsupportedVersion = error else { Issue.record("Wrong error: \(error)")
                     return
                 }
@@ -216,7 +216,7 @@ struct AppServerSessionTests {
             let initialize = try peer.readMessage()
             #expect(initialize["method"] as? String == "initialize")
             try peer.send(["id": true, "result": ["userAgent": "invalid"]])
-            try peer.reply(to: initialize, result: ["userAgent": supported ? "codex/0.162.0" : "codex/0.159.0"])
+            try peer.reply(to: initialize, result: ["userAgent": supported ? "codex/0.165.0" : "codex/0.164.0"])
             if supported {
                 #expect(try peer.readMessage()["method"] as? String == "initialized")
                 for _ in 0 ..< 4 {
@@ -453,7 +453,7 @@ struct AppServerSessionTests {
             let initialize = try peer.readMessage()
             #expect(initialize["method"] as? String == "initialize")
             #expect((initialize["params"] as? [String: Any])?["capabilities"] as? [String: Bool] == ["experimentalApi": false])
-            try peer.reply(to: initialize, result: ["userAgent": "codex/0.162.0"])
+            try peer.reply(to: initialize, result: ["userAgent": "codex/0.165.0"])
             #expect(try peer.readMessage()["method"] as? String == "initialized")
             let account = try peer.readMessage()
             #expect(account["method"] as? String == "account/read")
@@ -463,7 +463,7 @@ struct AppServerSessionTests {
         defer { server.close() }
         let session = try AccountSession(socketURL: server.url, logStorage: nil)
         let result = try session.initializeAccount()
-        #expect(result.version == "0.162.0")
+        #expect(result.version == "0.165.0")
         #expect(result.account.account != nil)
         session.close()
         #expect(!session.isOpen)

@@ -1,2 +1,2 @@
 #include "BuildNumber.xcconfig"
-MARKETING_VERSION = 5.3.3
+MARKETING_VERSION = 5.3.4

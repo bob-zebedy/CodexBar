@@ -119,7 +119,7 @@ struct BridgeControlConnectionTests {
         let server = try AppServerWebSocketFixture { peer in
             let handshake = try peer.readMessage()
             try peer.send(["id": true, "result": ["userAgent": "invalid"]])
-            try peer.reply(to: handshake, result: ["userAgent": "codex/0.162.0"])
+            try peer.replyToInitialize(handshake)
             #expect(try peer.readMessage()["method"] as? String == "initialized")
             #expect(try peer.readPayload(opcode: 1) == expected)
             try peer.send(["id": 2, "result": ["ok": true]])
@@ -210,7 +210,7 @@ struct BridgeControlConnectionTests {
             let handshake = try peer.readMessage()
             let capabilities: NSDictionary = ["experimentalApi": false, "extensions": ["openai/form": [:], "openai/elicitation": ["form": [:]], "openai/standard-form-input": [:]]]
             #expect((handshake["params"] as? [String: Any])?["capabilities"] as? NSDictionary == capabilities)
-            try peer.reply(to: handshake, result: ["userAgent": "codex/0.162.0"])
+            try peer.replyToInitialize(handshake)
             #expect(try peer.readMessage()["method"] as? String == "initialized")
             _ = try read()
             try peer.sendRaw(Data(threadReply.utf8))
@@ -329,7 +329,7 @@ struct BridgeControlConnectionTests {
         let server = try AppServerWebSocketFixture { peer in
             let initialize = try peer.readMessage()
             try peer.sendRaw(request.data())
-            try peer.reply(to: initialize, result: ["userAgent": "codex/0.162.0"])
+            try peer.replyToInitialize(initialize)
             #expect(try peer.readMessage()["method"] as? String == "initialized")
             let response = try JSONDecoder().decode(BridgeJSON.self, from: peer.readPayload(opcode: 1))
             #expect(response == ["id": "q", "result": result])

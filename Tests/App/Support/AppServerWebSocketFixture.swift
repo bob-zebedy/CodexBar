@@ -98,10 +98,13 @@ final nonisolated class AppServerWebSocketFixture: @unchecked Sendable {
             try write(response?(accept) ?? Data("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: \(accept)\r\n\r\n".utf8))
         }
 
-        func completeInitialization() throws {
-            let request = try readMessage()
+        func replyToInitialize(_ request: [String: Any]) throws {
             try #require(request["method"] as? String == "initialize")
-            try reply(to: request, result: ["userAgent": "codex/0.162.0"])
+            try reply(to: request, result: ["userAgent": "codex/\(CodexVersionReader.minimumAppServerVersion)"])
+        }
+
+        func completeInitialization() throws {
+            try replyToInitialize(readMessage())
             let notification = try readMessage()
             try #require(notification["method"] as? String == "initialized")
         }

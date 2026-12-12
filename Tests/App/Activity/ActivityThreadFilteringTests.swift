@@ -11,7 +11,7 @@ struct ActivityThreadFilteringTests {
         let normalSources = ["missing", "null", "THREAD_TITLE", "future_source"]
         let requests = Mutex([String: Int]())
         let server = try AppServerWebSocketFixture { peer in
-            try Self.initialize(peer)
+            try peer.completeInitialization()
             var discovery = 0
             while let request = try? peer.readMessage() {
                 let method = request["method"] as? String ?? ""
@@ -94,7 +94,7 @@ struct ActivityThreadFilteringTests {
         let stage = Mutex(0)
         let requests = Mutex([String: Int]())
         let server = try AppServerWebSocketFixture(connections: reconnect ? 2 : 1) { peer in
-            try Self.initialize(peer)
+            try peer.completeInitialization()
             while let request = try? peer.readMessage() {
                 let method = request["method"] as? String ?? ""
                 requests.withLock { $0[method, default: 0] += 1 }
@@ -148,12 +148,6 @@ struct ActivityThreadFilteringTests {
         #expect(requests.withLock { $0["thread/read"] } == 2)
         #expect(requests.withLock { $0["thread/resume"] } == 1)
         #expect(requests.withLock { $0["thread/turns/list"] } == 1)
-    }
-
-    private nonisolated static func initialize(_ peer: AppServerWebSocketFixture.Peer) throws {
-        let request = try peer.readMessage()
-        try peer.reply(to: request, result: ["userAgent": "codex/0.165.0"])
-        _ = try peer.readMessage()
     }
 
     private nonisolated static func thread(_ id: String, source: String) -> [String: Any] {

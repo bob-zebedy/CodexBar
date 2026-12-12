@@ -439,7 +439,7 @@ struct ActivityReconciliationTests {
                 return $0
             }
             switch method {
-            case "initialize": try peer.reply(to: request, result: ["userAgent": "codex/0.165.0"])
+            case "initialize": try peer.replyToInitialize(request)
             case "initialized": break
             case "thread/loaded/list":
                 if let method = snapshot.missingNotification {

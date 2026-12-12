@@ -107,7 +107,7 @@ struct AccountNotificationTests {
         model.startAutoRefresh()
         #expect(try await waitForCondition(timeout: .seconds(3), pollInterval: .milliseconds(10)) { model.loadState == .notLoggedIn && !model.isRefreshing })
         let maintenanceClock = model.autoRefreshCountdownStartedAt
-        #expect(await service.currentConnectionInfo()?.version == "0.162.0")
+        #expect(await service.currentConnectionInfo()?.version == CodexVersionReader.minimumAppServerVersion)
         login.signal()
         #expect(try await waitForCondition(timeout: .seconds(3), pollInterval: .milliseconds(10)) { model.snapshot != nil && !model.isRefreshing })
         #expect(model.lastRefreshTrigger == .accountNotification)
@@ -116,7 +116,7 @@ struct AccountNotificationTests {
         #expect(try await waitForCondition(timeout: .seconds(3), pollInterval: .milliseconds(10)) { model.loadState == .notLoggedIn && !model.isRefreshing })
         #expect(model.snapshot == nil)
         #expect(model.autoRefreshCountdownStartedAt == maintenanceClock)
-        #expect(await service.currentConnectionInfo()?.version == "0.162.0")
+        #expect(await service.currentConnectionInfo()?.version == CodexVersionReader.minimumAppServerVersion)
         release.signal()
         try server.finish()
     }
@@ -226,7 +226,7 @@ struct AccountNotificationTests {
             while let request = try? peer.readMessage() {
                 let phase = phase.withLock { $0 }
                 switch request["method"] as? String {
-                case "initialize": try peer.reply(to: request, result: ["userAgent": "codex/0.162.0"])
+                case "initialize": try peer.replyToInitialize(request)
                 case "initialized": continue
                 case "account/read":
                     let account: Any = phase == 1 && disappearance == "logout" ? NSNull() : [
@@ -291,7 +291,7 @@ struct AccountNotificationTests {
             while let request = try? peer.readMessage() {
                 let phase = phase.withLock { $0 }
                 switch request["method"] as? String {
-                case "initialize": try peer.reply(to: request, result: ["userAgent": "codex/0.162.0"])
+                case "initialize": try peer.replyToInitialize(request)
                 case "initialized": continue
                 case "account/read":
                     try peer.reply(to: request, result: ["account": ["type": "chatgpt", "email": "a@example.test", "planType": "pro"]])

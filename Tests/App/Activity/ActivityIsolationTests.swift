@@ -9,8 +9,7 @@ struct ActivityIsolationTests {
         defer { try? directory.remove() }
         let now = Date().addingTimeInterval(-60)
         let server = try AppServerWebSocketFixture { peer in
-            try peer.reply(to: peer.readMessage(), result: ["userAgent": "codex/0.162.1"])
-            _ = try peer.readMessage()
+            try peer.completeInitialization()
             var emitted = false
             while let request = try? peer.readMessage() {
                 switch request["method"] as? String {

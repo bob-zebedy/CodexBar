@@ -183,7 +183,7 @@ actor CodexVersionService {
 /// Codex 版本号的提取与语义版本比较
 nonisolated enum CodexVersionReader {
     /// 启动候选和各条 app-server 连接都按这个最低版本校验, 包括 Bridge 和历史回填
-    static let minimumAppServerVersion = "0.162.0"
+    static let minimumAppServerVersion = "0.165.0"
 
     /// 从 `codex --version` 的输出中提取用户可读版本号
     static func displayVersion(from output: String) -> String {

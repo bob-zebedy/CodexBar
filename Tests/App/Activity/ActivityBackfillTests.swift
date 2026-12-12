@@ -310,9 +310,8 @@ struct ActivityBackfillTests {
     @discardableResult
     private nonisolated static func initialize(_ peer: AppServerWebSocketFixture.Peer) throws -> String? {
         let request = try peer.readMessage()
-        #expect(request["method"] as? String == "initialize")
         let client = (request["params"] as? [String: Any])?["clientInfo"] as? [String: Any]
-        try peer.reply(to: request, result: ["userAgent": "codex/0.162.0"])
+        try peer.replyToInitialize(request)
         #expect(try peer.readMessage()["method"] as? String == "initialized")
         return client?["name"] as? String
     }

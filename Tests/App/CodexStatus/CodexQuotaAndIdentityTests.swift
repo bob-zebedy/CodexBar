@@ -3,6 +3,14 @@ import Foundation
 import Testing
 
 struct CodexQuotaAndIdentityTests {
+    @Test func googleCloudAccountKeepsItsProtocolIdentity() throws {
+        let response = try TestFixtures.decode(AccountReadResponse.self, #"{"account":{"type":"gcp"}}"#)
+        let snapshot = try CodexQuotaSnapshot(accountResponse: response, rateLimitsResponse: nil)
+        #expect(snapshot.accountLabel == "Google Cloud")
+        #expect(snapshot.account.type == "gcp")
+        #expect(!snapshot.account.hasEmail)
+    }
+
     @MainActor
     @Test func ordinaryUsagePermissionReachesStatusIconWithoutInferringFromQuota() throws {
         let presentation = StatusItemIconPresentation()
