@@ -67,7 +67,7 @@ struct AppServerLogTests {
                 return count == 1
             }
             if firstRead {
-                // 仅暂停存储队列, 让主 actor 在读取完成前停止观察, 验证在途读取结果不会再发布
+                // 暂停存储队列, 让主 actor 在读取结束前停止观察, 随后返回的结果应被丢弃
                 #expect(release.wait(timeout: .now() + 5) == .success)
             }
             return Date()

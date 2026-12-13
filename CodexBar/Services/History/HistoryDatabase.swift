@@ -115,7 +115,7 @@ final nonisolated class HistoryDatabase {
         guard !changes.missing.isEmpty || !changes.obsolete.isEmpty else { return }
 
         try transaction {
-            // 等待写锁期间其他连接可能已更新索引, 锁内重新读取后再执行差异
+            // 等待写锁期间其他连接可能已更新索引, 取得锁后再查一次, 只改仍有差异的部分
             let changes = try eventIndexChanges()
             for (name, definition) in changes.missing.sorted(by: { $0.key < $1.key }) {
                 try execute("CREATE INDEX \(Self.quotedIdentifier(name)) ON events \(definition)")
@@ -201,7 +201,7 @@ final nonisolated class HistoryDatabase {
                 latest = try HistoryEventRecord.decode(from: Self.data($0, at: 0)).tokenUsage
             }
             guard latest?.current.total != sample.current.total || latest?.turnID != sample.turnID else { return }
-            // 不可比较的累计值只建立新基线, 不将上下文估算或回退当成消耗
+            // 累计值回退或各项增量不一致时只更新基线, 避免把上下文估算算成消耗
             var previous = latest?.current.total ?? sample.current.total
             if sample.current.total.subtractingCounters(previous) == nil {
                 previous = sample.current.total
@@ -277,7 +277,7 @@ final nonisolated class HistoryDatabase {
         }
     }
 
-    // MARK: - 每日聚合与读取进度
+    // MARK: - 每日活动统计
 
     func activityDataAggregates() throws -> [ActivityDataAggregate] {
         var values: [ActivityDataAggregate] = []
@@ -289,7 +289,7 @@ final nonisolated class HistoryDatabase {
         return values
     }
 
-    /// 等待重算的日期仍可显示旧汇总, 上传时跳过这些日期
+    /// 旧汇总仍可展示, 版本过期或尚有事件未处理的日期需要重算后才能上传
     func pendingActivityDataDates(collectAggregate: (ActivityDataAggregate) -> Void = { _ in }) throws -> [String] {
         var dates: [String] = []
         try query("""
@@ -328,7 +328,7 @@ final nonisolated class HistoryDatabase {
             }
             var accumulator = base.map { ActivityDataAccumulator(appending: $0) }
                 ?? ActivityDataAccumulator(rebuilding: date)
-            // ID 已压缩时按位置顺序先恢复旧身份, 只有原进度之后的事件才计入增量
+            // 旧汇总只保留数量时, 先重放旧事件恢复去重所需的 ID, 再累计原进度之后的新事件
             let previousPosition = base?.position ?? 0
             let startPosition = base?.supportsIncrementalAggregation == false ? 0 : previousPosition
             var position = previousPosition
@@ -351,6 +351,8 @@ final nonisolated class HistoryDatabase {
             return aggregate
         }
     }
+
+    // MARK: - 每日 Token 用量
 
     func tokenUsageDates(in dateKeys: [String]) throws -> [String] {
         let requested = Set(dateKeys).sorted()
@@ -376,7 +378,7 @@ final nonisolated class HistoryDatabase {
         return result
     }
 
-    /// 等待重算的日期仍可显示旧汇总, 上传时跳过这些日期
+    /// 只检查已有用量汇总或原始观测的日期, 其他日期没有可重算的用量
     func pendingTokenUsageDates(collectAggregate: (TokenUsageAggregate) -> Void = { _ in }) throws -> [String] {
         var dates: [String] = []
         try query("""
@@ -401,7 +403,7 @@ final nonisolated class HistoryDatabase {
         return dates
     }
 
-    /// 日期结果和读取位置共同提交, 重放失败时保留之前的日总量
+    /// 日总量和读取位置一起提交, 重放失败时保留上次结果
     func aggregateTokenUsage(date: String, rebuilding: Bool = false) throws -> TokenUsageAggregate {
         try transaction {
             var baseline: TokenUsageAggregate?

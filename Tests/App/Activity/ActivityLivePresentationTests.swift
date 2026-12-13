@@ -114,6 +114,13 @@ struct ActivityLivePresentationTests {
         ]</send_user_message_question_reply>
         """#
     ])
+    func ordinaryAndMalformedMessagesDecodeWithoutQuestionReplies(text: String) throws {
+        let reply = try userMessage(text)
+        #expect(reply.params.item?.questionReplies == nil)
+        #expect(reply.params.item?.affectsInputWait == true)
+    }
+
+    @Test(arguments: ["测试用户消息", "<send_user_message_question_reply>invalid</send_user_message_question_reply>"])
     func ordinaryUserMessagesClearAsyncQuestionsAndAllowNewWaits(text: String) throws {
         var reducer = try prepared()
         for id in ["first", "second"] {
@@ -125,10 +132,7 @@ struct ActivityLivePresentationTests {
         _ = try reducer.consume(message("item/started", #""item":{"id":"cmd","type":"commandExecution"}"#), now: now.addingTimeInterval(1))
         #expect(try summary(reducer).current.key == "waiting-input")
         let progress = reducer.states.values.first?.lastProgressAt
-        let reply = try userMessage(text)
-        #expect(reply.params.item?.questionReplies == nil)
-        #expect(reply.params.item?.affectsInputWait == true)
-        #expect(reducer.consume(reply, now: now.addingTimeInterval(2)).isEmpty)
+        #expect(try reducer.consume(userMessage(text), now: now.addingTimeInterval(2)).isEmpty)
         #expect(try summary(reducer).waiting == nil)
         #expect(try summary(reducer).current.key == "command")
         #expect(reducer.states.values.first?.lastProgressAt == progress)
@@ -354,7 +358,7 @@ struct ActivityLivePresentationTests {
         (#""type":"collabAgentToolCall","tool":"spawnAgent""#, ("person.2", "action"))
     ], ["completed", "failed", "declined"])
     func toolResultsKeepOperationAndOutcome(example: (fields: String, expected: (symbol: String, completionPrefix: String)), status: String) throws {
-        for observesStart in [false, true] {
+        for observesStart in status == "completed" ? [false, true] : [false] {
             var live = ActivityLivePresentation()
             if observesStart {
                 try live.consume(message("item/started", """

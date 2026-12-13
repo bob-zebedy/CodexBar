@@ -102,6 +102,8 @@ nonisolated struct ActivityDataAccumulator {
     }
 }
 
+// MARK: - 每日汇总与标识保留
+
 /// 会话和轮次的 ID 超出保留期后, 每日汇总仍保存各自的去重数量
 nonisolated struct ActivityDataAggregate: Codable, Equatable {
     static let schemaVersion = 1
@@ -110,6 +112,7 @@ nonisolated struct ActivityDataAggregate: Codable, Equatable {
     var position: Int64 = 0
 
     let date: String
+    // 事件计数缺失表示历史来源不可用, 明确记录的 0 才表示当天没有这类事件
     var eventCount: Int?
     var turnStartedCount: Int?
     var turnCompletedCount: Int?
@@ -121,6 +124,7 @@ nonisolated struct ActivityDataAggregate: Codable, Equatable {
     var compactionCompletedCount: Int?
     var subagentStartedCount: Int?
     var subagentEndedCount: Int?
+    // 保留完整 ID 时按集合去重, 超过保留期后才把数量存进这两个字段
     var threadCount: Int?
     var turnCount: Int?
     var projectCounts: [String: Int]

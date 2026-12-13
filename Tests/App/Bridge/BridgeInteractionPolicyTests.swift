@@ -104,6 +104,8 @@ struct BridgeInteractionPolicyTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: path.path).count == 2)
     }
 
+    // MARK: - 交互任务的授权与取消
+
     @Test(.tags(.integration)) func interactiveTaskRequiresBothConsentAndConfigurationAndCanBeRevoked() async throws {
         let directory = try TestDirectory()
         defer { try? directory.remove() }
@@ -284,6 +286,8 @@ struct BridgeInteractionPolicyTests {
         }
     }
 
+    // MARK: - 客户端能力与权限变更
+
     @Test func urlAndStandardFormsAdvertiseOnlyApplicableExtensions() {
         let all = Set(BridgeElicitationMode.allCases)
         #expect(Set(BridgeFormCapabilities(all, standardInput: true).extensions.keys) == ["openai/form", "openai/elicitation", "openai/standard-form-input"])
@@ -394,6 +398,8 @@ struct BridgeInteractionPolicyTests {
         await runtime.shutdown()
     }
 }
+
+// MARK: - 模拟确认与上游连接
 
 private final class StartConfirmation {
     let shown = TestCheckpoint()

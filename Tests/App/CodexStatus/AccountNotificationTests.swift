@@ -69,6 +69,8 @@ struct AccountNotificationTests {
         try server.finish()
     }
 
+    // MARK: - 登录变化与刷新调度
+
     @Test func signedOutConnectionReceivesLoginAndRefreshesWithoutNewHandshake() async throws {
         let release = DispatchSemaphore(value: 0)
         let login = DispatchSemaphore(value: 0)
@@ -211,6 +213,8 @@ struct AccountNotificationTests {
         release.signal()
         try server.finish()
     }
+
+    // MARK: - 额度窗口的提醒去重
 
     @Test(arguments: ["window", "account", "logout"])
     func returningQuotaWindowStartsAFreshObservation(disappearance: String) async throws {

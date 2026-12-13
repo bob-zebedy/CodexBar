@@ -46,14 +46,13 @@ final class NotificationService: NSObject {
     private var sentDedupKeys: [String]
     private var submittingDedupKeys = Set<String>()
 
-    /// 低额度判定依据的两个设置项
-    /// @Published 在 willSet 中回调, settings 属性尚未更新, 需使用调用方传入的回调参数
+    /// 低额度设置的 @Published 回调先于属性写入, 判断时要用回调传入的新值
     private struct LowQuotaConditions {
         let isEnabled: Bool
         let thresholdPercent: Int
     }
 
-    /// 额度刷新期间设置不变, 可以直接读取当前值
+    /// 刷新额度时可直接读取已保存的设置
     private var currentLowQuotaConditions: LowQuotaConditions {
         LowQuotaConditions(
             isEnabled: settings.isLowQuotaEnabled,
@@ -61,7 +60,7 @@ final class NotificationService: NSObject {
         )
     }
 
-    /// 可信快照中每个额度窗口的观察状态; 窗口消失后重现会获得新的生命周期标记
+    /// 额度窗口消失后再出现时分配新标记, 旧的通知回调不能改变新窗口的状态
     private var quotaWindowObservations: [String: QuotaWindowObservation] = [:]
 
     init(
@@ -147,7 +146,7 @@ final class NotificationService: NSObject {
                 return nil
             }
             let taskID = task.id
-            // 同一任务的每次等待使用独立通知身份, 旧提交完成后只能撤回自己
+            // 同一任务每次等待都使用独立的通知标识, 旧请求完成后只能撤回自己的通知
             let identifier = "taskWaiting|\(UUID().uuidString)"
             if let previous = taskWaitingNotificationIdentifiers.updateValue(identifier, forKey: taskID) {
                 removeNotifications(withIdentifiers: [previous])
@@ -255,7 +254,7 @@ final class NotificationService: NSObject {
         removeNotifications(withIdentifiers: [identifier])
     }
 
-    // MARK: - 快照处理
+    // MARK: - 额度快照与低额度提醒
 
     private func handleSnapshot(_ snapshot: CodexQuotaSnapshot?) {
         guard let snapshot else {
@@ -267,7 +266,7 @@ final class NotificationService: NSObject {
 
         latestQuotaSnapshot = snapshot
 
-        // stale 快照是旧缓存, 不参与额度判定, 避免误报
+        // 缓存的额度可能已过时, 不据此发送提醒
         if !snapshot.isRateLimitsStale {
             processQuotaWindows(snapshot, lowQuota: currentLowQuotaConditions)
         }
@@ -297,7 +296,7 @@ final class NotificationService: NSObject {
         }
     }
 
-    /// 枚举可信快照中有数据的额度窗口, 共用窗口过滤和 stateKey 生成规则
+    /// 额度提醒共用窗口筛选条件和 stateKey 生成规则
     private func forEachQuotaWindowWithData(
         in snapshot: CodexQuotaSnapshot,
         _ body: (QuotaWindow, CodexQuotaLimitSnapshot, String) -> Void
@@ -315,8 +314,7 @@ final class NotificationService: NSObject {
         }
     }
 
-    /// 设置刚变就按新值重判一次, 不必等下一个刷新周期
-    /// 清除上次观察后使用新阈值判定, 使当前额度达到新阈值时立即触发提醒
+    /// 先清除旧阈值下的观察结果, 再用当前额度和新阈值判断是否需要立即提醒
     private func reevaluateLowQuota(_ conditions: LowQuotaConditions) {
         guard settings.canDeliver,
               conditions.isEnabled,
@@ -475,12 +473,10 @@ final class NotificationService: NSObject {
         )
     }
 
-    // MARK: - 低电量保护
+    // MARK: - 防睡眠提醒
 
-    /// 由 KeepAliveController 在低电量触发睡眠恢复且恢复成功后调用
-    /// 调用方负责每轮低电量只通知一次, 电量回到解除门槛以上才开始下一轮, 此处无需再次去重
-    /// 调用方在提交完成前保留空闲断言, 避免系统先进入空闲睡眠
-    /// 返回提交结果, 调用方仅在成功时标记本轮已通知
+    /// 系统睡眠策略恢复后才提交提醒, 等待提交期间由 KeepAliveController 保留空闲断言
+    /// 只有提交成功才算本轮低电量已提醒
     func notifyLowBatteryProtection(percent: Int) async -> Bool {
         guard settings.canDeliver, settings.isLowBatteryEnabled else {
             return false
@@ -493,10 +489,7 @@ final class NotificationService: NSObject {
         )?.value ?? false
     }
 
-    // MARK: - 防睡眠时长上限
-
-    /// 由 KeepAliveController 在达到时长上限且睡眠恢复成功之后调用
-    /// 调用方在提交完成前保留空闲断言, 与低电量通知一致
+    /// 达到时长上限后也要等系统睡眠策略恢复成功再通知
     func notifyKeepAliveLimitReached(durationText: String) async -> Bool {
         guard settings.canDeliver, settings.isKeepAliveLimitEnabled else {
             return false
@@ -600,12 +593,10 @@ final class NotificationService: NSObject {
 
     // MARK: - 发送与文案
 
-    /// 统一提交通知, 处理去重, 时效判定和失败回调
-    /// 去重在创建异步任务前完成, 避免连续调用重复提交
+    /// 创建异步任务前先登记去重键, 避免连续调用重复提交
+    /// 日志只记录 kind, 标题和正文可能含有项目名或任务信息
     ///
-    /// 日志只记录 kind, 不记录包含项目名和任务信息的 title 与 body
-    ///
-    /// - Returns: 提交任务, 调用方可 await 其 value 获取提交结果
+    /// - Returns: 重复请求返回 nil, 其余请求可等待任务结束以确认提交结果
     @discardableResult
     private func send(
         _ notification: NotificationContent,
@@ -686,7 +677,7 @@ final class NotificationService: NSObject {
             do {
                 try await delivery.add(request)
                 guard isStillRelevant?() != false else {
-                    // 投递后任务状态又变了, 撤回避免用户看到过期提醒
+                    // 提交期间任务状态可能改变, 提醒过期就撤回
                     let details = LogFields.joined(
                         "kind=\(kind)",
                         "reason=obsolete"
@@ -705,7 +696,7 @@ final class NotificationService: NSObject {
             }
         }
 
-        // 重试耗尽后才记录失败日志, 单次失败继续重试
+        // 重试次数用完后再记录失败, 避免同一条通知重复报错
         let details = LogFields.joined(
             "kind=\(kind)",
             "reason=retryExhausted"
@@ -826,7 +817,7 @@ extension NotificationService: UNUserNotificationCenterDelegate {
     }
 }
 
-/// 只调度一个待检查时刻, 目标时刻不变时复用 Task, 避免每次快照更新都取消并重建任务
+/// 同一时刻只保留一个检查任务, 目标时间没有变化时沿用现有任务
 @MainActor
 private final class ReminderCheckScheduler {
     private var task: Task<Void, Never>?

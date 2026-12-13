@@ -1,8 +1,8 @@
 import Foundation
 
-/// JSON-RPC 交互日志: 带 id 的请求先记录为进行中
-/// 响应或错误到达后回填到同一条
-/// 无需配对的消息单独记录, request 和 detail 分别保留发送与接收内容
+/// 带 id 的 JSON-RPC 请求先记为进行中, 收到响应或错误后更新原记录
+/// 无需配对的消息单独记录
+/// request 保存发送内容, detail 保存接收内容
 nonisolated struct AppServerLogEntry: Identifiable, Equatable, Codable, Sendable {
     enum Source: String, Codable, Sendable {
         case request

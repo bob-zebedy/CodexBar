@@ -27,7 +27,7 @@ struct HistoryDatabaseStoreTests {
             observedAt: Date(), threadID: "thread", turnID: "turn", turnStartedAt: nil, current: TokenUsageUpdate(total: .zero, last: .zero)
         )
         try await store.access {
-            // TEMP 触发器只对创建它的连接生效
+            // TEMP 触发器只在创建它的连接上生效, 可用来判断是否复用了原连接
             try $0.execute("CREATE TEMP TRIGGER reject_event BEFORE INSERT ON main.events BEGIN SELECT RAISE(ABORT, 'injected failure'); END")
         }
         await #expect(throws: (any Error).self) { try await recorder.record(event: event) }

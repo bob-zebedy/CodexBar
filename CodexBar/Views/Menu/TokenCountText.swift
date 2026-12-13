@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// token 数字展示组件, 负责 K/M/B 缩写和数字滚动过渡
+/// Token 数量的缩写和数字过渡
 struct TokenCountText: View {
     @Environment(\.contentAnimationsEnabled) private var allowsAnimations
     let tokens: Int

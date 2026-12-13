@@ -26,7 +26,7 @@ final class SettingsHelpPresenter {
         let measuringController = NSHostingController(rootView: content)
         measuringController.sizingOptions = []
 
-        // 测量宿主不接入窗口, 只排版文字, 避免表面效果参与无界高度的测量
+        // 离屏宿主只测量文字, 避免把背景效果算进提示高度
         let fittingSize = measuringController.sizeThatFits(in: CGSize(
             width: maximumWidth,
             height: .greatestFiniteMagnitude
@@ -39,7 +39,7 @@ final class SettingsHelpPresenter {
             height: fittingSize.height.rounded(.up)
         )
 
-        // 提示不参与焦点与鼠标命中, 避免收起设置子面板或触发反复进入和移出
+        // 提示不接收焦点或鼠标事件, 以免子面板失焦或反复触发鼠标进出
         let panel = SidePanelSupport.makePanel(initialSize: size, ignoresMouseEvents: true)
         let contentFrame = NSRect(origin: .zero, size: size)
         let hostingView = NSHostingView(

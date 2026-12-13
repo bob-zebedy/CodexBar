@@ -2,7 +2,7 @@ import AppKit
 import Combine
 import SwiftUI
 
-/// 菜单栏入口控制器, 统一管理状态图标, 菜单面板, 右键菜单和全局快捷键
+/// 管理状态图标, 菜单面板, 右键菜单和全局快捷键
 @MainActor
 final class StatusItemController: NSObject, NSMenuDelegate {
     typealias SettingsWindowFactory = @MainActor (@escaping () -> NSScreen?) -> SettingsWindowController?
@@ -112,7 +112,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         super.init()
     }
 
-    // MARK: - 装配与对外入口
+    // MARK: - 菜单栏与窗口入口
 
     func install() {
         configureStatusButton()
@@ -142,7 +142,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         openSettings()
     }
 
-    /// 点击通知时, 按快捷键的处理流程打开尚未显示的面板, 必要时使用 fallback 面板
+    /// 点击通知只打开尚未展开的菜单, 与快捷键共用锚点和备用面板
     func openMenuSurfaceFromNotification() {
         guard menuSurfaceWillOpenOnToggle else {
             return
@@ -375,7 +375,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         )
     }
 
-    /// 重置进度按墙上时间计算下一次刷新
+    /// 根据当前时间和额度重置时间安排下一次图标刷新
     private func scheduleStatusIconRefresh() {
         statusIconRefreshTask?.cancel()
         statusIconRefreshTask = nil
@@ -722,7 +722,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         scheduleAuxiliaryWindowKeyFocusRestore()
     }
 
-    /// 侧边面板列表, 新增面板后共用互斥显隐和点击区域判定
+    /// 面板互斥和点击范围检查共用这份列表
     private var sideDetailPanels: [MenuSideDetailPanel] {
         [heatmapDetailPanelController, resetCreditsPanelController, activityCenterPanelController]
     }
@@ -905,7 +905,7 @@ extension StatusItemController: NSPopoverDelegate {
     }
 }
 
-/// 菜单侧边面板接口, 供列表遍历时处理互斥显隐和点击区域判定
+/// 菜单通过这个接口隐藏其他侧边面板, 并判断点击是否落在面板内
 private protocol MenuSideDetailPanel: AnyObject {
     func hide(immediate: Bool)
     func containsScreenPoint(_ screenPoint: NSPoint) -> Bool

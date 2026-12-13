@@ -1,7 +1,7 @@
 import Combine
 import Foundation
 
-/// UI 层的工作流状态, 节流普通刷新, 维护刷新由上层调度器合并
+/// 普通刷新在这里限频, 维护请求由调度器合并
 @MainActor
 final class HistoryViewModel: ObservableObject {
     @Published private(set) var snapshot = HistorySnapshot.empty
@@ -44,8 +44,8 @@ final class HistoryViewModel: ObservableObject {
         )
     }
 
-    /// HistoryWorkScheduler 串行调度每次维护刷新, 此处无需检查并发
-    /// 返回本轮维护计数, 无变化时返回 nil, 调用方据此决定是否记录收尾日志
+    /// 调度器串行执行维护, 这里无需另做并发检查
+    /// 无变化时返回 nil, 调用方据此决定是否记录本轮结果
     func refreshMaintenance(
         synchronize: Bool,
         trigger: LogTrigger

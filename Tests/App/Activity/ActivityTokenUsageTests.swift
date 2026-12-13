@@ -90,6 +90,8 @@ struct ActivityTokenUsageTests {
         #expect(request.tokenUsage(from: states, requiresFinalTokenUsage: false)?.totalTokens == 110)
     }
 
+    // MARK: - 运行中的用量更新
+
     @Test func activeSnapshotsUpdateBeforeCompletionAndKeepCompletedChildReferences() throws {
         let directory = try TestDirectory()
         defer { try? directory.remove() }
@@ -183,6 +185,8 @@ struct ActivityTokenUsageTests {
         #expect(zero.isValid)
         #expect(zero.adding(large) == large)
     }
+
+    // MARK: - 轮次结束后的用量与展示
 
     @Test(arguments: ["current", "earlier", "missing", "other-thread"])
     func completedAndInterruptedTasksReceiveLateUsageWithoutNewTerminalEvents(rootMetadata: String) throws {
@@ -416,6 +420,8 @@ struct ActivityTokenUsageTests {
         #expect(monitor.graph.terminalTokenUsageRequests.isEmpty)
         #expect(monitor.graph.terminalTokenUsageReferences().isEmpty)
     }
+
+    // MARK: - 轮次与用量测试数据
 
     private func reference(_ thread: String, _ turn: String) -> ActivityTurnReference {
         ActivityTurnReference(threadID: thread, turnID: turn)

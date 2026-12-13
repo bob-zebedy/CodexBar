@@ -59,8 +59,8 @@ final class ActivityCenterPanelAnchor {
 
     func layoutChanges(in window: NSWindow) -> AnyPublisher<Void, Never> {
         let notifications = NotificationCenter.default
-        // topOffset 在 willSet 中发出新值, 此时读取属性仍是旧值
-        // AppKit 也会先发出父窗口的移动通知, 再移动子窗口
+        // topOffset 在 willSet 发出新值, 此时直接读取属性仍会得到旧值
+        // AppKit 先通知父窗口移动, 再移动子窗口
         let deferredChanges = Publishers.Merge3(
             $topOffset.dropFirst().map { _ in () },
             notifications.publisher(for: NSWindow.didMoveNotification, object: window).map { _ in () },
@@ -77,7 +77,7 @@ final class ActivityCenterPanelAnchor {
 
     func screenFrame(in window: NSWindow) -> CGRect? {
         guard view?.window === window, let topOffset else { return nil }
-        // Popover 的 hosting view 会先于窗口更新尺寸, 不从该视图转换屏幕坐标
+        // 弹出面板的宿主视图会先于窗口更新尺寸, 取窗口内容区域计算屏幕坐标
         let contentFrame = window.contentRect(forFrameRect: window.frame)
         guard contentFrame.isValidScreenRect, topOffset < contentFrame.height else { return nil }
         return CGRect(x: contentFrame.minX, y: contentFrame.maxY - topOffset - 1, width: contentFrame.width, height: 1)
@@ -109,7 +109,7 @@ struct ActivityCenterPanelAnchorReader: NSViewRepresentable {
 
 // MARK: - 任务中心面板
 
-/// 并发任务中心, 展示等待, 运行, 最近完成和最近终止的任务
+/// 任务中心分别展示等待, 运行, 最近完成和最近终止的任务
 struct ActivityCenterPanelView: View {
     @ObservedObject var activityMonitor: ActivityMonitor
     @ObservedObject var presentationState: ActivityCenterPresentationState

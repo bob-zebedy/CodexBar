@@ -231,7 +231,7 @@ final nonisolated class AppServerSession {
         let parsedObject: Result<[String: Any]?, any Error>
     }
 
-    /// 活动连接分步等响应, 由所属 actor 在等待期间消费推送和处理取消
+    /// 活动连接分段等待响应, 让所属 actor 能在两次读取之间处理推送和取消请求
     func beginRequest(_ method: String, params: [String: Any]) throws -> PendingRequest {
         nextID += 1
         let payload = try AppServerRPC.encode(method: method, id: nextID, params: params)
@@ -518,7 +518,7 @@ final nonisolated class AppServerSession {
             observeNotification(method)
         }
         recordIncoming(data, object: object, matchingResponseID: matchingResponseID)
-        // 布尔值不是有效的 RPC 响应 ID, 跳过这类响应以免把它当成推送
+        // 带布尔 id 的响应既不能匹配请求, 也不能当作推送入队
         if let object, object["method"] == nil,
            object["result"] != nil || object["error"] != nil, AppServerRPC.isBoolean(object["id"]) {
             return nil

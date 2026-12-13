@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// 实时任务摘要, 使用主面板共享的时间
-/// 活动和防睡眠状态由卡片自行观察, 避免刷新整个菜单树
+/// 活动卡片沿用主面板的时钟, 自行观察任务和防睡眠状态
+/// 任务变化时只需刷新卡片
 struct ActivityCard: View {
     @ObservedObject var activityMonitor: ActivityMonitor
     @ObservedObject var centerPresentation: ActivityCenterPresentationState
@@ -15,7 +15,7 @@ struct ActivityCard: View {
     @State private var retainedContent: ActivityCardContent?
     @State private var outgoingContent: ActivityCardContent?
     @State private var cardWidth: CGFloat = 0
-    // 高度仅用于开始手势前的校验, 不让逐帧高度变化使读取宽度的卡片重算
+    // 高度只在手势开始前校验, 避免卡片因逐帧高度变化反复计算宽度
     @State private var cardHeight: CGFloat = 0
     @State private var swipe = ActivityCardSwipe()
     @State private var swipeContent: ActivityCardSwipeContent?
@@ -44,7 +44,7 @@ struct ActivityCard: View {
         centerPresentation.isPresented
     }
 
-    /// 活动源不可用时隐藏防睡眠徽标, 保持状态一致
+    /// 活动源不可用时隐藏防睡眠徽标
     private var showsKeepAliveBadge: Bool {
         keepAliveController.isActivelyPreventingSleep && !showsUnavailableState
     }
@@ -251,6 +251,8 @@ struct ActivityCard: View {
         }
     }
 
+    // MARK: - 分页容器与卡片高度
+
     private func card(_ content: ActivityCardContent) -> some View {
         cardPages(content)
             .background {
@@ -332,9 +334,11 @@ struct ActivityCard: View {
         .fixedSize(horizontal: false, vertical: true)
         // 文字保持自然排版, 页间位移和可见高度由外层控制
         .transaction { $0.animation = nil }
-        // 在内容事务之外统一处理位移, 避免内部文字动画覆盖整张卡片的推入推出
+        // 在内容动画之外处理整页位移, 防止文字过渡改变卡片进出时的动画
         .geometryGroup()
     }
+
+    // MARK: - 状态行与用量排版
 
     private func statusRow(_ content: ActivityCardContent) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -402,7 +406,7 @@ struct ActivityCard: View {
         .union([retainedContent?.taskID].compactMap(\.self))
     }
 
-    /// 徽标组合变化会改变剩余宽度, 相同组合仍保留任务的换行状态
+    /// 徽标组合决定文字可用宽度, 组合相同时保留当前任务的换行状态
     private struct HeaderWrappingKey: Hashable {
         let taskID: UUID
         let hasPin: Bool
@@ -466,7 +470,7 @@ struct ActivityCard: View {
         .frame(minWidth: 0, maxWidth: .infinity)
     }
 
-    // MARK: - 展示内容
+    // MARK: - 从任务快照生成卡片
 
     private func content(for activity: ActivityCardItem, at now: Date) -> ActivityCardContent {
         switch activity {

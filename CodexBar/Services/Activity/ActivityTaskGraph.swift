@@ -1,6 +1,6 @@
 import Foundation
 
-/// reader 独占任务状态, UI 只读取发布的值快照, 不处理原始事件或补查其他缓存
+/// reader 独占任务状态, 界面只读取发布的快照
 nonisolated struct ActivityTaskGraph {
     var tasks: [ActivityTaskKey: ActivityTask] = [:]
     var pendingTerminalTasks: [ActivityTaskKey: PendingTerminalTask] = [:]
@@ -36,13 +36,13 @@ nonisolated struct ActivityTaskGraph {
             guard let since = task.blockingWaitStartedAt else { continue }
             let snapshot = task.snapshot
             waiting[task.displayID] = (snapshot, since)
-            // 提问只存在于实时内存状态, 不产生历史事件, 在生命周期核对后发布
+            // 实时提问不写入历史, 等生命周期核对完再发布
             if snapshot.presentation?.hasBlockingInputRequest == true {
                 transitions.append(.waiting(snapshot, since: since))
             }
         }
         var notified = Set<UUID>()
-        // 事件中的等待只是候选, 提醒必须使用本次核对后的最终状态
+        // 事件到达后等待状态还可能变化, 提醒以本轮核对结果为准
         return transitions.compactMap { transition in
             guard case let .waiting(snapshot, _) = transition else { return transition }
             guard !previouslyWaiting.contains(snapshot.id), let current = waiting[snapshot.id],
@@ -107,6 +107,8 @@ nonisolated struct ActivityTaskGraph {
         pendingSubagentEvents.removeAll { $0.event.timestamp <= childCutoff }
         subagentTurnLinks = subagentTurnLinks.filter { $0.value.retainedAt > childCutoff }
     }
+
+    // MARK: - 任务创建与恢复
 
     mutating func apply(_ event: ActivityDataRecord, source: ActivityEventSource, into transitions: inout [ActivityTransition]) -> ActivityTaskKey? {
         guard event.origin == .main || event.origin == .auxiliary else { return nil }
@@ -188,6 +190,8 @@ nonisolated struct ActivityTaskGraph {
         task.recordProgress(at: event.timestamp)
         tasks[key] = task
     }
+
+    // MARK: - 生命周期核对与回填
 
     private mutating func applyLifecycleState(_ state: TurnLifecycleState, into transitions: inout [ActivityTransition]) {
         let key = ActivityTaskKey(thread: state.requestedThreadID, turn: state.turnID)
@@ -275,6 +279,8 @@ nonisolated struct ActivityTaskGraph {
         task.mergeEffort(state.effort)
     }
 
+    // MARK: - 轮次结束与去重
+
     mutating func finishTask(from event: ActivityDataRecord, source: ActivityEventSource, into transitions: inout [ActivityTransition]) {
         guard let key = ActivityTaskKey(event: event) else { return }
         guard recentEndedDate(for: key) == nil else {
@@ -326,6 +332,7 @@ nonisolated struct ActivityTaskGraph {
             completions.append(completion)
             registerTerminalTokenUsage(id: completion.id, task: task)
             recordEndedTask(key, at: completedAt)
+            // 回填时也要保留结束记录, 只有实时变化才触发光带和通知
             if publishesEvents {
                 terminalEvents.append(.completed(completion))
                 transitions.append(.completed(completion))

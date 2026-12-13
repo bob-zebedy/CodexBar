@@ -17,19 +17,16 @@ final class KeepAliveController: ObservableObject {
     @Published private(set) var keepsDisplayAwake: Bool
     /// 确认没有内置电池时为 false, 设置页据此隐藏低电量选项
     @Published private(set) var hasBattery = true
-    /// 带滞回的低电量阻断状态, 随供电方式和电量恢复而解除
+    /// 低电量时暂停防睡眠, 接通电源或电量回升到解除门槛后恢复
     @Published private(set) var isLowBatteryActive = false
-    /// 由 sleepBlockReason 派生, 表示当前优先处理的阻断原因是否为低电量
     @Published private(set) var isLowBatteryBlocking = false
-    /// 从 sleepBlockReason 派生子面板入口是否可用, 与防睡眠阻断规则保持一致
     @Published private(set) var canShowOptions = false
     /// 只供自动重置设置行展示, 不与防睡眠操作错误混在一起
     @Published private(set) var autoResetWakeScheduleErrorMessage: String?
 
     /// Power Helper 安装与注册状态的错误, 注册恢复正常时才清除
     @Published private var registrationErrorMessage: String?
-    /// 切换睡眠状态时的错误, 会随下一次操作结果, 用户操作或依赖失效而更新
-    /// 单独保存这个错误, 以免每次 App 激活时刷新 Power Helper 注册状态把它清掉
+    /// 睡眠切换错误单独保存, 避免 App 重新激活时被注册状态刷新清除
     @Published private var operationErrorMessage: String?
 
     /// 注册失败时优先展示注册错误, 操作错误可能由此引起
@@ -49,7 +46,6 @@ final class KeepAliveController: ObservableObject {
         )
     }
 
-    /// 时长上限的状态转发给 UI, 使调用方不必知道 limiter 的存在
     var maximumDuration: MaximumDuration {
         durationLimiter.maximumDuration
     }
@@ -66,13 +62,12 @@ final class KeepAliveController: ObservableObject {
         durationLimiter.hasReached
     }
 
-    /// 低电量导致系统睡眠策略恢复后提交通知, 参数为触及阈值时的电量
-    /// 电量回升到解除门槛后才允许下一轮提醒
-    /// 通知提交完成前保留空闲断言, 避免恢复系统策略后先进入空闲睡眠
-    /// 返回值表示通知是否提交成功, 用于本轮去重
+    /// 低电量解除防睡眠后, 用触及阈值时的电量发送提醒
+    /// 提交期间保留空闲断言, 让系统有时间接收通知
+    /// 返回值决定本轮低电量是否还需要提醒
     var onLowBatteryTriggered: ((Int) async -> Bool)?
 
-    /// 达到防睡眠时长上限且系统睡眠策略恢复后回调, 每个计时周期触发一次
+    /// 达到时长上限且睡眠策略已恢复后, 每个计时周期只提醒一次
     var onKeepAliveLimitTriggered: ((MaximumDuration) async -> Bool)?
 
     /// 同时检查用户开关和实际状态, 包括关闭开关后仍在等待 Power Helper 回复的阶段
@@ -89,16 +84,15 @@ final class KeepAliveController: ObservableObject {
     private let systemSleepService = SystemSleepService()
     private let powerSourceMonitor = PowerSourceMonitor()
     private let durationLimiter: KeepAliveDurationLimiter
-    /// 设置页观察整个控制器, 加 @Published 会让每次任务起停都重算整页 body
-    /// 只需发布派生状态 isLowBatteryBlocking 与 canShowOptions 的变化
+    /// 设置页观察整个控制器, 直接发布任务列表会让整页随任务起停反复刷新
+    /// 只在 isLowBatteryBlocking 或 canShowOptions 改变时通知界面
     private var runningTaskIDs = Set<UUID>()
-    /// 开着 keepsAwakeWhileWaiting 时, 等待任务也参与防睡眠判定
     private var waitingTaskIDs = Set<UUID>()
-    /// 同一 App 进程内跨 XPC 重连保持不变, Power Helper 据此把连接变化与租约所有权分开
+    /// 同一进程重连时沿用这个 ID, 让 Power Helper 能认出原租约
     private let powerHelperClientSessionID = UUID().uuidString
     private var connection: NSXPCConnection?
     private var lastSleepPreventionRequestTarget: Bool?
-    /// Power Helper 可能已收到防睡眠请求, 只是回复丢了, 要等它确认释放才能清除此标记
+    /// 回复丢失时 Power Helper 可能已经接受请求, 要等确认释放后才能清除此标记
     private var mayHavePowerHelperLease = false
     private var requestInFlight = false
     private var requestGeneration: UInt64 = 0
@@ -113,17 +107,14 @@ final class KeepAliveController: ObservableObject {
     private var sleepRetry = SleepPreventionRetry()
     private var powerHelperRegistrationTask: Task<Void, Never>?
     private let powerHelperPackageValidation = PowerHelperPackageValidation()
-    /// 仅通过派生状态更新 UI, 此属性不发布变化
     private var isRefreshingPowerHelper = false
     private var isAutoResetRequested = false
     private let autoResetWakeScheduler = AutoResetWakeScheduler()
-    /// 已排队但还没发出的低电量通知, 值是触及阈值时的电量
-    /// 仅在睡眠恢复成功后发送, 避免用户在机器仍不允许睡眠时误以为可以合盖
+    /// 保存触及阈值时的电量, 等系统睡眠策略恢复成功后再通知
     private var pendingLowBatteryPercent: Int?
-    /// 本轮低电量是否已通知, 电量回到解除门槛以上才清除
-    /// 按供电状态重置会在适配器接触不良时重复提醒
+    /// 只有电量回升到解除门槛才开始新一轮提醒, 避免电源接触不良时重复通知
     private var hasNotifiedLowBattery = false
-    /// 达到时长上限后等待睡眠恢复成功再发送, 恢复失败时保留给重试路径
+    /// 恢复睡眠失败时保留时长提醒, 等重试成功后再发送
     private var pendingKeepAliveLimit: MaximumDuration?
     private var cancellables = Set<AnyCancellable>()
     private var isStarted = false
@@ -181,7 +172,7 @@ final class KeepAliveController: ObservableObject {
         durationLimiter.onStateChanged = { [weak self] trigger in
             self?.reconcileSleepState(trigger: trigger)
         }
-        // duration 与 hasReached 由计算属性转发, 需同时转发变化通知才能刷新 UI
+        // 计算属性不会自动转发计时器的变化, 需要通知观察控制器的视图
         durationLimiter.objectWillChange
             .sink { [weak self] in
                 self?.objectWillChange.send()
@@ -220,7 +211,6 @@ final class KeepAliveController: ObservableObject {
     }
 
     /// 退出前先取消本应用的唤醒计划, 再释放本进程的防睡眠租约
-    /// 没有需要清理的计划或租约时, 对应请求直接返回成功
     func prepareForTermination() async -> Bool {
         guard isStarted else {
             return true
@@ -242,7 +232,7 @@ final class KeepAliveController: ObservableObject {
             return true
         }
 
-        // 退出被取消时恢复正常状态, 避免因退出失败而停止为运行中的任务防睡眠
+        // 退出被取消后重新检查运行中的任务, 恢复相应的防睡眠状态
         autoResetWakeScheduler.resumeAfterTerminationCancellation()
         isPreparingForTermination = false
         reconcileSleepState(trigger: .termination, force: true)
@@ -250,7 +240,7 @@ final class KeepAliveController: ObservableObject {
     }
 
     func refresh() {
-        // 电源监听注册失败并降级成轮询时, 这是唯一还会即时重读电量的路径
+        // 电源监听注册失败后只能定期轮询, 打开设置时主动补读一次
         powerSourceMonitor.refresh()
         refreshRegistrationAndSleepState()
     }
@@ -294,7 +284,6 @@ final class KeepAliveController: ObservableObject {
         durationLimiter.setMaximumDuration(duration)
     }
 
-    /// 开关关闭时, 等待任务不计入活动任务数, 沿用 noTasks 判定
     func setKeepsAwakeWhileWaiting(_ enabled: Bool) {
         guard enabled != keepsAwakeWhileWaiting else {
             return
@@ -303,7 +292,7 @@ final class KeepAliveController: ObservableObject {
         AppLog.keepAlive.notice("KeepAlive 等待回应时保持防睡眠变更: enabled=\(enabled ? 1 : 0)")
         keepsAwakeWhileWaiting = enabled
         defaults.set(enabled, forKey: Self.keepsAwakeWhileWaitingKey)
-        // 改设置不会触发新的任务快照, 这里要重新判断等待中的任务是否计入防睡眠
+        // 用户改设置时不会收到新任务快照, 需要立即重新计算等待任务是否计入防睡眠
         reconcileSleepState(trigger: .settings)
     }
 
@@ -347,22 +336,20 @@ final class KeepAliveController: ObservableObject {
         reconcileSleepState(trigger: .battery)
     }
 
-    /// 供电恢复或电量达到解除门槛时解除阻断, 滞回避免阈值附近反复切换
-    /// 读数失败时保留上次判定, 避免无依据地解除防睡眠或绕过滞回
+    /// 供电恢复或电量回升到解除门槛后才解除阻断, 避免在阈值附近反复切换
     private func updateBatteryState() {
         let reading = powerSourceMonitor.reading
-        // unreadable 将电池视为可能存在, 不能用它覆盖已确认的无电池状态
+        // 暂时读不到电池信息时沿用先前的判断, 包括已经确认没有电池的情况
         if reading != .unreadable {
             assign(reading.hasBattery, to: \.hasBattery)
         }
-        // 保护关闭后立即清除状态, 不受电量读数是否有效影响
         guard let threshold = lowBatteryThreshold.percent else {
             assign(false, to: \.isLowBatteryActive)
             clearPendingLowBatteryNotification()
             return
         }
 
-        // 读数失败时沿用上次的低电量状态, 确认没有电池时清除状态和待发提醒
+        // 读取失败时保留上次判定, 确认没有电池时清除阻断和待发提醒
         guard reading != .unreadable else {
             return
         }
@@ -373,7 +360,7 @@ final class KeepAliveController: ObservableObject {
             return
         }
 
-        // 通知周期按电量恢复结束, 在供电判断前处理, 确保充电期间也能重置去重状态
+        // 先检查电量是否回升, 这样接通电源期间也能重置本轮提醒
         if status.percent >= threshold + Self.lowBatteryHysteresis {
             clearPendingLowBatteryNotification()
         }
@@ -392,7 +379,7 @@ final class KeepAliveController: ObservableObject {
             return
         }
 
-        // 仅在进入低电量状态时记录百分比, 保留触发依据并避免每次读数都产生日志
+        // 只在首次进入低电量状态时记录触发电量
         let wasPreventingSleep = isActivelyPreventingSleep
             && sleepPreventionSource == .codexBar
         let details = LogFields.joined(
@@ -407,11 +394,10 @@ final class KeepAliveController: ObservableObject {
             return
         }
 
-        // 等系统睡眠策略恢复成功后再通知, 此时恢复请求仍可能失败
+        // 这里只保存触发时的电量, 恢复睡眠的请求仍可能失败
         pendingLowBatteryPercent = status.percent
     }
 
-    /// 系统睡眠策略恢复后, 仅在低电量仍是当前阻断原因时发送排队的通知
     private func flushPendingLowBatteryNotification() async {
         guard let percent = pendingLowBatteryPercent else {
             return
@@ -422,12 +408,12 @@ final class KeepAliveController: ObservableObject {
             return
         }
 
-        // 提交成功后才标记已通知, 失败不能消耗本轮提醒机会
+        // 只有提交成功才算本轮已通知
         hasNotifiedLowBattery = await onLowBatteryTriggered?(percent) ?? false
     }
 
-    /// 系统睡眠策略恢复后按当前阻断原因发送通知, 清除另一种原因的待发通知
-    /// 作废低电量通知时保留本轮去重状态, 避免供电反复切换导致重复提醒
+    /// 睡眠恢复前阻断原因可能变化, 只发仍符合当前原因的提醒
+    /// 清除待发的低电量提醒时保留本轮去重状态
     private func flushPendingSleepRestoreNotification() async {
         switch sleepBlockReason {
         case .lowBattery:
@@ -597,7 +583,7 @@ final class KeepAliveController: ObservableObject {
         }
     }
 
-    /// @Published 写入相同的值也会通知订阅者, 跳过同值赋值可以避免菜单面板和设置页重复刷新
+    /// @Published 即使写入相同的值也会通知订阅者, 跳过同值赋值以免重复刷新界面
     private func assign<Value: Equatable>(
         _ value: Value,
         to keyPath: ReferenceWritableKeyPath<KeepAliveController, Value>
@@ -639,11 +625,10 @@ final class KeepAliveController: ObservableObject {
             AppLog.keepAlive.notice("Power Helper 注册状态变化: \(details, privacy: .public)")
         }
         if powerHelperRegistrationStatus == .enabled {
-            // 注册恢复正常后只清除注册错误
-            // 操作类结果 (例如重试耗尽) 必须留到下一次操作有结论为止
+            // 注册恢复正常只清除注册错误, 重试耗尽等操作错误要保留到下次操作有结果
             assign(nil, to: \.registrationErrorMessage)
         } else {
-            // 明确失去授权后停止重连, 租约是否已释放仍由原有清理链路确认
+            // 失去授权后停止重连, 租约是否已释放仍要等清理结果确认
             cancelRetryTask()
             invalidateConnection()
             assign(nil, to: \.operationErrorMessage)
@@ -656,7 +641,7 @@ final class KeepAliveController: ObservableObject {
         return true
     }
 
-    // MARK: - 决策与条件日志
+    // MARK: - 防睡眠条件与状态发布
 
     private func reconcileSleepState(trigger: LogTrigger, force: Bool = false) {
         let blockReason = sleepBlockReason
@@ -691,8 +676,7 @@ final class KeepAliveController: ObservableObject {
         applySleepPreventionRequested(true)
     }
 
-    /// 只有实际防睡眠正在生效时达到上限才排队
-    /// 其他原因先解除防睡眠时即使累计时长足够, 也不能把恢复动作归因给时长上限
+    /// 只有防睡眠生效期间达到时限才提醒, 避免把其他原因导致的恢复算作超时
     private func updatePendingKeepAliveLimitNotification(for blockReason: SleepBlockReason?) {
         guard blockReason == .limitReached else {
             pendingKeepAliveLimit = nil
@@ -708,15 +692,13 @@ final class KeepAliveController: ObservableObject {
         pendingKeepAliveLimit = maximumDuration
     }
 
-    /// 从阻断原因计算 UI 状态, 只在结论变化时发布
-    /// 避免任务或 Power Helper 状态频繁变化时重复刷新设置页
+    /// 只发布判断结果的变化, 避免任务或注册状态频繁变化时反复刷新设置页
     private func publishDerivedState(blockReason: SleepBlockReason?) {
         assign(blockReason == .lowBattery, to: \.isLowBatteryBlocking)
         assign(Self.allowsOptions(blockReason), to: \.canShowOptions)
     }
 
-    /// 缺少必要依赖时隐藏设置入口
-    /// 因任务, 电量或时长暂停防睡眠时, 仍允许修改设置
+    /// 缺少必要依赖时隐藏入口, 因任务, 电量或时限暂停时仍允许修改设置
     private static func allowsOptions(_ blockReason: SleepBlockReason?) -> Bool {
         switch blockReason {
         case .notStarted, .userOff, .powerHelperUnavailable, .terminating:
@@ -805,7 +787,7 @@ final class KeepAliveController: ObservableObject {
         let connection = connection ?? makeConnection()
         lastSleepPreventionRequestTarget = requested
         if requested {
-            // 发出后就要按可能被 Power Helper 接收处理, 不能等回复才记这笔租约
+            // 先记下可能持有的租约, 否则回复丢失后会漏掉释放请求
             mayHavePowerHelperLease = true
         }
         requestInFlight = true
@@ -977,6 +959,7 @@ final class KeepAliveController: ObservableObject {
             pendingLowBatteryPercent = nil
             pendingKeepAliveLimit = nil
         }
+        // 提交通知时可能收到新的防睡眠请求, 旧请求不能释放新请求持有的空闲断言
         guard generation == requestGeneration else {
             return
         }
@@ -1015,6 +998,8 @@ final class KeepAliveController: ObservableObject {
         pendingRequestCompletion = nil
         completion?(success)
     }
+
+    // MARK: - 运行状态与更新后的恢复
 
     private func fetchPowerHelperRuntimeStatus() async -> PowerHelperRuntimeStatus? {
         guard !requestInFlight, !powerHelperRuntimeClient.isRequestInFlight else {
@@ -1116,7 +1101,7 @@ final class KeepAliveController: ObservableObject {
         )
     }
 
-    /// 断连和超时后先断开连接并复核授权, retrying 为 nil 时只更新状态, 不重试租约
+    /// 断线或超时后先复核授权, retrying 为 nil 时只更新状态, 不重试租约请求
     private func handlePowerHelperFailure(_ message: String?, retrying requested: Bool?) {
         if let requested {
             sleepRetry.recordFailure(for: requested)
@@ -1148,7 +1133,7 @@ final class KeepAliveController: ObservableObject {
         requestTimeoutTask?.cancel()
         requestTimeoutTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: PowerHelperConfiguration.requestTimeout)
-            // 取消等待后仍可能执行到这里, 仅处理代次匹配且仍在途的请求
+            // 取消计时后回调仍可能到达, 只处理仍在等待且代次匹配的请求
             guard let self, generation == requestGeneration, requestInFlight else {
                 return
             }
@@ -1180,19 +1165,17 @@ final class KeepAliveController: ObservableObject {
         connection?.interruptionHandler = nil
         connection?.invalidate()
         completePendingRequest(success: false)
-        // 无连接时也可能调用, 仅在断开已有连接时记日志
         if connection != nil {
             let mayHaveLease = mayHavePowerHelperLease ? 1 : 0
             AppLog.keepAlive.notice("Power Helper XPC 已断开: mayHaveLease=\(mayHaveLease)")
         }
-        // 断连不能清 mayHavePowerHelperLease, 请求可能已在 Power Helper 执行只是回复丢了
+        // 连接中断无法证明租约已释放, 保留 mayHavePowerHelperLease 供重连后核对
         lastSleepPreventionRequestTarget = nil
         requestInFlight = false
         releaseLocalSleepPrevention()
     }
 
-    /// 释放空闲断言并清除防睡眠展示状态, 避免界面已关闭而断言仍生效
-    /// 同时停止屏幕常亮和时长累计, 仍需防睡眠时由重试重新建立
+    /// 断连后释放本地断言并暂停计时, 重试成功后再恢复
     private func releaseLocalSleepPrevention() {
         _ = systemSleepService.endPreventingIdleSleep()
         cancelExternalObservation()
@@ -1201,7 +1184,7 @@ final class KeepAliveController: ObservableObject {
         durationLimiter.pause()
     }
 
-    /// pmset 轮询统一由 Power Helper 执行, App 这里只读取缓存状态来刷新来源显示
+    /// pmset 由 Power Helper 轮询, App 只读取缓存来更新防睡眠来源
     private func reconcileExternalObservation() {
         guard sleepPreventionSource == .external,
               shouldDisableSleep else {
@@ -1284,6 +1267,8 @@ final class KeepAliveController: ObservableObject {
         AppLog.keepAlive.notice("显示断言已建立")
     }
 
+    // MARK: - 重试调度与取消
+
     private func cancelRetryTask() {
         retryTask?.cancel()
         retryTask = nil
@@ -1343,21 +1328,19 @@ final class KeepAliveController: ObservableObject {
         }
     }
 
-    // MARK: - 防睡眠条件判定
+    // MARK: - 阻断原因与优先级
 
-    /// 同时检查用户开关 isEnabled 和依赖是否可用
-    /// 依赖不满足只让效果失效, 不回写 isEnabled
+    /// 依赖不可用时暂停防睡眠, 保留用户对 isEnabled 的选择
     private var shouldDisableSleep: Bool {
         sleepBlockReason == nil
     }
 
-    /// 等待任务算不算"有任务"由用户开关决定, 快照与设置两条路径共用这一份规则
+    /// 任务快照和设置变更共用同一条规则, 由用户决定等待是否计入防睡眠
     private var hasKeepAliveTasks: Bool {
         !runningTaskIDs.isEmpty || (keepsAwakeWhileWaiting && !waitingTaskIDs.isEmpty)
     }
 
-    /// 按顺序返回第一个不满足的条件, 全部满足时为 nil
-    /// 判定与日志共用此顺序, 新增条件也参与日志记录
+    /// 界面和日志都使用第一个未满足的条件, 全部满足时返回 nil
     private var sleepBlockReason: SleepBlockReason? {
         if !isStarted {
             return .notStarted
@@ -1387,7 +1370,7 @@ final class KeepAliveController: ObservableObject {
         return nil
     }
 
-    // MARK: - 常量
+    // MARK: - 配置常量
 
     private static let enabledKey = "KeepAlive.isEnabled"
     private static let lowBatteryThresholdKey = "KeepAlive.lowBatteryThresholdPercent"
@@ -1396,6 +1379,8 @@ final class KeepAliveController: ObservableObject {
     /// 解除门槛比触发门槛高出的百分点数, 避免电量在阈值附近波动时反复切换
     private static let lowBatteryHysteresis = 5
 }
+
+// MARK: - Power Helper 更换与自动重置唤醒
 
 extension KeepAliveController {
     private func replaceRegisteredPowerHelper() async throws {
@@ -1447,6 +1432,8 @@ extension KeepAliveController {
         )
     }
 }
+
+// MARK: - 更新后的睡眠状态核对
 
 private extension KeepAliveController {
     func completePendingPowerHelperUpdate(_ updateIdentifier: String) async {

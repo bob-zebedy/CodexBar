@@ -27,7 +27,7 @@ nonisolated struct BridgeHistoryScan {
         guard next != cursor, next != checkpoint else { throw BridgeFailure("invalid_history_cursor") }
         distance += 1
         if distance == interval {
-            // 递增检查间隔, 用一个游标检测跨页循环
+            // 检查点的间隔每次翻倍, 只需保留一个旧游标就能识别跨页循环
             checkpoint = next
             distance = 0
             interval *= 2
@@ -103,6 +103,8 @@ extension BridgeRuntime {
         guard history == .ready else { throw BridgeFailure("history_reconciling", "Continue codex_wait before submitting this form.") }
     }
 
+    // MARK: - 历史分页与答复核对
+
     private func readHistory(record: BridgeTaskRecord, turn: String, state: BridgeTurnStatus, knownEntry: BridgeJSON?, buffer: BridgeTurnEvents) throws -> BridgeHistoryStatus {
         if state == .failed {
             if buffer.failureMessage == nil, !buffer.terminalHistoryRead {
@@ -159,7 +161,7 @@ extension BridgeRuntime {
         guard let successor = scan.successor, let next = successor["id"].text, try taskRecord(for: record.id)?.latestTurnID == turn else { return }
         let status = BridgeTurnStatus(upstream: successor["status"])
         guard let confirmed = scan.confirmed else {
-            // 后继轮次结束并有历史记录后才能排除原提交, 空历史仍可能迟到
+            // 下一轮的历史可能还没写入, 等轮次结束且有记录后才能排除这次提交
             if status.isTerminal, scan.hasSuccessorHistory {
                 try setStatus(status, taskID: record.id, turnID: next) {
                     try store.finishUnconfirmedQuestionReplies(for: record, turn: turn)
@@ -208,7 +210,7 @@ extension BridgeRuntime {
     private func beginHistoryScan(record: BridgeTaskRecord, turn: String, originByItem: [String: String]?, state: BridgeTurnStatus) throws -> BridgeHistoryScan {
         var turns = originByItem.map { Set($0.values).subtracting([turn]).sorted() } ?? []
         turns.append(turn)
-        // 表单答复可能另开一轮, 从紧接的下一轮查找题目标识, 再用回复正文的摘要核对原提交
+        // 表单答复可能开启新轮次, 在紧接的下一轮按题目标识和回复摘要核对提交
         var successor: BridgeJSON?
         if originByItem != nil, state == .completed, try store.hasUnconfirmedQuestionReply(for: record),
            let entry = try readTurn(in: record.id, .following(turn)), let latest = entry["id"].text {

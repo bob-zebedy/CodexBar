@@ -6,7 +6,7 @@ nonisolated struct CodexVersionSnapshot: Equatable {
     let installedItems: [CodexVersionItem]
     let refreshedAt: Date
 
-    /// 让首次 refresh 不受节流限制
+    /// 允许首次刷新跳过节流
     static let empty = CodexVersionSnapshot(installedItems: [], refreshedAt: .distantPast)
 }
 
@@ -41,7 +41,7 @@ nonisolated struct CodexVersionItem: Equatable, Identifiable {
     }
 }
 
-/// 并发检测 Codex CLI 与 Codex App 内置 CLI 的磁盘版本
+/// 同时检查独立安装的 Codex CLI 和 Codex App 内置的 CLI
 actor CodexVersionService {
     private let timeout: TimeInterval
     private let environment: [String: String]?
@@ -59,7 +59,7 @@ actor CodexVersionService {
         let environment = environment ?? CodexPaths.environment
         let installations = installations ?? CodexPaths.resolveInstallations(environment: environment)
 
-        // 两个安装源互不依赖, 并发检测避免两个超时串行叠加
+        // 并发探测, 避免一个安装源超时拖延另一个
         async let standalone = probeVersion(
             source: .standalone,
             path: installations.standalonePath,
@@ -93,7 +93,7 @@ actor CodexVersionService {
         path: String,
         environment: [String: String]
     ) async -> Result<String, CodexVersionItem.ProbeFailure> {
-        // await 会让出 actor, 同一安装源的旧命令退出前不能再次启动
+        // 等待进程时 actor 可以处理新请求, 同一安装源要等旧命令退出后才能再次启动
         guard !activeSources.contains(source), unfinishedProcesses[source]?.isRunning != true else {
             Self.logVersionDetectionFailure(source: source, stage: "busy")
             return .failure(.read)
@@ -122,7 +122,7 @@ actor CodexVersionService {
             Self.logVersionDetectionFailure(source: source, stage: "timeout")
             return .failure(.timeout)
         case .cancelled:
-            // 刷新协调器会丢弃取消结果, 不将主动取消记录为超时
+            // 刷新协调器会丢弃已取消的结果, 日志也要区分主动取消和超时
             return .failure(.timeout)
         case .ioFailed, .invalidConfiguration:
             Self.logVersionDetectionFailure(source: source, stage: "read")
@@ -180,7 +180,8 @@ actor CodexVersionService {
     }
 }
 
-/// Codex 版本号的提取与语义版本比较
+// MARK: - 版本提取与比较
+
 nonisolated enum CodexVersionReader {
     /// 启动候选和各条 app-server 连接都按这个最低版本校验, 包括 Bridge 和历史回填
     static let minimumAppServerVersion = "0.165.0"

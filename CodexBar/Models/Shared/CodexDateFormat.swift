@@ -54,8 +54,8 @@ nonisolated enum CodexDateFormat {
         dayString(from: date)
     }
 
-    /// 所有日期计算共用: Codex 落盘的日期键与目录名都是公历
-    /// 系统区域日历可能是和历/佛历等, 不能用 Calendar.current
+    /// Codex 用公历日期作为存储键和目录名, 系统日历却可能是和历或佛历
+    /// 固定使用公历, 日期分界仍跟随本地时区
     static let localGregorianCalendar: Calendar = {
         var calendar = Calendar(identifier: .gregorian)
         calendar.locale = Locale(identifier: "en_US_POSIX")

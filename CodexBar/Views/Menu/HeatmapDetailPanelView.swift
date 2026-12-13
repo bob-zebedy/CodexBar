@@ -85,6 +85,8 @@ struct HeatmapDetailPanelView: View {
             .frame(height: Metrics.metricRowHeight)
     }
 
+    // MARK: - 用量与活动指标
+
     private var tokenUsageMetrics: some View {
         let tokenUsage = context.period.tokenUsage
         let cacheHitRate = tokenUsage?.cacheHitRate ?? 0
@@ -197,6 +199,8 @@ struct HeatmapDetailPanelView: View {
         ]
     }
 
+    // MARK: - 日期与用量格式
+
     private var dateText: some View {
         HStack(spacing: 0) {
             AnimatedDateText(startDate: context.period.startDate, font: dateFont)
@@ -261,6 +265,8 @@ struct HeatmapDetailPanelView: View {
         let opacity = colorScheme == .dark ? 0.42 + position * 0.40 : 0.34 + position * 0.36
         return Color.blue.opacity(min(opacity, 0.88))
     }
+
+    // MARK: - 指标行布局
 
     private func metricRow(_ row: ActivityMetricRow) -> some View {
         let count = row.value ?? (context.mode == .daily ? 0 : nil)
@@ -343,7 +349,9 @@ struct HeatmapDetailPanelView: View {
     }
 }
 
-/// token 详情在数字和占位状态之间切换时只做淡入淡出, 数字之间仍保留滚动过渡
+// MARK: - 数字与日期过渡
+
+/// Token 用量与占位符之间用淡入淡出切换, 数值变化时保留滚动过渡
 private struct HeatmapTokenText: View {
     @Environment(\.contentAnimationsEnabled) private var allowsAnimations
     let tokenState: UsageHeatmapTokenState
@@ -427,6 +435,7 @@ private struct HeatmapTokenText: View {
         }
 
         try? await Task.sleep(for: .milliseconds(Metrics.fadeDelayMilliseconds))
+        // 快速移到另一天时, 上一次淡出的任务不能再写回旧日期的用量
         guard !Task.isCancelled else {
             return
         }
@@ -449,7 +458,7 @@ private struct HeatmapTokenText: View {
     }
 }
 
-/// 日期拆成三段以固定 yyyy-MM-dd 格式并保留自然的数字滚动过渡
+/// 年月日分别做数字过渡, 分隔符和 yyyy-MM-dd 顺序保持不变
 private struct AnimatedDateText: View {
     @Environment(\.contentAnimationsEnabled) private var allowsAnimations
     let startDate: String

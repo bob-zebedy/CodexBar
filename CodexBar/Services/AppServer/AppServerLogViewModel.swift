@@ -109,6 +109,8 @@ final class AppServerLogViewModel: ObservableObject {
         }
     }
 
+    // MARK: - 方法筛选与增量合并
+
     func setSelectedMethods(_ methods: Set<String>) {
         guard selectedMethods != methods else { return }
         // 切换筛选使旧分页失效, 轮询任务继续读取新的筛选结果
@@ -145,6 +147,8 @@ final class AppServerLogViewModel: ObservableObject {
         }
     }
 
+    // MARK: - 跟随最新日志与历史分页
+
     func pauseFollowingLatest() {
         isFollowingLatest = false
     }
@@ -158,7 +162,7 @@ final class AppServerLogViewModel: ObservableObject {
         guard !Task.isCancelled, isLoaded else { return }
         isFollowingLatest = true
         guard needsLatestReload else { return }
-        // 历史分页会移除较新的缓存, 增量游标也已越过浏览期间的新日志
+        // 浏览历史可能挤掉较新的缓存, 增量游标却已向前移动, 恢复跟随时要重读首页
         isLoaded = false
         await refresh()
     }

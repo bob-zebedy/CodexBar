@@ -12,7 +12,7 @@ nonisolated enum AppLog {
     static let history = Logger(subsystem: subsystem, category: "history")
     /// CloudKit 同步
     static let sync = Logger(subsystem: subsystem, category: "sync")
-    /// 实时任务监控, 只记低频的生命周期节点, 逐事件与逐快照的路径一律不记
+    /// 实时任务只记录启停等低频变化, 避免逐条记录事件和快照
     static let activity = Logger(subsystem: subsystem, category: "activity")
     /// 开机启动, 全局快捷键, Codex 自身通知配置这类用户设置
     static let settings = Logger(subsystem: subsystem, category: "settings")
@@ -34,7 +34,7 @@ nonisolated enum LogFields {
     }
 }
 
-/// 记录操作触发来源, 区分同一链路的用户动作, 定时轮询和系统事件
+/// 区分同一操作由用户, 定时器还是系统事件触发
 nonisolated enum LogTrigger: String {
     case manual
     case panelOpen
@@ -54,7 +54,7 @@ nonisolated enum LogTrigger: String {
     case autoReset
 }
 
-/// 日志里耗时字段的统一取值方式, 保留两位小数并带单位
+/// 日志中的耗时保留两位小数并带单位
 nonisolated struct LogDuration {
     private let startedAt = ContinuousClock.now
 

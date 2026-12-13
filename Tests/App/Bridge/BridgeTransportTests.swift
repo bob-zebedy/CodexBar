@@ -100,6 +100,8 @@ struct BridgeTransportTests {
         throw BridgeFailure("fixture_frame_too_large")
     }
 
+    // MARK: - 标准输入输出与会话恢复
+
     @Test(.tags(.integration))
     func stdioRestoresTheSameTaskAndDropsInterruptedApprovals() async throws {
         let preferences = try TestPreferences()
@@ -197,6 +199,8 @@ struct BridgeTransportTests {
         #expect(try Self.readFrame(fd) == nil)
     }
 
+    // MARK: - 撤销凭证与并发答复
+
     @Test(.tags(.integration))
     func firstHandshakeWithARevokedTokenReportsTheRejectedConnection() async throws {
         let directory = try TestDirectory()
@@ -276,6 +280,8 @@ struct BridgeTransportTests {
         await peerB.close()
         await runtime.shutdown()
     }
+
+    // MARK: - 输出阻塞与写锁竞争
 
     @Test(.tags(.integration))
     func relayExitsWhenHostClosesWhileStandardOutputIsFull() async throws {

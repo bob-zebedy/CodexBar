@@ -110,7 +110,7 @@ nonisolated extension BridgeStore {
         try db.number("SELECT EXISTS (SELECT 1 FROM operations WHERE \(Self.pendingClientReplies))", [.text(record.configurationID.uuidString), .text(record.id)]) == 1
     }
 
-    /// 观察到轮次变化后可继续读取任务, 但新轮次也可能由其他客户端开启, 原操作仍保留 outcome_unknown
+    /// 其他客户端也能开启新轮次, 发现轮次变化后虽可继续读取, 原操作的结果仍为 outcome_unknown
     func finishUnconfirmedClientReplies(for record: BridgeTaskRecord) throws {
         try db.run("UPDATE operations SET status = 'failed', error = 'outcome_unknown', detail = task WHERE \(Self.pendingClientReplies)", [.text(record.configurationID.uuidString), .text(record.id)])
     }

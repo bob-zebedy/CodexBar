@@ -13,7 +13,7 @@ extension BridgeRuntime {
 
     func attach(_ record: BridgeTaskRecord, clientModes: Set<BridgeElicitationMode>? = nil) throws {
         guard !deletedThreads.contains(record.id) else { throw BridgeFailure("task_not_found") }
-        // App 重启后要等客户端首次接回任务才知道它支持哪些表单, 已建好的订阅先沿用原连接
+        // App 重启后要等客户端重新接管任务才能获知它支持的表单类型, 此前沿用已有订阅
         if routes[record.id] == nil, let clientModes {
             let permissions = try requireConfiguration(record.configurationID).permissions
             let capabilities: BridgeFormCapabilities = subscriptions[record.id] == nil ? BridgeFormCapabilities(clientModes, standardInput: permissions.standardFormInput) : []
@@ -333,7 +333,7 @@ extension BridgeRuntime {
             }
         }
 
-        /// actor 可能阻塞在上游连接上, 最后一个调用方要直接取消启动任务, 让任务在预留操作前停下来
+        /// 等待上游响应时 actor 可能无法处理取消请求, 最后一个调用方直接取消任务, 以便在预留操作标识前停止
         func cancel(_ id: UUID) {
             let (reply, last) = callers.withLock { waiting in
                 (waiting.removeValue(forKey: id), waiting.isEmpty)
@@ -472,7 +472,7 @@ extension BridgeRuntime {
             params["expectedTurnId"] = .string(target)
         }
         let question = mode.question
-        // 发送前先处理取消, 预留操作标识后要等上游回执, 否则重试时无法判断是否已经送达
+        // 预留操作标识前检查取消, 预留后等上游回执, 否则重试时无法判断是否已经送达
         let owner = route(for: id)
         try open(owner)
         try Task.checkCancellation()

@@ -97,6 +97,8 @@ struct OwnershipStore: OwnershipStoring {
         }
     }
 
+    // MARK: - 所有权记录的持久化
+
     func writeOwnershipDataDurably(_ data: Data) throws {
         let directoryURL = url.deletingLastPathComponent()
         let temporaryURL = directoryURL.appending(
@@ -149,6 +151,7 @@ struct OwnershipStore: OwnershipStoring {
         guard fchmod(descriptor, mode_t(0o600)) == 0 else {
             throw ownershipWriteError(operation: "fchmod")
         }
+        // 先同步临时文件再替换旧记录, 避免写到一半时损坏上一次的所有权信息
         try synchronizeOwnershipFile(descriptor)
 
         let closeResult = Darwin.close(descriptor)
@@ -183,7 +186,7 @@ struct OwnershipStore: OwnershipStoring {
 
         guard fsync(descriptor) == 0 else {
             let errorCode = errno
-            // 部分文件系统不支持对目录执行 fsync, 文件本身已经完成 F_FULLFSYNC
+            // 有些文件系统不支持同步目录, 文件内容此前已通过 F_FULLFSYNC 或 fsync 同步
             if errorCode == EINVAL || errorCode == ENOTSUP {
                 return
             }
@@ -197,6 +200,8 @@ struct OwnershipStore: OwnershipStoring {
     ) -> PowerHelperError {
         .ownershipWriteFailed(operation: operation, code: code)
     }
+
+    // MARK: - 读取与校验所有权记录
 
     func ownershipRecordState() -> OwnershipRecordState {
         do {

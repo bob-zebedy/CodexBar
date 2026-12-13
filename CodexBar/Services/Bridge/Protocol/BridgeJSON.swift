@@ -22,6 +22,7 @@ nonisolated enum BridgeJSON: Codable, Hashable, Sendable, ExpressibleByStringLit
     }
 
     init(from decoder: Decoder) throws {
+        // 整数优先于 Double 解码, 避免较大的整数 ID 在转发时丢失精度
         let field = try decoder.singleValueContainer()
         if field.decodeNil() {
             self = .null

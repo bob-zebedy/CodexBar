@@ -20,7 +20,7 @@ nonisolated enum BridgeStdio {
     }
 }
 
-/// 一次 stdio 会话由客户端持有, 期间可以替换主 App 的本地连接
+/// 客户端持有整个 stdio 会话, 主 App 断开后可以在同一会话内重连
 final nonisolated class BridgeStdioRelay {
     private struct Envelope: Decodable {
         let jsonrpc: String?
@@ -80,6 +80,8 @@ final nonisolated class BridgeStdioRelay {
             }
         }
     }
+
+    // MARK: - 与主 App 的连接和消息转发
 
     private func connect() throws {
         do {
@@ -152,6 +154,8 @@ final nonisolated class BridgeStdioRelay {
         }
     }
 
+    // MARK: - 输出等待与断线处理
+
     private func writeOutput(_ data: Data) throws {
         try data.withUnsafeBytes { bytes in
             var offset = 0
@@ -171,7 +175,7 @@ final nonisolated class BridgeStdioRelay {
     }
 
     private func waitForOutput() throws {
-        // EV_EOF 在 socket 还有未读数据时也能识别主机断开
+        // socket 中可能还有未读数据, 此时通过 EV_EOF 也能发现主 App 已断开
         let queue = kqueue()
         guard queue >= 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
         defer { Darwin.close(queue) }

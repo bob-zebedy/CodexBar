@@ -5,7 +5,7 @@ nonisolated extension Bundle {
         object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
     }
 
-    /// 版本文案包含构建号; 版本缺失时回退 `--`
+    /// 版本文案包含构建号, 版本缺失时显示 `--`
     var displayVersionLabel: String {
         Self.displayVersionLabel(
             version: shortVersionString,

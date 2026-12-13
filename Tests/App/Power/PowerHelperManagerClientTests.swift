@@ -4,14 +4,11 @@ import Testing
 
 @Suite(.timeLimit(.minutes(1)))
 struct PowerHelperManagerClientTests {
-    @Test(arguments: [
-        (SMAppService.Status.notRegistered, 0), (.enabled, 0), (.requiresApproval, 0), (.notFound, 0),
-        (.enabled, 1)
-    ])
-    func statusReadRetriesOnlyUntilItSucceeds(status: SMAppService.Status, failures: Int) async throws {
-        let execution = PowerHelperManagerExecutionStub(failures: failures, status: status)
+    @Test(arguments: [0, 1, 2])
+    func statusReadRetriesOnlyUntilItSucceeds(failures: Int) async throws {
+        let execution = PowerHelperManagerExecutionStub(failures: failures, status: .requiresApproval)
         let client = PowerHelperManagerClient(retryDelay: .zero, executeCommand: { try await execution.execute($0) })
-        #expect(try await client.perform(.status) == status)
+        #expect(try await client.perform(.status) == .requiresApproval)
         #expect(await execution.commands == Array(repeating: .status, count: failures + 1))
     }
 

@@ -20,7 +20,7 @@ struct ActivitySchedulingTests {
             let read = try peer.readMessage()
             try peer.send(["method": "thread/status/changed", "params": ["threadId": "thread", "status": ["type": "active", "activeFlags": ["waitingOnApproval"]]]])
             try peer.send(["method": "item/started", "params": ["threadId": "thread", "turnId": "turn", "item": ["id": "tool", "type": "commandExecution"]]])
-            // 如果客户端要等 read 响应才消费推送, 此处会超时
+            // 服务端等客户端处理推送后才返回读取结果, 两者互相等待就会超时
             #expect(observed.wait(timeout: .now() + 2) == .success)
             try peer.reply(to: read, result: ["thread": Self.thread(timestamp, status: "idle")])
             let turns = try peer.readMessage()
@@ -67,7 +67,7 @@ struct ActivitySchedulingTests {
                 try peer.send(["method": "thread/tokenUsage/updated", "params": ["threadId": "thread", "turnId": "turn", "tokenUsage": ["total": tokenUsage, "last": tokenUsage]]])
             }
             try peer.send(["method": "thread/status/changed", "params": ["threadId": "thread", "status": 123]])
-            // 等 account/updated 到达, 就知道 reader 已经处理过前面那条格式错误的消息
+            // 收到后续的 account/updated 就能确认 reader 已处理前一条格式错误的消息
             try peer.send(["method": "account/updated", "params": [:]])
             _ = release.wait(timeout: .now() + 5)
         }
@@ -96,6 +96,8 @@ struct ActivitySchedulingTests {
         release.signal()
         try server.finish()
     }
+
+    // MARK: - 核对频率与局部故障恢复
 
     @Test(arguments: [false, true])
     func historicalParentsUseIdleCadenceUntilAChildStarts(parentLoaded: Bool) async throws {
@@ -126,13 +128,13 @@ struct ActivitySchedulingTests {
         func advance(to seconds: Int) async throws {
             let previous = state.withLock { $0.discoveries }
             clock.withLock { $0 = initial.advanced(by: .seconds(seconds)) }
-            // 下一轮发现到达时, 上一轮核对及其读取计数已经完成
+            // 等到下一轮发现开始再检查, 此时上一轮核对已更新读取次数
             try #require(await waitForCondition(timeout: .seconds(6), pollInterval: .milliseconds(10)) {
                 state.withLock { $0.discoveries >= previous + 2 }
             })
         }
 
-        // 通过日常发现触发调度, 强制排空和恢复读取会跳过已结束任务的历史依赖
+        // 这里要等常规轮询, 强制恢复读取会跳过已结束任务依赖的历史线程
         for seconds in [0, 5, 59, 60] {
             try await advance(to: seconds)
             let expected = seconds == 60 ? 2 : 1
@@ -251,6 +253,8 @@ struct ActivitySchedulingTests {
         let recorded = try directory.historyRecords().filter { $0.activityData != nil }.count
         #expect(recorded == 1)
     }
+
+    // MARK: - 模拟父线程与缺失的历史记录
 
     private nonisolated struct ParentScheduleScenario {
         var reads: [String: Int] = [:]
@@ -396,6 +400,8 @@ struct ActivitySchedulingTests {
     }
 }
 
+// MARK: - 快照与实时推送的先后顺序
+
 extension ActivitySchedulingTests {
     @Test(arguments: ["mcpServer/elicitation/request", "item/tool/requestUserInput", "item/completed"])
     func snapshotCannotDismissNewInputRequest(method: String) async throws {
@@ -492,6 +498,8 @@ extension ActivitySchedulingTests {
         release.signal()
         try server.finish()
     }
+
+    // MARK: - 读取进度与停止时的写入
 
     @Test func tokenAndToolUpdatesDoNotPreventSuccessfulDrain() async throws {
         let directory = try TestDirectory()

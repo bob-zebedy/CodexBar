@@ -209,6 +209,8 @@ private nonisolated struct WireTokenUsageUpdate: Decodable {
     var modelContextWindow: Int64?
 }
 
+// MARK: - 通知参数与分页响应
+
 private nonisolated struct WireActivityInput: Decodable {
     struct Params: Decodable {
         var threadId: String?
@@ -307,6 +309,8 @@ nonisolated extension ActivityItem: Decodable {
 nonisolated struct ActivityThreadResume: Decodable {
     let thread: ActivityThread
 }
+
+// MARK: - 事件分类与模型转换
 
 nonisolated enum AppServerActivityProtocol {
     static func observes(itemType: String) -> Bool {
@@ -488,6 +492,8 @@ nonisolated extension ActivityInput: Decodable {
         )
     }
 }
+
+// MARK: - 实时展示字段
 
 /// 只解码展示所需的协议元数据, 不保留回答, 命令, 路径, 表单或认证正文
 private nonisolated struct WireActivityLivePayload: Decodable {

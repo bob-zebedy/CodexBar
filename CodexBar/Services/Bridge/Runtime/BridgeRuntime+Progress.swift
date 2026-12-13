@@ -310,7 +310,7 @@ extension BridgeRuntime {
         } else if formReply {
             _ = try recoverHistoryIfNeeded(record: record, turn: previous, state: record.status, knownEntry: nil)
             if try taskRecord(for: record.id)?.latestTurnID == previous {
-                // 可以读取已观察到的新轮次, 原表单仍保留到能够确认其投递结果
+                // 发现新轮次后可以继续读取, 原表单仍要等投递结果确认后才能关闭
                 return .observed(entry)
             }
         }

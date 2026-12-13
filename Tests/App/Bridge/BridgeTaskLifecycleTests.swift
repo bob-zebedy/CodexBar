@@ -124,6 +124,8 @@ struct BridgeTaskLifecycleTests {
         await runtime.shutdown()
     }
 
+    // MARK: - 重连后的事件回放
+
     @Test(arguments: [false, true])
     func restoredThreadReplaysLiveEventsInOrderAfterHistoryIsReady(delayed: Bool) async throws {
         let directory = try TestDirectory()
@@ -269,6 +271,8 @@ struct BridgeTaskLifecycleTests {
         }
         await restored.shutdown()
     }
+
+    // MARK: - 轮次恢复与线程删除
 
     @Test func recoveringTheLatestTurnPreservesEarlierEventsAndRevocation() async throws {
         let directory = try TestDirectory()

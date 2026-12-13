@@ -15,10 +15,9 @@ nonisolated enum CodexExecutableSource: String, Equatable {
     }
 }
 
-/// 当前 Codex 后台服务的握手信息, 不将安装路径误作服务运行来源
+/// 后台服务的版本以握手为准, 安装路径只能说明本机有哪些可执行文件
 nonisolated struct CodexServerConnectionInfo: Equatable {
     let socketPath: String
-    /// 来自 initialize 握手, 代表当前 app-server 进程真实运行的版本
     let version: String
 }
 
@@ -28,7 +27,7 @@ nonisolated struct CodexInstallations: Equatable {
     let bundledPath: String?
 }
 
-/// 解析真实用户环境下的 Codex 可执行文件, 避免使用 Xcode/container 的 HOME
+/// 按用户的主目录查找 Codex, 避免误用 Xcode 或容器设置的 HOME
 nonisolated enum CodexPaths {
     private static let desktopBundleIdentifier = "com.openai.codex"
     static let environment = resolvedEnvironment()
@@ -126,7 +125,7 @@ nonisolated enum CodexPaths {
         var environment = ProcessInfo.processInfo.environment
         let homeDirectory = realUserHomeDirectory()
         let path = environment["PATH"] ?? ""
-        // 菜单栏应用通常拿不到用户 shell PATH, 需要补上常见 CLI 安装目录
+        // 菜单栏应用可能没有继承用户的 PATH, 补查常见的 CLI 安装目录
 
         let fallbackPaths = [
             "/opt/homebrew/bin",

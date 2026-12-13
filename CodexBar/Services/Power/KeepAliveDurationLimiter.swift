@@ -2,9 +2,9 @@ import Combine
 import Foundation
 import os
 
-/// 累计防睡眠生效时长, 暂停期间不计入上限
-/// 使用 SuspendingClock 排除系统时间调整和睡眠时长的影响
-/// 达到上限后保留 hasReached 状态, 由新计时周期或上限调整解除
+/// 只累计防睡眠实际生效的时长
+/// SuspendingClock 不受系统校时影响, 睡眠期间也不计时
+/// 达到上限后保留 hasReached, 直到开始新周期或调整上限
 @MainActor
 final class KeepAliveDurationLimiter: ObservableObject {
     typealias MaximumDuration = KeepAliveController.MaximumDuration
@@ -12,8 +12,8 @@ final class KeepAliveDurationLimiter: ObservableObject {
     @Published private(set) var maximumDuration: MaximumDuration
     @Published private(set) var hasReached = false
 
-    /// 状态变化后需要重新求值一次防睡眠条件, 参数是这次变化的来源
-    /// begin pause restart reset 的调用方会立即重新求值, 无需触发此回调
+    /// 状态变化时通知控制器重新判断能否防睡眠
+    /// 开始, 暂停或重置计时时调用方会自行检查, 无需再通知
     var onStateChanged: ((LogTrigger) -> Void)?
 
     private let defaults: UserDefaults
@@ -49,12 +49,12 @@ final class KeepAliveDurationLimiter: ObservableObject {
         self.maximumDuration = maximumDuration
         defaults.set(maximumDuration.rawValue, forKey: Self.maximumDurationKey)
 
-        // 本轮未计时则没有可解除的上限状态, 无需触发外部重新求值
+        // 本轮还没开始计时, 调整上限不会改变防睡眠状态
         guard hasAccumulated else {
             return
         }
 
-        // fireReached 会检查本轮是否已达上限, 避免调大后仍超限时重复记日志和通知外部
+        // 调高上限后仍可能超时, 由 fireReached 避免重复记录和通知
         if let limit = maximumDuration.timeInterval, elapsed >= limit {
             fireReached()
             return
@@ -74,8 +74,7 @@ final class KeepAliveDurationLimiter: ObservableObject {
         schedule()
     }
 
-    /// 防睡眠解除时停止计时, 将当前段计入累计值
-    /// 系统睡眠, 低电量阻断或 Power Helper 断开期间不累计时长
+    /// 系统睡眠, 低电量阻断或 Power Helper 断开时只结算当前计时段
     func pause() {
         guard let runningSince else {
             return
@@ -107,8 +106,7 @@ final class KeepAliveDurationLimiter: ObservableObject {
         clearReached()
     }
 
-    /// objectWillChange 会转发给 KeepAliveController, @Published 同值赋值也会刷新高级设置页和活动卡片
-    /// 重置 hasReached 时跳过同值写入
+    /// objectWillChange 会转发给 KeepAliveController, 重复写入相同的值也会刷新设置页和活动卡片
     private func clearReached() {
         guard hasReached else {
             return
@@ -126,7 +124,6 @@ final class KeepAliveDurationLimiter: ObservableObject {
         return accumulated + TimeInterval(runningSince.duration(to: .now))
     }
 
-    /// 本轮是否累计过时长, 未累计则没有可解除的上限状态
     private var hasAccumulated: Bool {
         runningSince != nil || accumulated > 0
     }
@@ -147,7 +144,7 @@ final class KeepAliveDurationLimiter: ObservableObject {
             return
         }
 
-        // 计时器也使用 SuspendingClock, 避免将系统睡眠时间计入上限
+        // 到期计时与累计时长使用同一种时钟, 避免唤醒后提前触发上限
         let deadline = SuspendingClock.Instant.now.advanced(by: .seconds(remaining))
         task = Task { @MainActor [weak self] in
             try? await Task.sleep(until: deadline, clock: SuspendingClock())

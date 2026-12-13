@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// 日志窗口控制器, 日志持续写入本地, 仅在窗口打开时读取显示内容
+/// 日志持续写入本地, 窗口打开后才开始读取
 @MainActor
 final class LogWindowController: HostingWindowController {
     private var closeObserver: (any NSObjectProtocol)?

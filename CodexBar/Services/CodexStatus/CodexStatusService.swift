@@ -11,8 +11,7 @@ nonisolated enum CodexFetchOutcome {
     case initializationFailed
 }
 
-/// 一次刷新里各步的结果分类, 只用于日志
-/// 成功时将各步结果合并为一条收尾日志
+/// 各步结果只用于日志, 成功时合并成一条记录
 nonisolated struct CodexFetchTrace {
     enum ConnectionMode: String {
         case reused
@@ -28,7 +27,6 @@ nonisolated struct CodexFetchTrace {
         case failed
     }
 
-    /// 失败时定位到哪一步, 成功时为 nil
     enum FailureStage: String {
         case connect
         case account
@@ -52,7 +50,7 @@ private nonisolated struct CachedSupplementalRead<Value> {
     let value: Value?
     let step: CodexFetchTrace.StepResult
 
-    /// 仅控制 UI 的半透明展示, 新增 step 分支时需判断是否使用了缓存数据
+    /// 界面只对沿用缓存的数据显示半透明效果
     var isStale: Bool {
         step == .cached
     }
@@ -62,13 +60,13 @@ private nonisolated enum SupplementalReadError: Error {
     case accountChanged
 }
 
-/// 只缓存同一账号下的补充数据, 账号变化时整体丢弃避免串号
+/// 补充数据只能在同一账户内复用, 切换账户时全部丢弃
 private nonisolated struct SupplementalDataCache {
     var account: CodexAccount?
     var rateLimits: AccountRateLimitsResponse?
     var usage: AccountUsageResponse?
 
-    /// 返回缓存是否因账户变化而被丢弃, 调用方直接据此记录日志
+    /// 返回值表示是否因账户变化清空了缓存, 供调用方记录日志
     @discardableResult
     mutating func useAccount(_ account: CodexAccount) -> Bool {
         guard self.account != account else { return false }
@@ -161,7 +159,7 @@ actor CodexStatusService {
         }
     }
 
-    /// creditId 始终显式传入, 同一凭证的重试始终复用调用方给出的幂等键
+    /// 每次都要指定 creditId, 重试同一张凭证时复用调用方的幂等键
     func consumeResetCredit(
         id creditID: String,
         idempotencyKey: String,
@@ -189,7 +187,7 @@ actor CodexStatusService {
                 throw AutoResetServiceError.accountChanged
             }
 
-            // 每次重发前重查, 排队和认证刷新都可能跨过截止时间
+            // 排队或刷新认证都可能耗尽剩余时间, 每次发送前重新检查截止时间
             try AppServerRequestBudget.checkCurrent()
             guard Date() < AutoResetSchedule.cutoff(for: expirationDate) else {
                 throw AutoResetServiceError.deadlineReached
@@ -197,8 +195,8 @@ actor CodexStatusService {
             return try connection.session.perform(AccountRequests.consumeCredit(id: creditID, idempotencyKey: idempotencyKey))
         }
 
-        // 消费结果已经确定时刷新失败不能覆盖结果
-        // 控制器仍会触发完整额度刷新, 这里先满足协议要求并尽快取得剩余次数
+        // 兑换结果已经确定, 读不到剩余次数也要返回这次的结果
+        // 这里先按协议回读凭证, 控制器随后还会完整刷新额度
         let refreshedRead = try? withAutoResetConnection { try readCreditsForAutoReset(using: $0) }
         return ResetCreditConsumeResult(
             outcome: response.outcome,
@@ -254,8 +252,8 @@ actor CodexStatusService {
 
     // MARK: - 连接复用与重建
 
-    /// 自动重置链路在传输故障后重建一次连接
-    /// 每次逻辑操作最多刷新一次认证, 不在业务错误上重建连接
+    /// 自动重置遇到传输故障时最多重连一次, 业务错误不触发重连
+    /// 每次操作最多刷新一次认证
     private func withAutoResetConnection<Value>(
         _ operation: (AppServerConnection) throws -> Value
     ) throws -> Value {
@@ -302,7 +300,7 @@ actor CodexStatusService {
         }
     }
 
-    /// initialAccountResponse 为 nil 表示复用了连接, 响应中的 account 为 nil 表示当前未登录
+    /// initialAccountResponse 为空表示复用了连接, 响应里的 account 为空才表示未登录
     private func ensureConnection() throws -> (connection: AppServerConnection, initialAccountResponse: AccountReadResponse?) {
         if let connection, connection.session.isOpen {
             return (connection, nil)
@@ -343,7 +341,7 @@ actor CodexStatusService {
         )
     }
 
-    /// 同一次连接尝试的账户、额度和用量共用一次认证刷新机会, 传输故障交给外层重连
+    /// 同一次连接尝试中, 账户, 额度和用量读取共用一次认证刷新机会, 传输故障交给外层重连
     private func fetchData(
         using connection: AppServerConnection,
         initialAccountResponse: AccountReadResponse?,
@@ -368,7 +366,7 @@ actor CodexStatusService {
             expectedAccount: CodexAccount,
             cache: inout Value?
         ) throws -> CachedSupplementalRead<Value> {
-            // 缓存回退只包住接口读取, 认证刷新失败必须继续上抛
+            // 读取补充数据失败时可以沿用缓存, 认证和传输错误要交给上层处理
             try readWithAuthRefresh {
                 guard currentAccountResponse?.account == expectedAccount else { throw SupplementalReadError.accountChanged }
                 do {
@@ -420,7 +418,7 @@ actor CodexStatusService {
                 rateLimitsStep: rateLimitsRead.step
             )
 
-            // rateLimits/usage 都可为空, 只要账户有效就让 UI 展示"暂无数据"
+            // 账户有效时保留登录状态, 允许额度和用量同时缺失
 
             let snapshot = try CodexQuotaSnapshot(
                 accountResponse: accountResponse,
@@ -437,7 +435,7 @@ actor CodexStatusService {
         do {
             return try readSnapshot()
         } catch SupplementalReadError.accountChanged {
-            // 退出缓存字段的 inout 访问后整轮重读, 继续共用已消耗的认证预算
+            // 等缓存字段的 inout 访问结束后再整轮重读, 已用过的认证刷新机会不能重置
             trace.account = .refreshed
             trace.rateLimits = nil
             trace.usage = nil

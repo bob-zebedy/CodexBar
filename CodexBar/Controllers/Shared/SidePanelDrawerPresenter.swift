@@ -99,7 +99,7 @@ final class SidePanelDrawerAnimator {
 
         Task { @MainActor [weak self, weak panel] in
             await Task.yield()
-            // 过期请求的隐藏和清理由调用方的 generation 流程负责
+            // 请求过期后由调用方核对 generation 并清理面板
             guard let self,
                   let panel,
                   panel.isVisible,
@@ -137,7 +137,7 @@ final class SidePanelDrawerAnimator {
 
 // MARK: - 展开与收起
 
-/// 重置次数, 设置子选项和任务中心共用的抽屉面板显隐状态机
+/// 重置次数, 设置子选项和任务中心共用抽屉动画
 /// 展开时挂接子窗口, 收起后移除, 用 generation 忽略上一轮动画的回调
 /// 热力图详情面板需要切边和延迟隐藏, 使用独立的状态机
 @MainActor

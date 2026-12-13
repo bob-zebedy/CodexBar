@@ -1,8 +1,6 @@
 import CloudKit
 import Foundation
 
-// MARK: - CloudKit 记录编解码
-
 nonisolated enum ActivityDataSyncRecordCodec {
     static let schemaVersion = 1
     static let metadataSchemaVersion = 1
@@ -31,6 +29,7 @@ nonisolated enum ActivityDataSyncRecordCodec {
         record[FieldKeys.aggregationVersion] = aggregate.aggregationVersion as CKRecordValue
         record[FieldKeys.deviceID] = deviceID as CKRecordValue
         record[FieldKeys.date] = aggregate.date as CKRecordValue
+        // 云端只保存按日汇总的计数, 去重用的会话和轮次 ID 留在本地
         record[FieldKeys.activityData] = try StorageJSON.stableEncoder.encode(aggregate.counts) as CKRecordValue
         record[FieldKeys.updatedAt] = Date() as CKRecordValue
     }

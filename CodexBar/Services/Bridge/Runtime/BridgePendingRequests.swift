@@ -138,6 +138,8 @@ nonisolated struct BridgePendingRequest {
     }
 }
 
+// MARK: - 待答请求的登记与清理
+
 nonisolated struct BridgePendingRequests {
     private static let limit = 64
     static let maximumRPCBytes = 8 * 1024 * 1024
@@ -170,7 +172,7 @@ nonisolated struct BridgePendingRequests {
     }
 
     mutating func insert(_ request: BridgePendingRequest) -> Bool {
-        // 异步提问可能留到轮次结束后再答, 与需要即时响应的 RPC 分开计数
+        // 异步提问可以跨轮次保留, 单独计数以免占满即时 RPC 的名额
         let sameKind = open.values.filter { $0.isMessageQuestion == request.isMessageQuestion }
         guard sameKind.count < Self.limit else { return false }
         if case let .rpc(rpc) = request.source {
@@ -240,6 +242,7 @@ nonisolated struct BridgePendingRequests {
             if request.turn != task.latestTurnID {
                 return true
             }
+            // 轮次正常完成后仍可回答异步提问, 中断或失败时一起关闭
             return task.status.isTerminal && !(request.isMessageQuestion && task.status == .completed)
         }
         for request in closed {

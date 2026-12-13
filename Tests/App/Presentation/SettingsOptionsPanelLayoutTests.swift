@@ -53,7 +53,7 @@ struct SettingsOptionsPanelLayoutTests {
         #expect(contentTop == 0)
     }
 
-    @Test func animatedExpansionAndCollapseKeepFirstRowStable() async throws {
+    @Test func animatedExpansionAndCollapseKeepFirstRowStable() throws {
         let state = ExpansionState()
         let measurements = Measurements()
         let host = NSHostingView(rootView: AnimatedPanel(state: state, measurements: measurements))
@@ -61,21 +61,27 @@ struct SettingsOptionsPanelLayoutTests {
         host.layoutSubtreeIfNeeded()
         let initialBitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
         host.cacheDisplay(in: host.bounds, to: initialBitmap)
-        try await Task.sleep(for: .milliseconds(20))
+        host._renderForTest(interval: 1)
 
         for expanded in [true, false] {
             state.isExpanded = expanded
+            let target: CGFloat = expanded ? 94 : 67
             var heights: [CGFloat] = []
-            for _ in 0 ..< 40 {
+            var settledFrames = 0
+            for frame in 0 ..< 24 {
+                host._renderForTest(interval: frame == 0 ? 0 : 1.0 / 60)
                 host.setFrameSize(host.fittingSize)
                 host.layoutSubtreeIfNeeded()
                 let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
                 host.cacheDisplay(in: host.bounds, to: bitmap)
                 #expect(measurements.contentTop == 10)
-                heights.append(measurements.size.height)
-                try await Task.sleep(for: .milliseconds(10))
+                let height = measurements.size.height
+                heights.append(height)
+                // 窗口高度取整后可能提前达到目标值, 连续几帧不变才算动画结束
+                settledFrames = height == target ? settledFrames + 1 : 0
+                if settledFrames == 3 { break }
             }
-            #expect(heights.last == (expanded ? 94 : 67))
+            #expect(settledFrames == 3)
             #expect(heights.contains { $0 > 67 && $0 < 94 })
             #expect(heights.allSatisfy { $0 >= 67 && $0 <= 94 })
         }

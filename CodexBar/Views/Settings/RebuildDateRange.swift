@@ -22,6 +22,7 @@ struct RebuildDateRange: Equatable {
               ).day else {
             return 0
         }
+        // 重建范围包含首尾两天, 用日历计算天数以跨过夏令时切换
         return dayDifference + 1
     }
 

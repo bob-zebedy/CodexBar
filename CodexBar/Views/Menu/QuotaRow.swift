@@ -120,6 +120,8 @@ private extension QuotaRow {
     }()
 }
 
+// MARK: - 百分比过渡与分段进度条
+
 /// 通过 Animatable 的中间值让百分比数字和进度条保持同一动画进度
 private struct AnimatedQuotaPercentageText: View, Animatable {
     @Environment(\.contentAnimationsEnabled) private var allowsAnimations
@@ -189,7 +191,6 @@ private enum QuotaBarPalette {
     }
 }
 
-/// 胶囊条, 与菜单面板宽度联动
 private struct SegmentedQuotaBar: View, Animatable {
     @Environment(\.colorScheme) private var colorScheme
     var percent: Double

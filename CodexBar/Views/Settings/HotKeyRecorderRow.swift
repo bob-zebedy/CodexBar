@@ -144,7 +144,8 @@ struct HotKeyRecorderRow: View {
     }
 }
 
-/// SwiftUI 到 AppKit first responder 的桥接层
+// MARK: - 录制焦点与按键捕获
+
 private struct HotKeyCaptureView: NSViewRepresentable {
     let isRecording: Bool
     let onCapture: (NSEvent) -> Void
@@ -164,6 +165,7 @@ private struct HotKeyCaptureView: NSViewRepresentable {
 
         if isRecording {
             Task { @MainActor [weak nsView] in
+                // 等待获取焦点期间用户可能已取消录制, 不能把焦点从其他控件抢回来
                 guard let nsView, nsView.isRecording else {
                     return
                 }

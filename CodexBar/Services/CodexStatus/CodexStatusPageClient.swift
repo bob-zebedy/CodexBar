@@ -33,6 +33,7 @@ actor CodexStatusPageClient {
             throw URLError(.dataLengthExceedsMaximum)
         }
         var data = Data()
+        // 响应可能没有 Content-Length, 仍须按实际收到的字节数限制大小
         for try await byte in bytes {
             guard data.count < Self.maximumResponseBytes else {
                 throw URLError(.dataLengthExceedsMaximum)

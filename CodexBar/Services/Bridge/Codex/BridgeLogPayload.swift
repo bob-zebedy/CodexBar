@@ -45,7 +45,7 @@ nonisolated enum BridgeLogPayload {
         return edits.apply(to: data)
     }
 
-    /// 提示文字, 扩展字段和默认答案都可能含有授权链接或认证挑战, 日志只保留识别请求所需的字段
+    /// 提示, 扩展字段和默认答案都可能含有授权链接或认证信息, 日志只保留识别请求所需的字段
     static func elicitationRequest(_ message: [String: Any]?) -> String {
         guard let message, let params = message["params"] as? [String: Any] else { return "{}" }
         var routing: [String: BridgeJSON] = [:]
@@ -81,6 +81,8 @@ nonisolated enum BridgeLogPayload {
         return (try? BridgeJSON.object(fields).jsonText()) ?? "{}"
     }
 
+    // MARK: - 正文裁剪与替换
+
     private struct Edits {
         var replacements: [(Range<Int>, Data)] = []
 
@@ -88,6 +90,7 @@ nonisolated enum BridgeLogPayload {
             guard !replacements.isEmpty else { return String(data: data, encoding: .utf8) ?? "" }
             var result = Data()
             var start = data.startIndex
+            // 所有范围都指向原始字节, 按起点依次拼接可避免前一次替换改变后面的偏移
             for (range, replacement) in replacements.sorted(by: { $0.0.lowerBound < $1.0.lowerBound }) {
                 result.append(data[start ..< range.lowerBound])
                 result.append(replacement)
@@ -153,7 +156,7 @@ nonisolated enum BridgeLogPayload {
         }
     }
 
-    /// 在已经过协议层解析的 JSON 中定位值, 只有选中的字符串需要解码和重新编码
+    /// 在协议层已解析的 JSON 中定位字段, 只对选中的字符串重新编解码
     private struct Value {
         let bytes: Data
 

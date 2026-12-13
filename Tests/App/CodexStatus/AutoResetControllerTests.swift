@@ -32,7 +32,7 @@ struct AutoResetControllerTests {
         defer { fixture.stop() }
         fixture.state.error = AppServerError.serverTimeout
         fixture.controller.start()
-        // 首次读取尚无目标, 用快照发现凭证后再计入业务尝试
+        // 首次读取只用来发现凭证, 确定目标后才开始计算兑换尝试次数
         try fixture.outcomes.send(.data(fixture.snapshot()))
         for (index, offset) in [0.0, 15, 45, 105, 225].enumerated() {
             fixture.clock.advance(to: fixture.start.addingTimeInterval(offset))
@@ -93,6 +93,8 @@ struct AutoResetControllerTests {
         try #require(try await waitForCondition(timeout: .seconds(3), pollInterval: .milliseconds(1)) { fixture.state.readCount >= 2 && fixture.state.activeAssertions.isEmpty })
         #expect(fixture.state.consumeCount == 1)
     }
+
+    // MARK: - 唤醒时限与取消
 
     @Test func ordinaryCheckKeepsFinalWakeAndSleepingDoesNotCatchUp() async throws {
         let fixture = try ResetFixture()
@@ -158,6 +160,8 @@ struct AutoResetControllerTests {
         fixture.controller.resumeAfterTerminationCancellation()
         try #require(try await waitForCondition(timeout: .seconds(3), pollInterval: .milliseconds(1)) { fixture.state.consumeCount == 2 && fixture.state.activeAssertions.isEmpty })
     }
+
+    // MARK: - 账户变化与迟到的兑换结果
 
     @Test(arguments: [false, true])
     func changedAccountRejectsLateOldRead(stale: Bool) async throws {
@@ -270,6 +274,8 @@ private func settle() async {
         await Task.yield()
     }
 }
+
+// MARK: - 可控时钟与兑换环境
 
 private final class ResetGate<Value: Sendable> {
     private var waiter: CheckedContinuation<Value, Never>?

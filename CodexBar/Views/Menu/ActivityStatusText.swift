@@ -118,6 +118,8 @@ private struct ActivityStatusLabelLayout: Layout {
     }
 }
 
+// MARK: - 状态文字特效
+
 extension View {
     func activityStatusParticles(cornerRadius: CGFloat) -> some View {
         // 在玻璃背景之前应用, 让粒子位于背景之上和文字之下
@@ -160,7 +162,7 @@ private struct ActivityIonizationEmitter {
 
     init(taskID: UUID, bounds: CGRect) {
         self.bounds = bounds
-        // 随机序列只依赖任务身份, 滚动过滤和任务增删不改变其他任务的粒子相位
+        // 每个任务用自己的标识生成随机序列, 滚动或增删其他任务不改变粒子相位
         seed = Int(UInt32(truncatingIfNeeded: taskID.hashValue)) * 12
     }
 }
@@ -180,7 +182,7 @@ private struct ActivityIonizationParticles: View {
     @State private var startedAt = Date()
 
     var body: some View {
-        // 面板共用一条粒子时间线, 发射源为空时由宿主移除; 不受任务行和滚动容器裁剪
+        // 粒子由面板统一绘制, 避免被任务行或滚动区域裁剪, 没有发射源时移除时间线
         TimelineView(.animation) { timeline in
             let elapsed = timeline.date.timeIntervalSince(startedAt)
             Canvas { context, _ in
@@ -219,7 +221,7 @@ private struct ActivityStatusShimmer: View {
     @State private var startedAt = Date()
 
     var body: some View {
-        // 动画只覆盖文字的绘制区域, 不参与排版; 隐藏时移除整个时间线
+        // 动画只覆盖文字绘制区域, 不占布局空间, 隐藏时移除时间线
         GeometryReader { geometry in
             TimelineView(.animation) { timeline in
                 let elapsed = timeline.date.timeIntervalSince(startedAt)
@@ -237,6 +239,8 @@ private struct ActivityStatusShimmer: View {
         }
     }
 }
+
+// MARK: - 摘要换行与截断
 
 /// 附加信息放不下时整体换行, 避免分隔点单独留在行首或行尾
 struct ActivitySummaryText: View {

@@ -4,13 +4,12 @@ import SwiftUI
 
 // MARK: - JSON 预览与高亮
 
-/// 日志预览文本, JSON 时会带基础语法高亮
 private nonisolated struct LogCodePreview {
     let attributedText: NSAttributedString
     let language: String?
 }
 
-/// 将 JSON 格式化并做轻量 token 高亮, 非 JSON 保持纯文本
+/// 为 JSON 预览添加缩进和语法高亮, 其他内容按原文显示
 private nonisolated enum LogCodePreviewFormatter {
     private static var baseAttributes: [NSAttributedString.Key: Any] {
         [
@@ -139,7 +138,7 @@ private nonisolated enum LogCodePreviewFormatter {
 
 // MARK: - 后台预处理
 
-/// 排版期间仅由后台 actor 使用, 完成后整体转交主 actor
+/// 后台 actor 独占排版对象, 完成后将它们一起移交给主 actor
 nonisolated struct LogPreviewDocument {
     let storage: NSTextStorage
     let container: NSTextContainer
@@ -176,7 +175,7 @@ actor LogPreviewPreparer {
 
         let storage = NSTextStorage(attributedString: preview.attributedText)
         let manager = NSLayoutManager()
-        // 排版图不连接视图, 禁止 AppKit 自行调度后台排版
+        // 这里还没接入文本视图, 由当前 actor 完成排版, 避免 AppKit 另行调度
         manager.backgroundLayoutEnabled = false
         let container = NSTextContainer(containerSize: NSSize(
             width: CGFloat.greatestFiniteMagnitude,
@@ -334,6 +333,6 @@ struct LogCodePreviewView: NSViewRepresentable {
         LogPreviewScrollView(document: document)
     }
 
-    /// 每次预览由 item.id 创建独立视图, 文档在视图生命周期内保持不变
+    /// 每条日志按 item.id 创建独立视图, 同一视图始终使用同一份文档
     func updateNSView(_: LogPreviewScrollView, context _: Context) {}
 }

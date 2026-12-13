@@ -114,6 +114,8 @@ final class SyncSettings: ObservableObject {
         defaults.bool(forKey: enabledKey)
     }
 
+    // MARK: - 同步进度与可用性
+
     func receiveSyncLifecycleEvent(_ event: SyncLifecycleEvent) {
         switch event {
         case .started:
@@ -121,7 +123,7 @@ final class SyncSettings: ObservableObject {
             isSyncing = true
             clearSyncFailure()
         case let .finished(completion):
-            // 关闭同步或 iCloud 不可用时会清除 isSyncing, 恢复后也不采用这一轮的成功或失败结果
+            // 关闭同步或 iCloud 不可用时会清除 isSyncing, 即使随后恢复也要丢弃这次结果
             let canApplyCompletion = isSyncing && isEffectivelyActive && !Task.isCancelled
             if isSyncing {
                 isSyncing = false
@@ -136,7 +138,7 @@ final class SyncSettings: ObservableObject {
                     break
                 }
             }
-            // 取消后仍可能收到上传确认并保存记录, 所以收尾时仍要读取最近上传时间
+            // 取消后仍可能收到上传确认并写入本地, 收尾时要重新读取最近上传时间
             refreshLastUploadAt()
         }
     }
@@ -210,6 +212,8 @@ final class SyncSettings: ObservableObject {
 
     private nonisolated static let enabledKey = "Sync.isEnabled"
 }
+
+// MARK: - 可用性与失败原因
 
 /// 同步未生效的原因, 同时用作日志中的 reason= 取值
 nonisolated enum SyncActivation: String {

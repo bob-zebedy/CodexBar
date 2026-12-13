@@ -143,6 +143,8 @@ struct ActivityCardSelectionTests {
         #expect(state.current == .running(next))
     }
 
+    // MARK: - 等待方向与停留时间
+
     @Test func waitingDirectionsRecalculateAfterEverySwipeIncludingTies() {
         let tasks = (0 ..< 5).map { task(String($0)) }
         var state = selection(running: tasks)
@@ -228,6 +230,8 @@ struct ActivityCardSelectionTests {
         #expect(state.current == .waiting(b))
         #expect(state.returnDeadline == now.addingTimeInterval(15))
     }
+
+    // MARK: - 连续手势与翻页确认
 
     @Test func firstGestureProtectsSelectionBeforeAnyPageWasCommitted() {
         let a = task("a"), b = task("b"), c = task("c")

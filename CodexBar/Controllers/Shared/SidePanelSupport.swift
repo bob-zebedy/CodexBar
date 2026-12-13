@@ -51,7 +51,7 @@ final class KeyableBorderlessPanel: NSPanel {
     }
 }
 
-// MARK: - 面板工厂与定位
+// MARK: - 面板创建与定位
 
 @MainActor
 enum SidePanelSupport {
@@ -65,7 +65,7 @@ enum SidePanelSupport {
         static let anchorValidationTolerance: CGFloat = 6
     }
 
-    /// keyable 决定面板能否成为 key window: 交互面板需要焦点, 详情面板保持 nonactivating
+    /// 交互面板可以成为 key window 来接收键盘输入, 详情面板保持非激活状态
     static func makePanel(
         initialSize: CGSize,
         ignoresMouseEvents: Bool,
@@ -97,8 +97,8 @@ enum SidePanelSupport {
         return panel
     }
 
-    /// 水平方向优先贴在请求侧, 空间不足时换边, 最后夹紧到屏幕可见区域
-    /// 纵向由调用方给出期望位置, 这里统一夹紧
+    /// 优先放在指定一侧, 放不下时换边, 两侧空间都不足时限制在屏幕可见区域内
+    /// 纵向位置从 proposedY 开始, 再按可见区域调整
     /// clampsToSurfaceBottom 为 true 时面板底边不低于宿主内容区底边, 适合锚点行随内容滚动的菜单面板
     /// 设置子面板传 false, 固定顶边与主开关行对齐, 允许底边超出窗口
     static func position(
@@ -176,6 +176,8 @@ enum SidePanelSupport {
         )
     }
 
+    // MARK: - 父子窗口与焦点
+
     static func attach(_ panel: NSPanel, to parentWindow: NSWindow) {
         guard panel.parent !== parentWindow else {
             return
@@ -221,6 +223,8 @@ enum SidePanelSupport {
         }
     }
 
+    // MARK: - 锚点与屏幕边界
+
     /// 面板顶边对齐锚点行顶边, 锚点无效时回退宿主内容区垂直居中
     private static func alignedProposedY(
         panelSize: CGSize,
@@ -234,8 +238,8 @@ enum SidePanelSupport {
         return alignmentScreenFrame.maxY - panelSize.height
     }
 
-    /// 宿主菜单面板可能进入系统菜单栏保留区域; 面板定位只向上放宽到锚点行顶边
-    /// 让两者顶边对齐, 同时继续沿用 visibleFrame 的左右边界和 Dock 下边界
+    /// 菜单可能伸入菜单栏保留区域, 此时向上放宽可用范围, 给锚点顶边留出内边距
+    /// 左右边界和下边界仍取自 visibleFrame
     static func anchorAwareVisibleFrame(
         visibleFrame: CGRect,
         screenFrame: CGRect?,
@@ -298,8 +302,7 @@ enum SidePanelSupport {
         return screenFrame
     }
 
-    /// 面板竖向夹回可见区域, 与 position 用同一条内边距和越界规则
-    /// 高度变化后也调用此方法, 保持重算位置与初次展开一致
+    /// 高度变化后沿用 position 的内边距和越界规则, 让面板留在可见区域内
     static func clampedVertically(_ frame: CGRect, in visibleFrame: CGRect) -> CGRect {
         var frame = frame
         frame.origin.y = clamped(

@@ -37,7 +37,7 @@ final class MenuSurfaceAnimationState: ObservableObject {
     @Published var allowsAnimations = false
 }
 
-/// 菜单栏弹出面板根视图, 汇总账号, 实时活动, 额度, Token 用量, 同步状态和更新时间
+/// 菜单面板汇总账户, 实时活动, 额度, Token 用量和同步状态
 struct CodexStatusMenuView: View {
     static let menuWidth: CGFloat = Metrics.padding * 2 + MenuMetrics.panelPadding * 2 + UsageHeatmap.Metrics.totalWidth
 
@@ -45,10 +45,9 @@ struct CodexStatusMenuView: View {
     @ObservedObject var historyViewModel: HistoryViewModel
     @ObservedObject var mainPanelSettings: MainPanelSettings
     let serviceStatusMonitor: CodexServiceStatusMonitor
-    // 活动状态与时间变化由卡片自行观察, 避免刷新整个菜单树
+    // 活动和防睡眠状态由卡片自行观察, 避免任务或 Power Helper 变化时刷新整个菜单
     let activityMonitor: ActivityMonitor
     @ObservedObject var syncSettings: SyncSettings
-    // 同 activityMonitor, 交给活动卡片自行观察, 不让 Power Helper 状态变化重算整个菜单树
     let keepAliveController: KeepAliveController
     @ObservedObject var menuSurfaceVisibility: MenuSurfaceVisibilityState
     @ObservedObject var animationState: MenuSurfaceAnimationState
@@ -90,7 +89,7 @@ struct CodexStatusMenuView: View {
         .modifier(MenuContentSizing(loadState: loadState))
         .padding(Metrics.padding)
         .clipped()
-        // 外层表面直接跟随当前高度, 不参与内容事务中的独立尺寸和位置插值
+        // 外层背景跟随当前高度, 避免与内容同时对位置和尺寸做两次插值
         .liquidGlassSurface(cornerRadius: Metrics.surfaceCornerRadius, isOuterSurface: true)
         .onReceive(
             activityMonitor.$snapshot
@@ -105,6 +104,8 @@ struct CodexStatusMenuView: View {
     }
 }
 
+// MARK: - 面板内容与分区顺序
+
 private extension CodexStatusMenuView {
     enum Metrics {
         static let padding: CGFloat = 12
@@ -116,7 +117,7 @@ private extension CodexStatusMenuView {
     @ViewBuilder
     var content: some View {
         if viewModel.loadState == .loading, viewModel.snapshot == nil {
-            // 本地历史可能先于账户快照就绪, 首次加载仍统一占位, 避免展开不完整的数据区域
+            // 本地历史可能比账户快照先就绪, 首次加载时保留占位, 避免只展开一部分数据
             accountSection
             LoadingDataPanel()
         } else {
@@ -182,7 +183,7 @@ private extension CodexStatusMenuView {
                 onRefresh: { viewModel.refresh(trigger: .manual) }
             )
         } else {
-            // 展示用户可处理的账户主链路状态, 其余错误只进日志
+            // 这里只展示用户可处理的账户状态, 其他错误写入日志
             StatusAccountCard(
                 loadState: viewModel.loadState,
                 isRefreshing: viewModel.isRefreshing,
@@ -246,6 +247,8 @@ private extension CodexStatusMenuView {
                 .liquidGlassSurface(cornerRadius: MenuMetrics.panelCornerRadius)
         }
     }
+
+    // MARK: - 数据占位与可见性
 
     func dataPlaceholderSection(in visibleSections: [MainPanelSection]) -> MainPanelSection? {
         let visibleDataSections = visibleSections.filter { section in

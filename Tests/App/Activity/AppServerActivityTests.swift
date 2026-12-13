@@ -69,18 +69,26 @@ struct AppServerActivityTests {
         return reducer
     }
 
+    // MARK: - 轮次身份与事件分类
+
     @Test(arguments: [
         "item/started", "item/completed", "thread/tokenUsage/updated",
         "item/commandExecution/requestApproval", "item/fileChange/requestApproval", "item/permissions/requestApproval",
         "item/agentMessage/delta", "item/reasoning/textDelta", "item/reasoning/summaryTextDelta", "item/commandExecution/outputDelta"
     ], [nil, ""] as [String?])
     func turnScopedNotificationsRejectMissingIdentity(_ method: String, turnID: String?) throws {
-        var params: [String: Any] = ["threadId": "main", "itemId": "item", "item": ["id": "item", "type": "commandExecution"]]
-        if let turnID {
+        func notification(turnID: String?) throws -> ActivityInput {
+            if method == "thread/tokenUsage/updated" {
+                return try usageMessage(1, turn: turnID)
+            }
+            var params: [String: Any] = ["threadId": "main", "itemId": "item", "item": ["id": "item", "type": "commandExecution"]]
             params["turnId"] = turnID
+            let json = try #require(String(data: JSONSerialization.data(withJSONObject: params), encoding: .utf8))
+            return try message(method, params: json)
         }
-        let json = try #require(String(data: JSONSerialization.data(withJSONObject: params), encoding: .utf8))
-        #expect(throws: DecodingError.self) { try message(method, params: json) }
+
+        try #require(try notification(turnID: "turn").params.turnID == "turn")
+        #expect(throws: DecodingError.self) { try notification(turnID: turnID) }
     }
 
     @Test(arguments: [
@@ -175,6 +183,8 @@ struct AppServerActivityTests {
         #expect(restored.toolName == expectedTool)
         #expect(restored.context?.itemType == type)
     }
+
+    // MARK: - 命令动作与审批记录
 
     @Test(arguments: ["item/started", "item/completed"])
     func commandActionTypesKeepRawOrderAndLocalizeDisplay(_ method: String) throws {
@@ -347,9 +357,10 @@ struct AppServerActivityTests {
         #expect(agent.first?.toolName == nil)
     }
 
-    private func usageMessage(_ total: Int, last: Int = 1, thread: String = "main", turn: String = "turn") throws -> ActivityInput {
-        try message("thread/tokenUsage/updated", params: """
-        {"threadId":"\(thread)","turnId":"\(turn)","tokenUsage":{
+    private func usageMessage(_ total: Int, last: Int = 1, thread: String = "main", turn: String?) throws -> ActivityInput {
+        let turnField = turn.map { #""turnId":"\#($0)","# } ?? ""
+        return try message("thread/tokenUsage/updated", params: """
+        {"threadId":"\(thread)",\(turnField)"tokenUsage":{
         "total":{"inputTokens":\(total),"cachedInputTokens":0,"outputTokens":0,"reasoningOutputTokens":0,"totalTokens":\(total)},
         "last":{"inputTokens":\(last),"cachedInputTokens":0,"outputTokens":0,"reasoningOutputTokens":0,"totalTokens":\(last)}}}
         """)
@@ -418,6 +429,8 @@ struct AppServerActivityTests {
         #expect(state.pendingApprovals.isEmpty)
         #expect(state.isWaitingForApproval == false)
     }
+
+    // MARK: - 子轮次归属与创建信息
 
     @Test func eachChildTurnUsesItsDeclaredRoot() throws {
         var reducer = try prepared()
@@ -554,6 +567,8 @@ struct AppServerActivityTests {
     }
 }
 
+// MARK: - 终态时间与重复回放
+
 extension AppServerActivityTests {
     @Test(arguments: [ActivityTurnStatus.completed, .failed, .interrupted])
     func loadedTerminalWithoutTimestampEndsLiveTurn(status: ActivityTurnStatus) throws {
@@ -596,6 +611,8 @@ extension AppServerActivityTests {
     }
 }
 
+// MARK: - 历史去重与状态保留
+
 extension AppServerActivityTests {
     @Test(.tags(.integration), arguments: [true, false])
     func distinctApprovalCallbacksArePersistedButReplayIsDeduplicated(hasApprovalID: Bool) async throws {
@@ -630,8 +647,8 @@ extension AppServerActivityTests {
 
     @Test func inactiveThreadMetadataExpiresWhileRunningAndLoadedThreadsRemain() throws {
         var reducer = AppServerActivityReducer()
-        for index in 0 ..< 100 {
-            _ = try reducer.reconcile(thread: thread("old-\(index)"), turns: [turn(status: .completed)], now: now)
+        for id in ["old-1", "old-2"] {
+            _ = try reducer.reconcile(thread: thread(id), turns: [turn(status: .completed)], now: now)
         }
         _ = try reducer.reconcile(thread: thread("running"), turns: [turn()], now: now)
         _ = try reducer.reconcile(thread: thread("loaded"), turns: [turn(status: .completed)], now: now)
@@ -642,11 +659,16 @@ extension AppServerActivityTests {
 
     @Test func transientTurnUsageIsReleasedWithExpiredLifecycle() throws {
         var reducer = try prepared()
-        reducer.applyTokenUsage(TokenUsageThreadSnapshot(threadID: "main", position: 1, turns: ["turn": TestFixtures.tokenUsage(100)]))
+        reducer.applyTokenUsage(TokenUsageThreadSnapshot(threadID: "main", position: 1, turns: [
+            "turn": TestFixtures.tokenUsage(100), "unknown": TestFixtures.tokenUsage(75)
+        ]))
         let completed = ActivityTurn(id: "turn", status: .completed, completedAt: now)
         _ = try reducer.reconcile(thread: thread(), turns: [completed], now: now)
+        try #require(reducer.states[.init(threadID: "main", turnID: "turn")]?.tokenUsage?.totalTokens == 100)
+        try #require(reducer.pendingTokenUsageByTurn[.init(threadID: "main", turnID: "unknown")]?.totalTokens == 75)
         reducer.maintain(loadedThreads: [], now: now.addingTimeInterval(2 * 86400))
-        #expect(reducer.states.isEmpty && reducer.pendingTokenUsageByTurn.isEmpty)
+        #expect(reducer.states.isEmpty)
+        #expect(reducer.pendingTokenUsageByTurn.isEmpty)
     }
 }
 

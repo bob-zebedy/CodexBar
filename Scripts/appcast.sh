@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# For builds below the threshold, publish a compatible patch from an older branch if available
-# Otherwise direct users to the manual upgrade guide
-# Change both values for an incompatible release, then keep them for compatible releases
+# For builds below MINIMUM_COMPATIBLE_BUILD, publish a compatible patch from an older branch if available
+# If no patch is available, point users to the manual upgrade guide
+# Update both values only when a release breaks compatibility
 readonly MINIMUM_COMPATIBLE_BUILD=200
 readonly UPGRADE_GUIDE_VERSION=5.0.0
 
@@ -58,9 +58,9 @@ xml_escape() {
         -e 's/"/\&quot;/g'
 }
 
-# Search directory $6 with find -type $2 -name $3 and print the path if exactly one entry matches
-# Return 1 if the directory is missing or no entry matches ($1 names the item in the no-match message)
-# For multiple matches, print the paths to stderr with the label $4 and hint $5, then return 2
+# Search the top level of $6 with find -type $2 -name $3 and print the sole matching path
+# Return 1 for a missing directory or no matches, using $1 to describe the missing item
+# For multiple matches, print the paths with label $4 and hint $5 to stderr and return 2
 find_single() {
     local search_dir="$6"
     local items=()
@@ -260,7 +260,7 @@ APPCAST_ITEM="        <item>
         </item>"
 
 echo "==> Updating appcast"
-# Write to a temporary file so a Perl error leaves appcast.xml intact
+# Write to a temporary file so a failed Perl rewrite leaves appcast.xml intact
 APPCAST_ITEM="${APPCAST_ITEM}" APPCAST_VERSION="${BUILD_VERSION}" perl -0p -e '
   my $item = $ENV{"APPCAST_ITEM"};
   my $version = $ENV{"APPCAST_VERSION"};

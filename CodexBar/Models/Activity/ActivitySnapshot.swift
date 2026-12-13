@@ -62,7 +62,7 @@ nonisolated enum ActivityTerminalEvent: Equatable {
     }
 }
 
-/// 最近确认终止的任务; 中断和其他终止都不会触发完成提醒
+/// 最近终止的任务都不触发完成提醒, 包括用户中断的任务
 nonisolated struct ActivityTermination: Equatable, Identifiable {
     let id: UUID
     var taskID: UUID?
@@ -86,7 +86,7 @@ nonisolated struct ProtectionNotice: Equatable, Sendable {
 
 /// UI 只读取该快照, 不直接读取或解释活动事件
 nonisolated struct ActivitySnapshot: Equatable {
-    /// 仅包含审批等待, 其他交互等待由 panelWaitingTasks 合并展示
+    /// 这里只记录等待审批的任务
     let approvalWaitingTasks: [ActivityTaskSnapshot]
     let runningTasks: [ActivityTaskSnapshot]
     let recentCompletions: [ActivityCompletion]
@@ -99,6 +99,7 @@ nonisolated struct ActivitySnapshot: Equatable {
         recentTerminations: []
     )
 
+    /// 面板还把等待其他交互的任务列为等待, 即使这类交互不阻塞执行
     var panelWaitingTasks: [ActivityTaskSnapshot] {
         approvalWaitingTasks + runningTasks.filter { $0.presentation?.waiting != nil }
     }
@@ -107,7 +108,7 @@ nonisolated struct ActivitySnapshot: Equatable {
         runningTasks.filter { $0.presentation?.waiting == nil }
     }
 
-    /// 通知和防睡眠共用阻塞等待, 不改变面板展示或任务的审批和保护状态
+    /// 通知和防睡眠只把审批和阻塞执行的输入请求算作等待
     var blockingWaitingTaskIDs: Set<UUID> {
         Set(approvalWaitingTasks.map(\.id)).union(
             runningTasks.lazy.filter { $0.presentation?.hasBlockingInputRequest == true }.map(\.id)

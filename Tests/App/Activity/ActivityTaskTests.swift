@@ -200,11 +200,8 @@ struct ActivityTaskTests {
     }
 
     @Test(arguments: [nil, [], ["read"]] as [[String]?])
-    func approvalActionsDoNotFallBackToAnotherCommandsActions(_ actions: [String]?) {
+    func approvalDisplaysRequestedActionsOrGenericCommand(_ actions: [String]?) {
         var task = makeTask()
-        var earlier = TestFixtures.event(.toolStarted)
-        earlier.context = ActivityDataContext(method: "item/started", threadID: "thread-a", itemType: "commandExecution")
-        task.mergeMetadata(from: earlier)
         var approval = ActivityDataRecord(
             timestamp: TestFixtures.now.addingTimeInterval(1), name: ActivityDataEventKind.approvalRequested.rawValue,
             origin: .main, cwd: nil, toolName: nil, commandActionTypes: actions, model: nil, effort: nil,
@@ -227,6 +224,8 @@ struct ActivityTaskTests {
         #expect(graph.tasks.count == 1)
         #expect(graph.completions.isEmpty)
     }
+
+    // MARK: - 任务标识与进展时间
 
     @Test func taskIdentityRequiresThreadAndTurnAndSeparatesTheirBoundaries() {
         #expect(ActivityTaskKey(event: TestFixtures.event())?.threadID == "thread-a")
@@ -268,6 +267,8 @@ struct ActivityTaskTests {
         #expect(task.lastProgressAt == TestFixtures.now.addingTimeInterval(30))
         #expect(task.progressGeneration == 2)
     }
+
+    // MARK: - 静默超时与保护恢复
 
     @Test func protectionDeadlineUsesLatestProgressAndCurrentThreshold() {
         var task = makeTask()
@@ -477,6 +478,8 @@ struct ActivityTaskTests {
         monitor.activityReader = AppServerActivityReader(probe: ActivityReaderProbe(), socketURL: directory.url.appendingPathComponent("test.sock")) { _ in }
         return monitor
     }
+
+    // MARK: - 子任务计数与独立审批
 
     @Test func subagentCountDeduplicatesAndRejectsOlderEvents() {
         var task = makeTask()

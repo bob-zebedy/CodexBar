@@ -151,6 +151,8 @@ actor BridgeRuntime {
         protectedDirectories = [directory, privacy.interactive?.directory].compactMap { $0.map { CodexPaths.canonicalPath($0.path) } }
     }
 
+    // MARK: - 存储与服务启停
+
     func load() throws {
         // 即使 Bridge 已关闭, 其他连接记录日志前仍要识别已有的 Bridge 线程
         if isEnabled || FileManager.default.fileExists(atPath: BridgeStore.databaseURL(in: directory).path) {
@@ -254,6 +256,8 @@ actor BridgeRuntime {
         }
         recoveryAfter.removeAll()
     }
+
+    // MARK: - 连接路由与线程订阅
 
     func route(for task: String?) -> BridgeFormCapabilities {
         task.flatMap { routes[$0]?.capabilities } ?? []
@@ -435,7 +439,7 @@ actor BridgeRuntime {
                 continue
             }
             if let turn {
-                // 保留订阅到本轮结束, 以免线程在最后一个订阅者退出后一直等审批答复
+                // 保留订阅到本轮结束, 以免最后一个订阅者退出后线程一直等不到审批答复
                 subscriptions[task] = .retiring(turn: turn)
             } else {
                 subscriptions[task] = nil
@@ -634,7 +638,7 @@ actor BridgeRuntime {
         if queued?.needsSnapshot == true, let completed = queued?.completedTurn, completed.id == turn, completed.status.isTerminal {
             try setStatus(completed.status, taskID: task, turnID: turn)
         } else {
-            // 实时事件可能清空队列里的 activity, 只有队列不存在时才用 thread/resume 返回的状态
+            // 实时事件可能已清空 activity, 只在队列不存在时才采用 thread/resume 返回的状态
             let latest = if let queued {
                 queued.activity
             } else {
@@ -660,8 +664,8 @@ actor BridgeRuntime {
             deferredTurnBytes += data.count
             return
         }
-        // 丢弃暂存事件后, 这个任务的游标随之失效, 待历史恢复后再重建状态
-        // 队列里可能已有关闭通知, 只拒绝仍在等答复的 RPC
+        // 丢弃暂存事件后旧游标失效, 等历史恢复后再重建任务状态
+        // 暂存队列里可能已有关闭通知, 只拒绝仍在等待答复的 RPC
         var snapshot = deferredTurns[task] ?? DeferredTurnEvents()
         let events = removeDeferredTurn(task)
         snapshot.events.removeAll()

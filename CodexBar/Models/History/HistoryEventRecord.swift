@@ -1,6 +1,6 @@
 import Foundation
 
-/// 事件记录保存活动事实和 Token 原始观测, 聚合重建以这些记录为来源
+/// 重建聚合时从这里读取原始活动事件和 Token 用量观测
 nonisolated struct HistoryEventRecord: Codable, Equatable {
     enum Kind: String, Codable { case activityData, tokenUsage }
 

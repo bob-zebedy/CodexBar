@@ -146,6 +146,8 @@ struct BridgeElicitationTests {
             == .submit(["action": "accept", "content": .null, "_meta": .null]))
     }
 
+    // MARK: - 日志隐私与请求上限
+
     @Test func protectedLogsKeepRoutingAndDecisions() throws {
         let browser = form(["codex_approval_kind": "browser_auth", "origin": "https://private.example", "browser_auth_challenge_id": "secret"], schema: empty)
         for params in [url(), browser, suggestion(link: "https://private.example/install"), form(["example/demo": "private"], schema: rich, mode: "openaiForm")] {
@@ -210,6 +212,8 @@ struct BridgeElicitationTests {
         #expect(try await snapshot()["events"].elements.last?["type"] == "input_requested")
         await runtime.shutdown()
     }
+
+    // MARK: - 客户端协商与交互完成
 
     @Test(.tags(.integration), arguments: [BridgeElicitationMode.legacyOpenAIForm, .openAIForm, .url])
     func negotiatedClientsReceiveNativeRequestsAndReplies(mode: BridgeElicitationMode) async throws {

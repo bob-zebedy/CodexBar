@@ -12,7 +12,7 @@ final class ActivityCardPresentationState: ObservableObject {
 
     init(activityMonitor: ActivityMonitor) {
         selection.update(snapshot: activityMonitor.snapshot, isHealthy: activityMonitor.isActivitySourceHealthy, now: Date())
-        // 发布事务结束后再读取健康状态, 避免恢复时把旧的空快照当作完整结果
+        // 等本轮发布结束后再检查数据源是否可用, 以免恢复时采用上一次的空快照
         subscription = activityMonitor.presentationPublisher
             .sink { [weak self, weak activityMonitor] update in
                 guard let activityMonitor else { return }
@@ -49,7 +49,7 @@ final class ActivityCardPresentationState: ObservableObject {
             guard selection.isVisible else { return }
             gestureOwner = owner
         } else {
-            // 关闭的宿主可能晚于新宿主完成清理, 只能释放自己持有的手势
+            // 旧面板可能在新面板打开后才完成清理, 只能释放自己接手的手势
             guard gestureOwner == owner else { return }
             gestureOwner = nil
         }

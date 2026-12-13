@@ -27,6 +27,7 @@ struct BridgeMCPExportFormatTests {
         let text = try format.render(command: command, token: token)
         if format == .codex {
             #expect(text.contains(#"command = "/tmp/我的 \"CodexBar\" : \\Debug.app/Contents/MacOS/CodexBar""#))
+            #expect(text.contains(#"args = ["--mcp"]"#))
             #expect(text.contains("[mcp_servers.codex.env]"))
             #expect(text.contains("CODEXBAR_BRIDGE_TOKEN = \"\(token)\""))
             return

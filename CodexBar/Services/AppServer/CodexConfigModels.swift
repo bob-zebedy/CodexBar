@@ -7,12 +7,12 @@ nonisolated struct ConfigReadResponse: Decodable {
     }
 }
 
-/// Codex 用户配置根节点, 字段保持 optional 以兼容不同 Codex 版本
+/// 不同 Codex 版本返回的配置字段可能不全
 nonisolated struct CodexConfig: Decodable {
     let tui: CodexTUIConfig?
 }
 
-/// tui.notifications 支持布尔值或事件名数组; 空数组等价于不发送通知
+/// tui.notifications 支持布尔值或事件名数组, 空数组表示不发送通知
 nonisolated struct CodexTUIConfig: Decodable {
     let notifications: TUINotificationConfig?
 }

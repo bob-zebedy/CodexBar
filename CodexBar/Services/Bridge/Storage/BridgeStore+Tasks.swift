@@ -83,6 +83,7 @@ nonisolated extension BridgeStore {
         )
     }
 
+    /// 跨轮次时只更新题目所在的 turn, 保留原轮次 origin 供历史核对, 关闭题目时才清空 origin
     func markQuestionClosed(task: String, item: String, turn: String) throws {
         try storeQuestion(task: task, item: item, turn: turn, origin: nil)
     }

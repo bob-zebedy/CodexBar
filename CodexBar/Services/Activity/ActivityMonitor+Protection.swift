@@ -2,7 +2,7 @@ import Foundation
 import os
 
 extension ActivityMonitor {
-    // MARK: - 异常任务保护
+    // MARK: - 保护条件与恢复
 
     private var canEvaluateProtection: Bool {
         isStarted
@@ -50,12 +50,14 @@ extension ActivityMonitor {
     }
 
     func finishProtectionRecovery(generation: UUID) {
+        // 旧读取可能在下一次唤醒后才返回, 只有本次恢复能重新启用判定
         guard generation == activeRecoveryID else {
             return
         }
         resetTerminalPresentationCutoff()
         activeRecoveryID = nil
         turnTransitionNotBefore = Date()
+        // 恢复期间错过的静默超时只更新任务状态, 不补发提醒
         reconcileProtection(now: Date(), sendsNotification: false)
     }
 
@@ -77,6 +79,7 @@ extension ActivityMonitor {
                 continue
             }
 
+            // 等待批准或有新进展时, 旧记录不能再隐藏这项任务
             if task.state == .waitingForApproval || task.lastProgressAt > record.lastProgressAt {
                 clearProtection(
                     for: key,
@@ -222,6 +225,7 @@ extension ActivityMonitor {
             markedAt: markedAt
         )
 
+        // 通知提交只等到超时, 即使系统迟迟不回调也要结束本次判定
         let timeoutTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: Self.protectionNotificationSubmissionGrace)
             guard let self, !Task.isCancelled else {
@@ -266,6 +270,7 @@ extension ActivityMonitor {
         taskID: UUID,
         notificationWasSubmitted: Bool
     ) {
+        // 超时后仍可能收到提交成功的回调, 此时只撤回对应的旧通知
         guard let attempt = protectionAttempts[key],
               attempt.id == attemptID else {
             if notificationWasSubmitted {
@@ -528,6 +533,7 @@ extension ActivityMonitor {
         upserts: [ProtectionRecord] = [],
         removals: [ProtectionRemoval] = []
     ) {
+        // 写入和删除按请求顺序执行, 避免迟到的写入把已清理的记录加回来
         let previousTask = protectionPersistenceTask
         let stateStore = protectionStore
         let task = Task { @MainActor in

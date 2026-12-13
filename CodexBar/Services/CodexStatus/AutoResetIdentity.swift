@@ -1,8 +1,8 @@
 import CryptoKit
 import Foundation
 
-/// 自动重置的跨设备身份规则
-/// namespace 和 UUIDv5 输入一旦发布就属于兼容性协议
+/// 各设备必须为同一账户和凭证生成相同的标识
+/// 更改 namespace 或 UUIDv5 的输入会使旧标识失效
 nonisolated enum AutoResetIdentity {
     static let namespaceString = "c2904ab3-0a87-5648-997d-bd8515edd401"
 
@@ -25,7 +25,7 @@ nonisolated enum AutoResetIdentity {
         return "\(account.type)\u{0}\(email)"
     }
 
-    /// 通知去重键只保留哈希, 不把账号和 creditId 写入 UserDefaults
+    /// UserDefaults 只保存通知去重用的哈希, 不保存账户和 creditId
     static func notificationToken(accountIdentity: String, creditID: String) -> String {
         var input = Data(accountIdentity.utf8)
         input.append(0)

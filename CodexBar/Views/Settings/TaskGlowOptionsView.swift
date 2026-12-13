@@ -78,6 +78,8 @@ struct TaskGlowOptionsView: View {
     }
 }
 
+// MARK: - 亮度滑块
+
 private struct TaskGlowBrightnessControl: View {
     @Binding var value: Double
 
@@ -175,6 +177,8 @@ private struct TaskGlowBrightnessSlider: NSViewRepresentable {
     }
 }
 
+// MARK: - 颜色草稿与提交
+
 private struct TaskGlowColorHexField: View {
     @ObservedObject var settings: TaskGlowSettings
     let role: TaskGlowColorRole
@@ -241,6 +245,8 @@ private struct TaskGlowColorHexField: View {
         }
     }
 }
+
+// MARK: - 原生文本编辑与校验
 
 private struct TaskGlowHexInput: NSViewRepresentable {
     @Binding var text: String
@@ -310,7 +316,7 @@ private struct TaskGlowHexInput: NSViewRepresentable {
 
         func controlTextDidEndEditing(_ notification: Notification) {
             guard let field = notification.object as? NSTextField else { return }
-            // 原生结束编辑回调逐次提交, 不依赖 SwiftUI 可能合并的焦点状态变化
+            // 每次结束编辑都从原生回调提交, 避免 SwiftUI 合并短时间内的焦点变化
             let value = parent.onEndEditing(field.currentEditor()?.string ?? field.stringValue)
             setText(value, in: field)
             parent.isFocused = false
@@ -331,7 +337,7 @@ private struct TaskGlowHexInput: NSViewRepresentable {
         }
 
         private func setText(_ value: String, in field: NSTextField) {
-            // 结束编辑通知发出时 field editor 可能仍存在, 需与控件和绑定同步更新文本
+            // 结束编辑时系统的字段编辑器可能还在使用, 控件, 编辑器和绑定要同步更新
             field.currentEditor()?.string = value
             field.stringValue = value
             parent.text = value

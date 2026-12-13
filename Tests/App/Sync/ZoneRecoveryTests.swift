@@ -117,6 +117,8 @@ struct ZoneRecoveryTests {
         #expect(store.loadState().containerIdentifier == SyncCloudKit.containerIdentifier)
     }
 
+    // MARK: - 重试上限与中断恢复
+
     @Test func repeatedDeletionHasBoundedRecoveryAndCanRecoverOnNextRun() async throws {
         let directory = try TestDirectory()
         defer { try? directory.remove() }
@@ -241,6 +243,8 @@ struct ZoneRecoveryTests {
         return try #require(json["records"] as? [[String: Any]]).count
     }
 }
+
+// MARK: - 模拟 CloudKit 记录区
 
 private actor ZoneDatabase: SyncDatabase {
     enum Point: Sendable { case metadata, query, changes, activityDataUpload, tokenUsageUpload }

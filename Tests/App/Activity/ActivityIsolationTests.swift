@@ -131,6 +131,8 @@ struct ActivityIsolationTests {
         try server.finish()
     }
 
+    // MARK: - 写入积压与实时读取
+
     @Test(arguments: [false, true])
     func fullStorageBufferKeepsLiveReadingAndRetainsAcceptedEvents(byteLimit: Bool) async throws {
         let directory = try TestDirectory()
@@ -194,6 +196,8 @@ struct ActivityIsolationTests {
         ["method": "item/started", "params": ["threadId": thread, "turnId": "turn", "item": ["id": id, "type": "commandExecution"]]]
     }
 }
+
+// MARK: - 存储占用与故障恢复
 
 extension ActivityIsolationTests {
     @Test func busyHistoryLockDoesNotDelayLiveTasksOrDrain() async throws {
@@ -280,7 +284,7 @@ extension ActivityIsolationTests {
         let countAtStop = batches
         release.signal()
         try await blocked.value
-        // 再次停止等待旧工作循环释放资源, 不能发布已停止连接的状态
+        // 再次调用 stop 等旧循环释放资源, 期间不应再发布旧连接的状态
         _ = await reader.stop()
         #expect(batches == countAtStop)
         #expect(try store.acquireRecordingLease())
@@ -331,7 +335,7 @@ extension ActivityIsolationTests {
         phase.withLock { $0 = 1 }
         #expect(await reader.drainForRecovery(generation: UUID()).status == .completed)
         #expect(observed == 2)
-        // 给周期缓存刷新一次触发机会, 失败不能使实时连接失效
+        // 等一次定期缓存刷新, 即使刷新失败也应保持实时连接
         try await Task.sleep(for: .milliseconds(1200))
         #expect(await reader.drainForRecovery(generation: UUID()).status == .completed)
         #expect(!disconnected)

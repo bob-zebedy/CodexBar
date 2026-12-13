@@ -5,8 +5,8 @@ import os
 
 @MainActor
 final class SystemSleepService {
-    /// 两条断言只差类型与名字, 持有和释放的规则完全一样
-    /// 名称必须是 ASCII: 含中文时 pmset -g assertions 的 named 会显示成空串, 断言就失去了标识
+    /// 两种断言只在类型和名称上有区别, 共用申请和释放逻辑
+    /// 断言名称使用 ASCII, 否则 pmset -g assertions 可能显示空名称
     private struct Assertion {
         let type: CFString
         let name: CFString
@@ -57,10 +57,10 @@ final class SystemSleepService {
         type: kIOPMAssertionTypeNoDisplaySleep as CFString,
         name: "CodexBar - Codex activity display" as CFString
     )
-    /// 复用同一个 ID 重新触发, 每次传 null 会新建一条, pmset -g assertions 里会堆成一串同名断言
+    /// 每次声明复用同一个 ID, 传入空 ID 会不断创建同名断言
     private var userActivityAssertionID = IOPMAssertionID(kIOPMNullAssertionID)
     private var userActivityTask: Task<Void, Never>?
-    /// 上次声明是否成功, 仅在结果变化时记日志, 每轮计时开始时重置为成功
+    /// 只在声明结果变化时记日志, 每轮计时开始时按成功处理
     private var didDeclareUserActivity = true
 
     var isPreventingDisplaySleep: Bool {
@@ -162,7 +162,7 @@ final class SystemSleepService {
         }
     }
 
-    /// 屏保与闲置锁屏由系统 idle 计时触发, 显示断言只能阻止屏幕睡眠
+    /// 显示断言只能阻止屏幕睡眠, 屏保和闲置锁屏另由系统的空闲计时触发
     private func startUserActivityTicks() {
         // 断言仍有效但定时声明中断时也会重新调用, 先取消旧 Task 以免空转
         userActivityTask?.cancel()

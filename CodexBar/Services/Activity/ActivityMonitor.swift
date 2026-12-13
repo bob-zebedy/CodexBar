@@ -101,6 +101,8 @@ final class ActivityMonitor: ObservableObject {
         self.logStorage = logStorage
     }
 
+    // MARK: - 监控启停与退出准备
+
     func start() {
         guard !isStarted else {
             return
@@ -112,7 +114,7 @@ final class ActivityMonitor: ObservableObject {
 
         protectionSettings.$inactivityDuration
             .dropFirst()
-            // @Published 在 willSet 发值, 切回主队列后再按已经提交的新阈值重算
+            // @Published 在 willSet 发出通知, 回到主队列后才能读到新阈值
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 self?.handleProtectionTimingChange()
@@ -194,6 +196,8 @@ final class ActivityMonitor: ObservableObject {
             startReaderIfReady()
         }
     }
+
+    // MARK: - 保护记录与活动读取
 
     func loadProtectionState() {
         guard isStarted, !isPreparingForTermination,
@@ -300,7 +304,7 @@ final class ActivityMonitor: ObservableObject {
         publishSnapshot(.empty)
     }
 
-    // MARK: - 轮次生命周期
+    // MARK: - 连接恢复与轮次变化
 
     private func startRecoveryRetrying(generation: UInt64) {
         guard recoveryRetryTask == nil else {

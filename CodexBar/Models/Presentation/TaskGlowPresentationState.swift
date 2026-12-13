@@ -9,7 +9,7 @@ private extension ActivityTerminalEvent {
     }
 }
 
-/// 短提示只消费开启后新增的结束记录, 到期后按最新快照恢复等待或运行状态
+/// 短提示只显示开启后新增的结束记录, 到期后按最新快照恢复等待或运行状态
 struct TaskGlowPresentationState {
     private var snapshot = ActivitySnapshot.empty
     private var enabledAt: Date?
@@ -36,7 +36,7 @@ struct TaskGlowPresentationState {
         resumesAt = nil
     }
 
-    /// 只平移展示期限, 不修改任务事件时间; 新事件在暂停期间保留完整时长
+    /// 暂停只推迟展示期限, 任务时间保持不变, 暂停期间的新事件仍可完整展示
     mutating func resume(now: Date) {
         guard let suspendedAt else { return }
         let elapsed = max(0, now.timeIntervalSince(suspendedAt))
@@ -204,7 +204,7 @@ enum TaskGlowState {
     }
 }
 
-/// 终态共用墙上时间, 屏幕重建和唤醒后接续淡出, 不重新提亮
+/// 各屏幕共用同一组起止时间, 重建窗口或唤醒后从当前进度继续淡出
 struct TaskGlowTerminalPresentation: Equatable {
     static let entranceDuration: TimeInterval = 1.2
     let eventID: UUID

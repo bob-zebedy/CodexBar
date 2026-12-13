@@ -82,6 +82,8 @@ struct RebuildDatePicker: View {
         }
     }
 
+    // MARK: - 月份导航与日期网格
+
     private var calendarPopover: some View {
         let weekdaySymbols = weekdaySymbols
 
@@ -210,12 +212,15 @@ struct RebuildDatePicker: View {
         .disabled(!isSelectable)
     }
 
+    // MARK: - 日期计算与选择范围
+
     private var monthTitle: String {
         Self.monthFormatter.string(from: displayedMonth)
     }
 
     private var monthDates: [Date] {
         let monthStart = startOfMonth(for: displayedMonth)
+        // 月初补齐上一月的日期, 首列与当地日历的每周第一天对齐
         let leadingDayCount = (
             calendar.component(.weekday, from: monthStart) - calendar.firstWeekday + 7
         ) % 7
@@ -234,6 +239,7 @@ struct RebuildDatePicker: View {
     }
 
     private var calendar: Calendar {
+        // 历史数据按公历日期存储, 星期排列和日期分界跟随用户的地区和时区
         var calendar = Calendar(identifier: .gregorian)
         calendar.locale = .autoupdatingCurrent
         calendar.timeZone = .autoupdatingCurrent
@@ -273,6 +279,7 @@ struct RebuildDatePicker: View {
         }
 
         let month = startOfMonth(for: candidate)
+        // 首尾月份可能只有部分日期可选, 翻月时只比较月份
         return month >= startOfMonth(for: selectableDateRange.lowerBound)
             && month <= startOfMonth(for: selectableDateRange.upperBound)
     }

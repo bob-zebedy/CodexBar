@@ -180,6 +180,8 @@ final class TaskGlowView: NSView {
         return max(0.001, Double(distance) * TaskGlowAnimationTiming.edgeTraversalDuration) + TaskGlowAnimationTiming.transitionGap
     }
 
+    // MARK: - 任务状态与预览切换
+
     func update(
         state: TaskGlowState,
         appearance glowAppearance: TaskGlowAppearance,
@@ -300,13 +302,15 @@ final class TaskGlowView: NSView {
         layer?.removeAllAnimations()
     }
 
+    // MARK: - 光带外观与动画衔接
+
     private struct SegmentAppearance {
         let start: CGFloat
         let end: CGFloat
         let color: CGColor?
     }
 
-    /// 先冻结合成器当前帧, 再移除动画, 防止中途改目标时跳到上一段的终点
+    /// 移除动画前先保留屏幕上实际显示的这一帧, 避免中途换目标时跳到旧动画的终点
     private func freezeArtwork() {
         let usesTrack = !trackLayer.isHidden
         let track = trackLayer.presentation() ?? trackLayer
@@ -504,6 +508,8 @@ final class TaskGlowView: NSView {
             segment.removeAllAnimations()
         }
     }
+
+    // MARK: - 往返运动与拖尾
 
     /// 各屏幕共享出发和掉头时刻, 回程拖尾完全收进中心后才开始下一轮
     private func animateEmission(_ segment: CAShapeLayer, tailLength: Double, span: Double, isLeft: Bool, startTime: CFTimeInterval) {

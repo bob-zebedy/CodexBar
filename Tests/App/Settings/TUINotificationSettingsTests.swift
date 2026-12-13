@@ -181,66 +181,42 @@ struct TUINotificationSettingsTests {
         #expect(writes == [false])
     }
 
-    @Test func failedReadRemainsUnavailableAndCanBeRefreshed() async throws {
+    @Test(arguments: [nil, false, true] as [Bool?])
+    func failedReadClearsValueAndCanRecover(previousValue: Bool?) async throws {
         enum Failure: Error { case unavailable }
-        let connection = CurrentValueSubject<Bool, Never>(true)
         let configuration = Configuration()
-        configuration.fails = true
+        configuration.isEnabled = previousValue ?? true
+        configuration.fails = previousValue == nil
         let settings = TUINotificationSettings(
-            connectionAvailability: connection.eraseToAnyPublisher(),
+            connectionAvailability: Just(true).eraseToAnyPublisher(),
             read: {
                 if configuration.fails {
                     throw Failure.unavailable
                 }
-                return true
+                return configuration.isEnabled
             },
             write: { _ in Issue.record("Read failure must not write configuration") }
         )
-        #expect(try await waitForCondition(timeout: .seconds(2), pollInterval: .milliseconds(5)) { !settings.isUpdating })
-        #expect(!settings.isAvailable)
-        #expect(settings.errorMessage != nil)
-        settings.setEnabled(false)
-        configuration.fails = false
-        settings.refresh()
-        #expect(try await waitForCondition(timeout: .seconds(2), pollInterval: .milliseconds(5)) { !settings.isUpdating })
-        #expect(settings.isAvailable)
-        #expect(settings.isEnabled == true)
-        #expect(settings.errorMessage == nil)
-    }
+        if let previousValue {
+            try #require(try await waitForCondition(timeout: .seconds(2), pollInterval: .milliseconds(5)) { !settings.isUpdating })
+            #expect(settings.isEnabled == previousValue)
+            configuration.fails = true
+            settings.refresh()
+            #expect(settings.isUpdating)
+            #expect(settings.isEnabled == previousValue)
+            settings.setEnabled(!previousValue)
+        }
 
-    @Test(arguments: [false, true])
-    func failedRefreshClearsPreviousValueAndCanRecover(_ initialValue: Bool) async throws {
-        enum Failure: Error { case unavailable }
-        let connection = CurrentValueSubject<Bool, Never>(true)
-        let configuration = Configuration()
-        let settings = TUINotificationSettings(
-            connectionAvailability: connection.eraseToAnyPublisher(),
-            read: {
-                if configuration.fails {
-                    throw Failure.unavailable
-                }
-                return initialValue
-            },
-            write: { _ in Issue.record("Refresh must not write configuration") }
-        )
-        #expect(try await waitForCondition(timeout: .seconds(2), pollInterval: .milliseconds(5)) { !settings.isUpdating })
-        #expect(settings.isEnabled == initialValue)
-
-        configuration.fails = true
-        settings.refresh()
-        #expect(settings.isUpdating)
-        #expect(settings.isEnabled == initialValue)
-        settings.setEnabled(!initialValue)
-        #expect(try await waitForCondition(timeout: .seconds(2), pollInterval: .milliseconds(5)) { !settings.isUpdating })
+        try #require(try await waitForCondition(timeout: .seconds(2), pollInterval: .milliseconds(5)) { !settings.isUpdating })
         #expect(settings.isEnabled == nil)
         #expect(!settings.isAvailable)
         #expect(settings.errorMessage == String(localized: "codex-tui-notifications.error.read-failed"))
-        settings.setEnabled(!initialValue)
+        settings.setEnabled(!configuration.isEnabled)
 
         configuration.fails = false
         settings.refresh()
         #expect(try await waitForCondition(timeout: .seconds(2), pollInterval: .milliseconds(5)) { !settings.isUpdating })
-        #expect(settings.isEnabled == initialValue)
+        #expect(settings.isEnabled == configuration.isEnabled)
         #expect(settings.isAvailable)
         #expect(settings.errorMessage == nil)
     }

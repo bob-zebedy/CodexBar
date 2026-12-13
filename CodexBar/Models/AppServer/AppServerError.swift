@@ -1,6 +1,6 @@
 import Foundation
 
-/// UI 和日志共用的 app-server 错误分类, 保留可重试/需重连判断
+/// 界面和日志共用的错误分类, 同时用于判断能否重试和是否需要重连
 nonisolated enum AppServerError: LocalizedError {
     case serverTimeout
     case serverConnectionClosed
@@ -64,7 +64,7 @@ nonisolated enum AppServerError: LocalizedError {
         return !isAuthenticationRequired && !isUnsupportedMethod && !isProtocolOrParameterFailure
     }
 
-    /// 历史缺失和 provider 业务错误也使用 -32600, 只隔离已确认的会话错误
+    /// 多种错误共用 -32600, 只有确认缺少对应会话的历史或模型提供方配置有问题时才隔离该会话
     func isThreadUnavailable(for threadID: String) -> Bool {
         guard case let .serverError(error) = self, error.code == -32600 else { return false }
         if error.message == "no rollout found for thread id \(threadID)" {
@@ -97,7 +97,7 @@ nonisolated enum AppServerError: LocalizedError {
         }
     }
 
-    /// 连接断开, 超时或 JSON-RPC 信封无效时需要重建 app-server 会话
+    /// 断线, 超时, 消息过大或 JSON-RPC 响应结构无效时需要重建会话
     var isTransportFailure: Bool {
         switch self {
         case .serverConnectionClosed, .serverTimeout, .invalidServerResponse, .messageTooLarge:

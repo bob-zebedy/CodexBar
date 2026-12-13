@@ -473,8 +473,8 @@ configure_archive_signing() {
         exit 1
     fi
 
-    # exportArchive does not download missing manual profiles
-    # Resolve the profile during archive to trigger Xcode account sync
+    # Request the profile during the archive step so Xcode can sync the developer account
+    # The exportArchive step cannot fetch missing manual provisioning profiles
     ARCHIVE_SIGNING_FLAGS=(
     "CODE_SIGN_STYLE=Manual"
     "CODEXBAR_PROVISIONING_PROFILE_SPECIFIER=${provisioning_profile}"

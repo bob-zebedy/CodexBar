@@ -50,6 +50,8 @@ struct HistoryServiceTests {
         #expect(await fixture.database.deletedIDs.isEmpty)
     }
 
+    // MARK: - 同步失败与本地重建
+
     @Test func unknownCloudVersionPreservesCacheAndPreventsActivityDataUpload() async throws {
         let fixture = try await HistoryRebuildFixture()
         defer { await #expect(throws: Never.self) { try await fixture.directory.removeAfterClosingHistory() } }
@@ -165,6 +167,8 @@ struct HistoryServiceTests {
         #expect(remote["sourceCheckpoint"] == nil)
         #expect(await fixture.database.activityDataRecords().count == 1)
     }
+
+    // MARK: - 按日重建与不完整的用量
 
     @Test func unavailableTokenUsageHistoryMarksAllRequestedDatesFailed() async throws {
         let fixture = try await HistoryRebuildFixture()

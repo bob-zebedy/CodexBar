@@ -148,6 +148,8 @@ struct CodexDesktopLaunchSettingsTests {
         try server.finish()
     }
 
+    // MARK: - 环境变量写入与回滚
+
     @Test(arguments: [nil, "0", "1", "01"] as [String?])
     func enablingAndRestoringRequireExplicitForceCLIZero(_ forceCLI: String?) async throws {
         let fixture = try Fixture()
@@ -267,6 +269,8 @@ struct CodexDesktopLaunchSettingsTests {
         try #require(try await waitForCondition(timeout: .seconds(2), pollInterval: .milliseconds(10)) { !settings.hasMismatch })
         #expect(!settings.updateFailed && reads == [addressKey, addressKey])
     }
+
+    // MARK: - 操作排队与退出恢复
 
     @Test func queuedChangeSurvivesRepeatedRefreshes() async throws {
         let fixture = try Fixture(savedEnabled: true)
@@ -393,6 +397,8 @@ struct CodexDesktopLaunchSettingsTests {
         try await fixture.waitForUpdate()
         #expect(environment.values.isEmpty && environment.writes == 1 && !settings.updateFailed)
     }
+
+    // MARK: - 模拟登录环境与后台服务
 
     private struct Fixture {
         let home: URL

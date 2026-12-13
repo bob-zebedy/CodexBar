@@ -1,7 +1,7 @@
 import Foundation
 import ServiceManagement
 
-/// 失败预算跟随期望睡眠状态, 普通快照不能替代定时重试
+/// 目标睡眠状态改变时重新计算重试次数, 普通快照不能提前触发重试
 nonisolated struct SleepPreventionRetry {
     private(set) var requested: Bool?
     private(set) var attempt = 0
@@ -26,7 +26,7 @@ nonisolated struct SleepPreventionRetry {
 }
 
 extension KeepAliveController {
-    /// 低电量保护阈值, rawValue 就是百分比; off 用 -1 与合法百分比区分
+    /// 阈值按百分比保存, 用 -1 表示关闭, 以免与有效百分比混淆
     enum LowBatteryThreshold: Int, CaseIterable, Identifiable {
         case off = -1
         case fivePercent = 5
@@ -76,7 +76,7 @@ extension KeepAliveController {
             )
         }
 
-        /// 限时按秒保存, 记日志时换算成小时, 无时限沿用低电量阈值的 -1 约定
+        /// 时限按秒保存, 日志用小时表示, -1 表示不限时
         var loggedHours: Int {
             self == .unlimited ? -1 : rawValue / 3600
         }
@@ -147,8 +147,7 @@ extension KeepAliveController {
         case limitReached
     }
 
-    /// shouldDisableSleep 的求值结果与它依赖的各项, 只用于变化检测与日志
-    /// blockReason 与 shouldDisableSleep 共用判定规则, 保持结果与依赖状态一致
+    /// 保存本次判定及其依据, 只有条件改变时才记录日志
     /// battery 只保存布尔状态, 避免电量每次变化都触发日志
     struct SleepConditions: Equatable {
         let blockReason: SleepBlockReason?

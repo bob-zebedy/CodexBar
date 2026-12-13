@@ -126,6 +126,8 @@ struct AppServerStartupTests {
         }
     }
 
+    // MARK: - 启动失败与并发启动
+
     @Test(arguments: ["exit 7", "exit 0", "trap '' TERM; while :; do :; done"])
     func boundsFailedStartsAndReadinessRetries(_ body: String) async throws {
         let directory = try TestDirectory()
@@ -252,6 +254,32 @@ struct AppServerStartupTests {
         #expect(FileManager.default.fileExists(atPath: marker.path))
     }
 
+    // MARK: - 可执行文件与版本选择
+
+    @Test func prefersStandaloneCLIWhenBothSupportStartup() async throws {
+        let directory = try TestDirectory()
+        defer { try? directory.remove() }
+        func executable(named name: String) throws -> URL {
+            try Self.executable(in: directory, """
+            if [ "$4" = '--help' ]; then printf 'daemon start'; exit 0; fi
+            [ "$*" = 'app-server daemon start' ] || exit 1
+            printf '%s' '\(name)' > "$PROCESS_TEST_DIR/started"
+            """, named: name)
+        }
+        let standalone = try executable(named: "standalone")
+        let bundled = try executable(named: "bundled")
+        let started = directory.url.appendingPathComponent("started")
+        let startup = AppServerStartup(
+            environment: ["PROCESS_TEST_DIR": directory.url.path],
+            installations: .init(standalonePath: standalone.path, bundledPath: bundled.path),
+            probeConnection: {
+                guard FileManager.default.fileExists(atPath: started.path) else { throw AppServerConnectionError(code: ENOENT) }
+            }
+        )
+        try await startup.ensureStarted()
+        #expect(try String(contentsOf: started, encoding: .utf8) == "standalone")
+    }
+
     @Test(arguments: ["0.164.0", "0.165.0-alpha.17.2", "unrecognized", "absent"])
     func selectsSupportedBundledVersionBeforeLaunching(cliVersion: String) async throws {
         let directory = try TestDirectory()
@@ -297,6 +325,8 @@ struct AppServerStartupTests {
         }
         #expect(!FileManager.default.fileExists(atPath: directory.url.appendingPathComponent("called").path))
     }
+
+    // MARK: - 重试限制与请求合并
 
     @Test func automaticRetriesAreBoundedManualBypassesAndConnectionResetsBudget() async throws {
         let directory = try TestDirectory()
@@ -424,6 +454,8 @@ struct AppServerStartupTests {
         #expect(model.loadState == .notLoggedIn)
         try server.finish()
     }
+
+    // MARK: - 账户恢复与握手版本
 
     @Test(arguments: [false, true])
     func accountRecoveryCanStartAfterInitialFailure(manual: Bool) async throws {

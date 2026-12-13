@@ -53,7 +53,7 @@ nonisolated struct CodexQuotaSnapshot: Equatable {
     }
 }
 
-/// 单个额度类型的展示快照, 例如 codex 或其他 limit id
+/// 每种额度按 limit id 单独展示
 nonisolated struct CodexQuotaLimitSnapshot: Equatable, Identifiable {
     let limitID: String
     let limitName: String?
@@ -92,7 +92,7 @@ nonisolated enum QuotaWindowKind: String, Equatable {
     case secondary
 }
 
-/// 供 UI 使用的 primary/secondary 窗口模型, 统一计算剩余额度百分比
+/// 主窗口和次窗口共用剩余百分比的计算规则
 nonisolated struct QuotaWindow: Equatable, Identifiable {
     let kind: QuotaWindowKind
     let windowDurationMins: Int?
@@ -170,7 +170,7 @@ nonisolated struct AccountRateLimitsResponse: Decodable {
     }
 }
 
-/// app-server 返回的可用额度重置次数和明细
+/// 可用次数和凭证明细分开返回, 有次数时也可能缺少明细
 nonisolated struct RateLimitResetCreditsSummary: Decodable {
     let availableCount: Int
     let credits: [RateLimitResetCredit]?
@@ -191,7 +191,7 @@ nonisolated struct RateLimitResetCreditsSummary: Decodable {
         .sorted()
     }
 
-    /// 自动重置只接受 app-server 明确返回的可用 Codex 额度重置凭证
+    /// 只选取明确可用且给出了过期时间的 Codex 额度重置凭证
     var autoResetCandidates: [AutoResetCandidate]? {
         guard let credits else {
             return nil
@@ -212,7 +212,6 @@ nonisolated struct RateLimitResetCreditsSummary: Decodable {
     }
 }
 
-/// app-server 返回的单个额度重置凭证
 nonisolated struct RateLimitResetCredit: Decodable {
     let id: String
     let status: String
@@ -224,20 +223,19 @@ nonisolated struct RateLimitResetCredit: Decodable {
     }
 }
 
-/// 自动重置链路需要的最小凭证快照
+/// 自动重置只保留凭证 ID 和过期时间
 nonisolated struct AutoResetCandidate: Equatable, Sendable {
     let id: String
     let expirationDate: Date
 }
 
-/// 自动重置前强制读取的账号和重置凭证明细
+/// 自动重置前重新读取的账户和凭证明细
 nonisolated struct AutoResetRead: Sendable {
     let accountIdentity: String
     let availableCount: Int?
     let candidates: [AutoResetCandidate]?
 }
 
-/// app-server 返回的重置凭证兑换结果
 nonisolated enum ResetCreditConsumeOutcome: String, Decodable, Sendable {
     case reset
     case nothingToReset
@@ -259,7 +257,7 @@ nonisolated enum AutoResetServiceError: Error, Sendable {
     case deadlineReached
 }
 
-/// app-server 返回的单个 limit, primary/secondary 可能独立缺失
+/// 同一额度可以单独缺少 primary 或 secondary 窗口
 nonisolated struct RateLimitSnapshot: Decodable {
     let limitID: String?
     let limitName: String?
@@ -274,14 +272,13 @@ nonisolated struct RateLimitSnapshot: Decodable {
     }
 }
 
-/// app-server 返回的 Credits 余额状态
 nonisolated struct RateLimitCreditsSnapshot: Decodable, Equatable {
     let balance: String?
     let hasCredits: Bool
     let unlimited: Bool
 }
 
-/// resetsAt 是 Unix 时间戳, 在模型层先转成 Date 方便 UI 格式化
+/// resetsAt 使用 Unix 时间戳, 转成 Date 后再按本地时间展示
 nonisolated struct RateLimitWindow: Decodable {
     let usedPercent: Int?
     let resetsAt: Int?
@@ -346,7 +343,7 @@ nonisolated extension CodexQuotaSnapshot {
         return response.rateLimitsByLimitID?[primaryLimitID]?.credits ?? response.rateLimits.credits
     }
 
-    // 展示顺序: 顶层 rateLimits 指向的主 limit 置顶, 其余按名称排序
+    /// 顶层 rateLimits 指向的主额度排在首位, 其余按名称排序
     private static func orderedSnapshots(
         from response: AccountRateLimitsResponse
     ) -> [(limitID: String, snapshot: RateLimitSnapshot)] {

@@ -7,8 +7,7 @@ final class CodexVersionViewModel: ObservableObject {
     @Published private(set) var snapshot = CodexVersionSnapshot.empty
     @Published private(set) var isRefreshing = false
 
-    /// onAppear 和 didBecomeActive 常连发
-    /// 版本检测需要节流以避免频繁启动子进程
+    /// onAppear 和 didBecomeActive 可能接连触发, 限制刷新频率以免重复启动子进程
     private static let refreshThrottle: TimeInterval = 60
 
     private let service: CodexVersionService

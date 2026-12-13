@@ -87,6 +87,8 @@ struct NotificationSettingsTests {
         #expect(fixture.client.delays.isEmpty)
     }
 
+    // MARK: - 授权查询失败与恢复
+
     @Test func recoveryHasFiniteRetriesAndCanRestartOnLaterRefresh() async throws {
         let fixture = try AuthorizationFixture()
         defer { fixture.cleanUp() }
@@ -173,6 +175,8 @@ struct NotificationSettingsTests {
         #expect(fixture.settings.canShowOptions)
     }
 
+    // MARK: - 请求期间的设置变更
+
     @Test func staleQueryCannotOverwriteNewerDecision() async throws {
         let fixture = try AuthorizationFixture()
         defer { fixture.cleanUp() }
@@ -249,6 +253,8 @@ struct NotificationSettingsTests {
         #expect(!fixture.settings.canShowOptions)
     }
 }
+
+// MARK: - 模拟授权与挂起的请求
 
 private final class AuthorizationFixture {
     let preferences: TestPreferences

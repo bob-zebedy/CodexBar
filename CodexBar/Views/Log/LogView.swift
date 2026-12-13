@@ -23,7 +23,7 @@ struct LogView: View {
     @State private var clearConfirmation = DestructiveConfirmationPresenter()
 
     var body: some View {
-        // 本轮绘制用同一份日志列表
+        // 本轮绘制共用同一份日志列表
         let entries = viewModel.entries
         VStack(spacing: 0) {
             header
@@ -172,9 +172,8 @@ struct LogView: View {
     }
 }
 
-// MARK: - 单条日志行
+// MARK: - 日志摘要与展开预览
 
-/// 单条日志行, 摘要行可展开查看请求和响应预览
 private struct LogRow: View {
     let entry: AppServerLogEntry
     @State private var isExpanded = false
@@ -276,8 +275,7 @@ private struct LogRow: View {
                     .font(LogTypography.sectionTitleFont.monospaced())
                     .foregroundStyle(.primary)
             } else if entry.detail != nil {
-                // 无方法名的记录 (信息/进程级错误) 直接预览正文
-                // 避免标签后留空
+                // 信息和进程级错误可能没有方法名, 直接显示正文以免留下空标签
                 Text(verbatim: currentInlinePreview?.summary ?? "")
                     .font(LogTypography.captionFont)
                     .foregroundStyle(.secondary)
@@ -361,7 +359,6 @@ private struct LogRow: View {
 
 // MARK: - 全文查看
 
-/// 完整请求/响应预览弹窗
 private struct FullLogTextView: View {
     let item: LogPreviewPresentation.Item
     @Environment(\.dismiss) private var dismiss

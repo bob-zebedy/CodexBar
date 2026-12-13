@@ -2,7 +2,7 @@ import AppKit
 import Combine
 import SwiftUI
 
-/// 重置次数详情控制器, 复用共享侧边抽屉定位和动画
+/// 重置次数详情沿用菜单侧边面板的定位和抽屉动画
 @MainActor
 final class ResetCreditsPanelController {
     private let viewModel: CodexStatusViewModel

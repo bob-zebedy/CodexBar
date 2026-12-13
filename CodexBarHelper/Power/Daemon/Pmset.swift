@@ -15,8 +15,6 @@ struct PowerHelperSleepOperations {
     }
 }
 
-// MARK: - pmset 调用
-
 enum PmsetRunner {
     static func setSleepDisabled(_ disabled: Bool) -> PmsetResult {
         run(arguments: ["-a", "disablesleep", disabled ? "1" : "0"])

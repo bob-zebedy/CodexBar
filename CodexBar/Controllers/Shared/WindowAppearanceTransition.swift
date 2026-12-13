@@ -91,6 +91,8 @@ final class WindowAppearanceTransition {
         NSApplication.shared.windows.compactMap { $0 as? SnapshotPanel }.forEach { $0.dismiss() }
     }
 
+    // MARK: - 外观切换与快照交接
+
     private func capture() {
         // 同一轮内连续切换时保留最初画面, 最终外观由 AppKit 决定
         guard pendingSnapshots == nil else { return }
@@ -124,6 +126,8 @@ final class WindowAppearanceTransition {
             snapshot.reveal()
         }
     }
+
+    // MARK: - 快照窗口与遮罩
 
     /// 过渡使用独立子窗口, 不向 NSThemeFrame 或 NSHostingView 管理的层级插入视图
     private final class SnapshotPanel: NSPanel {

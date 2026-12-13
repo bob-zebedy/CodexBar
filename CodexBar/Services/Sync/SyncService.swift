@@ -15,7 +15,6 @@ nonisolated enum SyncCloudKit {
     }
 }
 
-/// 同步失败时定位到哪一步, 只用于日志
 private nonisolated enum SyncStage: String {
     case zone
     case device
@@ -48,7 +47,7 @@ actor SyncService {
         database: database, directoryURL: directoryURL, isEnabled: isEnabled
     )
 
-    // zone 存在性跨轮缓存, 共享故障后重新确认
+    // 记住已确认存在的 zone, 发生影响两类同步的故障后重新检查
     private var isSyncZoneConfirmed = false
     private var lastActivityDataCacheRetentionCutoff: Date?
     private var lastTokenUsageCacheRetentionCutoff: Date?
@@ -123,7 +122,7 @@ actor SyncService {
         }
 
         AppLog.sync.notice("同步开始: trigger=\(trigger.rawValue, privacy: .public)")
-        // HistoryWorkScheduler 串行执行同步, 回调在原任务内执行, 让 SyncSettings 能读到本轮的取消状态
+        // 调度器串行执行同步, 回调沿用当前任务, 以便 SyncSettings 判断本轮是否已取消
         await onLifecycleEvent?(.started)
         let result = await synchronizeRound(localActivityDataAggregates: localActivityDataAggregates, tokenUsage: tokenUsage, trigger: trigger)
         await onLifecycleEvent?(.finished(Task.isCancelled ? .cancelled : result.completion))
@@ -190,6 +189,8 @@ actor SyncService {
         return await (snapshot(tokenUsage: tokenUsage), completion)
     }
 
+    // MARK: - 单轮同步与状态恢复
+
     private func synchronizeOnce(
         localActivityDataAggregates: [ActivityDataAggregate], localTokenUsageAggregates: [TokenUsageAggregate],
         state: inout ActivityDataSyncState, stage: inout SyncStage, trigger: LogTrigger
@@ -214,6 +215,7 @@ actor SyncService {
             if SyncRecovery.stopsOtherSync(error) {
                 throw error
             }
+            // 活动统计的局部错误不阻止 Token 同步, 等后者结束后再报告本轮失败
             activityDataFailure = error
             logSyncFailed(
                 trigger: trigger,
@@ -235,8 +237,7 @@ actor SyncService {
         stage = .prune
         let deletedCount = try await pruneCurrentDeviceRecordsIfNeeded(deviceID: deviceID, state: &state)
         try activityDataStore.saveState(state)
-        // confirmed 是本地与远端已对齐的日期数, 含缓存内容相同而无需上传的日期
-        // 它小于 local 就说明这一轮还有日期没落到云上
+        // confirmed 包括与缓存一致而无需上传的日期, 小于 local 时仍有日期未确认
         let elapsed = duration.elapsed
         logSyncCompleted(
             trigger: trigger,
@@ -322,7 +323,7 @@ actor SyncService {
 
     private func resetSyncState(state: inout ActivityDataSyncState) async throws {
         try SyncCancellation.check(isEnabled: isEnabled)
-        // 先持久化未绑定状态, 中途失败或退出后仍会重新清理, 不把旧缓存当作已恢复
+        // 先把未绑定状态写入磁盘, 中途退出后下次仍会清理旧缓存
         state = ActivityDataSyncState()
         try activityDataStore.reset(state: state)
         try await tokenUsageSync.resetCache()
@@ -548,7 +549,7 @@ private extension SyncService {
             )
         } catch where SyncRecovery.isInvalidCursor(error) {
             try SyncCancellation.check(isEnabled: isEnabled)
-            // 增量拉取退化成全量重建, 代价高得多, 反复出现说明游标或缓存有问题
+            // 游标失效后要从云端重建整个缓存, 单独记录这次全量读取的原因
             let details = LogFields.joined(
                 "detail=\(error.localizedDescription)",
                 "action=fullRebuild"
@@ -699,7 +700,7 @@ private extension SyncService {
         return recordIDs.count
     }
 
-    // MARK: - 账号与设备标识
+    // MARK: - 账户与设备标识
 
     func resolveCurrentDeviceID() async throws -> String {
         let salt = try await fetchOrCreateAccountSalt()

@@ -41,13 +41,15 @@ actor AppServerStartup {
         }
     }
 
+    // MARK: - 共享启动请求与取消
+
     func ensureStarted(trigger: Trigger = .automatic) async throws {
         do {
             try await waitForAttempt(trigger: trigger)
         } catch let error as StartupError where trigger == .manual {
             switch error {
             case .retryDeferred, .retryExhausted:
-                // 手动请求若赶上自动额度检查, 清理完成后仍允许独立尝试一次
+                // 手动请求可能等到了自动重试受限的结果, 等这次尝试结束后再单独试一次
                 try await waitForAttempt(trigger: .manual)
             default: throw error
             }
@@ -101,6 +103,8 @@ actor AppServerStartup {
             inFlight?.task.cancel()
         }
     }
+
+    // MARK: - 连接探测与按需启动
 
     private func verifyConnectionReadiness() throws {
         try probeConnection()

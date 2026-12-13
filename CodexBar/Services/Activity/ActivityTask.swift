@@ -18,7 +18,7 @@ nonisolated struct ActivityTaskKey: Hashable {
 
     var protectionIdentifier: String {
         let value = "turn\u{0}\(threadID)\u{0}\(turnID)"
-        // 哈希域固定不随代码命名变化, 避免同一任务生成不同的保护标识
+        // 保护标识会写入磁盘, 重命名类型时也要保留原有的哈希前缀
         let data = Data("CodexBar.ActivityProtection.v1\u{0}\(value)".utf8)
         return SHA256.hash(data: data).map {
             String(format: "%02x", $0)
@@ -160,6 +160,8 @@ nonisolated struct ActivityTask {
         lastProgressAt
     }
 
+    // MARK: - 生命周期核查与任务进展
+
     func hasFreshLifecycle(at now: Date) -> Bool {
         lifecycleCoverageCheckedAt.map { now.timeIntervalSince($0) < 5 } == true
     }
@@ -168,12 +170,12 @@ nonisolated struct ActivityTask {
         lifecycleCoverageCheckedAt = state.readStatus == .complete ? (state.verifiedAt ?? now) : nil
     }
 
-    /// 阈值调整与隐藏共用计时起点, 恢复不要求读取结果仍在有效期内
+    /// 调整阈值后仍从最后一次进展计时, 恢复展示时允许沿用这个时间
     var protectionReferenceAt: Date {
         lastProgressAt
     }
 
-    /// 隐藏任务前需从 Codex 后台服务完整读取生命周期, 且读取结果仍在有效期内
+    /// 只有最近一次生命周期读取完整且仍有效时, 才能因静默超时隐藏任务
     func protectionDeadline(at now: Date, inactivityDuration: TimeInterval) -> Date? {
         guard hasFreshLifecycle(at: now) else { return nil }
         return protectionReferenceAt.addingTimeInterval(inactivityDuration)
@@ -252,6 +254,8 @@ nonisolated struct ActivityTask {
         return value.isEmpty ? nil : value
     }
 
+    // MARK: - 执行记录与审批状态
+
     var displayedApproval: ActivityApproval? {
         executions.values.compactMap(\.approval).min {
             if $0.requestedAt != $1.requestedAt {
@@ -262,6 +266,7 @@ nonisolated struct ActivityTask {
     }
 
     func executionKey(for event: ActivityDataRecord) -> ActivityExecutionKey {
+        // 子任务缺少 Agent 标识时单独记录, 避免把它的进展和审批归给主轮次
         ActivityExecutionKey(
             agentThreadID: event.agentThreadID,
             turnID: event.turnID,

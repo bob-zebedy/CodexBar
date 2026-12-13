@@ -5,6 +5,7 @@ import SwiftUI
 @main
 nonisolated enum CodexBarMain {
     static func main() {
+        // 每个 MCP 客户端都可以启动转发进程, 只有菜单栏 App 需要实例锁
         if CommandLine.arguments.dropFirst().elementsEqual(["--mcp"]) {
             exit(BridgeStdio.run())
         }
@@ -15,7 +16,7 @@ nonisolated enum CodexBarMain {
             ) else { return }
             defer { JSONFileStorage.releaseLock(descriptor) }
 
-            // 同步进程入口位于主线程, 取得锁后才进入 SwiftUI 生命周期
+            // 当前入口在主线程同步执行, 先开启日志保护再进入 SwiftUI 的启动流程
             BridgeLogPrivacy.shared.beginRestoration()
             MainActor.assumeIsolated {
                 CodexBarApp.main()

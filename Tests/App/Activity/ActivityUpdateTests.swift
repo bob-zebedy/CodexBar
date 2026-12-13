@@ -124,6 +124,8 @@ struct ActivityUpdateTests {
         #expect(graph.tasks.values.first?.state == .waitingForApproval)
     }
 
+    // MARK: - 读取结果的有效期与恢复
+
     @Test func monitorRejectsStaleReaderGenerationsAndNonIncreasingRevisions() throws {
         let directory = try TestDirectory()
         defer { try? directory.remove() }
@@ -327,6 +329,8 @@ struct ActivityUpdateTests {
         try server.finish()
     }
 
+    // MARK: - 阻塞输入与等待通知
+
     @Test(arguments: [true, false, nil] as [Bool?], [false, true])
     func inputWaitNotifiesOnlyWhenBlocking(isBlocking: Bool?, inChild: Bool) throws {
         let now = Date()
@@ -446,6 +450,8 @@ struct ActivityUpdateTests {
         #expect(try !monitor.isCurrentTransition(#require(transitions.first), now: now))
         #expect(published.count == (scenario == "live" ? 1 : 0))
     }
+
+    // MARK: - 请求与快照构造
 
     private func inputRequest(id: String, blocking: Bool?, thread: String = "thread-a", turn: String = "turn-a") throws -> ActivityInput {
         let blocking = blocking.map { String($0) } ?? "null"

@@ -49,8 +49,7 @@ final class GlobalHotKeySettings: ObservableObject {
         setShortcut(.default)
     }
 
-    /// 只设用户可见文案, 不记日志
-    /// 按键解析失败时尚未发起注册, 不记为注册失败
+    /// 解析失败时还没有尝试注册, 只向用户提示, 不记录注册失败
     func setRegistrationError(_ message: String) {
         errorMessage = message
     }

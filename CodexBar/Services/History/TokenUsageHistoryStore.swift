@@ -20,7 +20,7 @@ final nonisolated class TokenUsageHistoryStore: Sendable {
         }
     }
 
-    /// 租约不进入历史读写队列, 慢聚合不能阻塞连接启动和退出
+    /// 慢速聚合不应延迟连接启动和退出, 采集租约单独申请和释放
     func acquireRecordingLease() throws -> Bool {
         try recordingLease.withLock { lease in
             if lease != nil {
@@ -71,7 +71,7 @@ final nonisolated class TokenUsageHistoryStore: Sendable {
     func refreshSnapshot(now: Date = Date()) async throws -> TokenUsageHistorySnapshot {
         try await refreshPendingDates()
         return try await database.access { database in
-            // 逐日聚合期间可能写入新观测, 用同一次查询取得日总量和待处理日期
+            // 聚合期间可能收到新观测, 在同一次查询中读取日总量和待处理日期
             var aggregates: [TokenUsageAggregate] = []
             let pending = try database.pendingTokenUsageDates { aggregates.append($0) }
             return TokenUsageHistorySnapshot(

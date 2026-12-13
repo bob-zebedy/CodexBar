@@ -28,7 +28,7 @@ struct PowerHelperSleepTests {
                 client.setAutoResetWakeSchedule(date?.timeIntervalSince1970 ?? 0) { continuation.resume(returning: $0) }
             }
         }
-        // 状态请求排在维护检查之后, 用作同一串行队列的屏障
+        // 状态请求与维护检查共用串行队列, 收到回复时前面的检查已经完成
         func waitForQueuedWork() async {
             await withCheckedContinuation { continuation in
                 session.getSleepPreventionStatus { _, _, _, _ in continuation.resume() }

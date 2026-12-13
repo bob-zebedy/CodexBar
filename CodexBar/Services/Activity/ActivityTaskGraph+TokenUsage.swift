@@ -70,7 +70,7 @@ nonisolated extension ActivityTaskGraph {
     mutating func applyActiveTokenUsage(_ states: [TurnLifecycleState]) {
         for (key, var task) in tasks {
             let request = tokenUsageRequest(for: task)
-            // 运行中汇总已明确归属的累计用量, 尚未产生记录的会话不伪造零值
+            // 只汇总归属已确认的累计用量, 没有记录的会话保留未知值
             let tokenUsage = request.tokenUsage(from: states, requiresFinalTokenUsage: false)
             guard task.tokenUsage != tokenUsage else { continue }
             task.tokenUsage = tokenUsage

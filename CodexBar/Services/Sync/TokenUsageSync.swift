@@ -54,9 +54,11 @@ actor TokenUsageSync {
         }
     }
 
+    // MARK: - 云端拉取与上传
+
     func synchronize(local: [TokenUsageAggregate], accountScopedDeviceID: String, zoneID: CKRecordZone.ID) async throws {
         try SyncCancellation.check(isEnabled: isEnabled)
-        // 整轮同步共用非阻塞锁, 防止另一个进程用较早的快照覆盖游标, 界面读取不等待网络
+        // 整轮持锁以免其他进程用旧快照覆盖游标, 获取不到锁时直接返回
         guard let lock = try JSONFileStorage.acquireLock(at: storage.lockURL(.tokenUsageSync), nonblocking: true) else { return }
         defer { JSONFileStorage.releaseLock(lock) }
         var cache: TokenUsageSyncCache
@@ -75,7 +77,7 @@ actor TokenUsageSync {
             try await fetch(into: &rebuilt, zoneID: zoneID)
             cache = rebuilt
         }
-        // 先落盘拉取结果, 上传失败时也能展示已经读取的其他设备贡献
+        // 先保存拉取结果, 即使上传失败也能展示其他设备的用量
         try save(cache)
         try await upload(local: local, cache: &cache, zoneID: zoneID)
         try await prune(cache: &cache, zoneID: zoneID)
@@ -175,6 +177,8 @@ actor TokenUsageSync {
         }
     }
 
+    // MARK: - 本地缓存与记录转换
+
     private func load() throws -> TokenUsageSyncCache? {
         try JSONFileStorage.withLock(at: storage.lockURL(.tokenUsageSyncCache)) { try Self.loadCache(&fileCache) }
     }
@@ -264,7 +268,7 @@ nonisolated extension SyncCache where Record == TokenUsageSyncRecord, State == T
         guard retained.count != records.count else { return false }
         let hasExpiredLocalRecords = records.values.contains { $0.deviceID == state.deviceID && $0.date < cutoff }
         records = retained
-        // 只有本机旧记录需要重新拉取以重试云端删除, 其他设备不由本机清理
+        // 只有本机的过期记录需要重新拉取并重试云端删除, 其他设备自行清理
         if hasExpiredLocalRecords {
             cursor = nil
         }

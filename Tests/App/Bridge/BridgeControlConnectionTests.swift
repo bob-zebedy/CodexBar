@@ -106,6 +106,8 @@ struct BridgeControlConnectionTests {
         }
     }
 
+    // MARK: - 请求参数与历史查询
+
     @Test func sendsOriginalRPCParameterBytesAndMatchesOnlyNumericHandshakeID() async throws {
         let directory = try TestDirectory()
         defer { try? directory.remove() }
@@ -181,6 +183,8 @@ struct BridgeControlConnectionTests {
         await #expect(throws: CancellationError.self) { try await inFlight.value }
         #expect(connections.withLock { $0 } == 4 && upstream.turnPageReads == 8)
     }
+
+    // MARK: - 交互日志与正文裁剪
 
     @Test func logsWireMessagesAndShortensOnlyConversationText() async throws {
         let directory = try TestDirectory()

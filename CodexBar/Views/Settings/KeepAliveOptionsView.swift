@@ -66,7 +66,6 @@ struct KeepAliveOptionsView: View {
         )
     }
 
-    /// 仅决定等待任务是否计入防睡眠, 无额外依赖, 始终可用
     private var waitingApprovalRow: some View {
         toggleRow(
             title: "keep-alive.waiting.title",
@@ -78,7 +77,7 @@ struct KeepAliveOptionsView: View {
         )
     }
 
-    /// 屏幕常亮随防睡眠生效, 此选项无额外依赖, 始终可用
+    /// 屏幕常亮只在防睡眠实际生效时启用, 用户可以提前设置
     private var displayAwakeRow: some View {
         toggleRow(
             title: "keep-alive.display.title",

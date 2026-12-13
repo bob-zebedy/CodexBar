@@ -1,7 +1,7 @@
 import Foundation
 import os
 
-/// 同一目录共用连接, 每次访问在数据库 actor 内同步完成, 事务不跨 await
+/// 同一目录共用连接, 每次事务都在数据库 actor 内同步完成, 中途不能 await
 actor HistoryDatabaseStore {
     private static let applicationStore = HistoryDatabaseStore(directoryURL: AppStoragePaths.directoryURL().standardizedFileURL)
     private static let stores = OSAllocatedUnfairLock(initialState: [URL: WeakStore]())

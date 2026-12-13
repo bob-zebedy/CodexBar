@@ -18,7 +18,9 @@ enum MenuMetrics {
     static let contentEntranceDuration: TimeInterval = 0.65
 }
 
-/// 已登录状态的账号行, 邮箱可双击模糊, 图标可双击刷新
+// MARK: - 账户与加载状态
+
+/// 双击邮箱切换模糊效果, 双击图标刷新账户
 struct AccountCard: View {
     let title: String
     let isEmail: Bool
@@ -94,7 +96,7 @@ struct AccountCard: View {
     ]
 }
 
-/// 账户主链路不可用时的账号行, 不展示底层错误细节
+/// 账户不可用时只显示用户能处理的状态, 错误细节留在日志里
 struct StatusAccountCard: View {
     let loadState: CodexLoadState
     let isRefreshing: Bool
@@ -204,7 +206,9 @@ struct EmptyDataPanel: View {
     }
 }
 
-/// 多个 limit 的额度区, 使用 stale 透明度标记缓存回退数据
+// MARK: - 额度与重置次数
+
+/// 沿用上次额度时降低整个分区的不透明度
 struct QuotaLimitsSection: View {
     let limits: [CodexQuotaLimitSnapshot]
     let credits: RateLimitCreditsSnapshot?
@@ -322,7 +326,9 @@ struct QuotaLimitsSection: View {
     }
 }
 
-/// 底部更新时间行, 同时承载 Sparkle 被动更新提示
+// MARK: - 更新时间与同步状态
+
+/// 底部时间行也显示 Sparkle 的更新提示
 struct UpdatedAtRow: View {
     let updatedAt: Date
     let countdownInterval: TimeInterval

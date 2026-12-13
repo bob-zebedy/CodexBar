@@ -102,6 +102,8 @@ struct AppServerSessionTests {
         try server.finish()
     }
 
+    // MARK: - 握手与账户重试
+
     @Test(arguments: [
         ("shared", nil),
         ("shared", "0.165.0"),
@@ -206,6 +208,8 @@ struct AppServerSessionTests {
         try server.finish()
     }
 
+    // MARK: - 活动连接与推送日志
+
     @Test(arguments: [true, false])
     func activityReaderValidatesVersionAndReusesConnection(_ supported: Bool) async throws {
         let directory = try TestDirectory()
@@ -222,7 +226,7 @@ struct AppServerSessionTests {
                 for _ in 0 ..< 4 {
                     let loaded = try peer.readMessage()
                     #expect(loaded["method"] as? String == "thread/loaded/list")
-                    // 未知增量不能因业务载荷不兼容导致重连
+                    // 未知的增量通知即使参数结构不兼容, 也不应导致连接重建
                     for method in ["item/future/delta", "item/future/outputDelta", "hook/delta"] {
                         try peer.send(["method": method, "params": ["threadId": 123, "turn": false]])
                     }
@@ -448,6 +452,8 @@ struct AppServerSessionTests {
         return messages
     }
 
+    // MARK: - 消息路由与断线处理
+
     @Test func accountHandshakeUsesSharedSocketAndLeavesServerAvailable() throws {
         let server = try AppServerWebSocketFixture { peer in
             let initialize = try peer.readMessage()
@@ -543,6 +549,8 @@ struct AppServerSessionTests {
         #expect(!session.isOpen)
         try server.finish()
     }
+
+    // MARK: - 交互日志与错误记录
 
     @Test func sessionPersistsConnectionLabelAndFullWireRequestAndError() async throws {
         let connection = "account"

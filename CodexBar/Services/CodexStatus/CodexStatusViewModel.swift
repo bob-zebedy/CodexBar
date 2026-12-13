@@ -101,6 +101,8 @@ final class CodexStatusViewModel: ObservableObject {
         refreshCoordinator.cancel()
     }
 
+    // MARK: - 手动与定时刷新
+
     func refreshIfNeeded(trigger: LogTrigger) {
         guard refreshIntervalOption.remainingTime(since: autoRefreshCountdownStartedAt, now: Date()) == 0 else {
             return
@@ -167,7 +169,7 @@ final class CodexStatusViewModel: ObservableObject {
         refreshCoordinator.run(
             setRefreshing: { [weak self] in self?.setRefreshing($0) },
             operation: { [service = self.service, serviceStatusMonitor = self.serviceStatusMonitor] in
-                // 账户推送只更新局部数据, 普通刷新等待服务状态后统一推进更新时间
+                // 账户推送不刷新服务状态, 常规刷新要等额度和服务状态都返回后再更新时间
                 async let serviceStatus: Void? = trigger == .accountNotification ? nil : serviceStatusMonitor?.refresh()
                 let result = await (
                     fetch: service.fetchOutcome(),
@@ -201,21 +203,22 @@ final class CodexStatusViewModel: ObservableObject {
 
                 fetchResults.send(result.fetch.outcome)
 
-                // 只记各步结果分类, 额度与用量是用户数据, 不进系统日志
-                // RPC 层面的请求响应细节仍然只进日志窗口
+                // 系统日志只记各步结果, 额度和用量等请求详情仅在交互日志中保留
                 logRefreshOutcome(
                     trigger: trigger,
                     trace: result.fetch.trace,
                     elapsed: duration.elapsed
                 )
                 codexConnectionInfo = result.connectionInfo
-                // 推送只更新账户快照, 定时刷新继续驱动原有历史维护和同步周期
+                // 账户推送不重置倒计时, 避免连续推送推迟历史维护和同步
                 if trigger != .accountNotification {
                     autoRefreshCountdownStartedAt = Date()
                 }
             }
         )
     }
+
+    // MARK: - 账户推送与待处理的刷新
 
     private func startAccountNotifications() {
         guard accountNotificationTask == nil else { return }
@@ -249,7 +252,7 @@ final class CodexStatusViewModel: ObservableObject {
         }
     }
 
-    /// 自动消费完成后不能因为普通刷新正在运行而丢掉最终核对
+    /// 自动兑换后必须再核对一次额度, 已有刷新或重连时先记下这次请求
     func refreshAfterCurrent(trigger: LogTrigger) {
         guard isRefreshing || isReconnecting else {
             refresh(trigger: trigger)
@@ -333,6 +336,8 @@ final class CodexStatusViewModel: ObservableObject {
         }
     }
 
+    // MARK: - 连接信息与手动重连
+
     func refreshCodexConnectionInfo() {
         guard !isReconnecting else {
             return
@@ -395,7 +400,7 @@ final class CodexStatusViewModel: ObservableObject {
     }
 }
 
-/// 首条通知固定合并截止时间, 后续通知不能无限延后刷新
+/// 合并期限从首条通知算起, 后续通知不推迟刷新
 nonisolated struct AccountNotificationSchedule {
     private(set) var readyAt: ContinuousClock.Instant?
     private var lastRefreshStartedAt: ContinuousClock.Instant?

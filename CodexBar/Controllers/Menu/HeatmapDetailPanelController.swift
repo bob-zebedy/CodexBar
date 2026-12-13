@@ -2,7 +2,7 @@ import AppKit
 import QuartzCore
 import SwiftUI
 
-/// 热力图 hover 详情控制器, 负责左右贴边定位和抽屉式切换动画
+/// 热力图详情随悬停日期更新, 空间不足时切换到主面板另一侧
 @MainActor
 final class HeatmapDetailPanelController {
     private let mainPanelSettings: MainPanelSettings
@@ -111,6 +111,8 @@ final class HeatmapDetailPanelController {
         }
     }
 
+    // MARK: - 悬停详情与入场动画
+
     private func show(
         context: UsageHeatmapHoverContext,
         relativeTo menuSurfaceWindow: NSWindow,
@@ -159,7 +161,7 @@ final class HeatmapDetailPanelController {
             return
         }
         if drawerTransition == .switchingSide {
-            // 切边动画只保留最后一次悬停请求, 免得指针已经移开还在切换旧日期
+            // 换边期间只保留最后一次悬停请求, 以免指针移开后又切回旧日期
             pendingSideSwitchRequest = request
             return
         }
@@ -213,6 +215,8 @@ final class HeatmapDetailPanelController {
             }
         )
     }
+
+    // MARK: - 换边与待处理的悬停请求
 
     private func beginSideSwitch(
         on panel: NSPanel,

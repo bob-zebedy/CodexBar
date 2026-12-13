@@ -40,7 +40,7 @@ nonisolated struct ActivityLiveSummary: Equatable {
     }
 }
 
-/// 与历史统计和审批策略独立的内存状态, 连接失效时整体丢弃
+/// 断开连接时丢弃实时展示状态, 历史统计和审批各自独立
 nonisolated struct ActivityLivePresentation {
     struct Entry {
         let label: ActivityLiveLabel
@@ -90,6 +90,8 @@ nonisolated struct ActivityLivePresentation {
         )
     }
 
+    // MARK: - 线程状态与实时通知
+
     mutating func reconcile(status: ActivityThreadStatus?, observedAt: Date? = nil) {
         guard let status, [.active, .idle].contains(status.type) else { return }
         if status.type == .idle {
@@ -107,7 +109,7 @@ nonisolated struct ActivityLivePresentation {
             flagWait = ActivityLiveWait(label: label, since: flagWait?.label == label ? flagWait?.since : observedAt)
         } else {
             flagWait = nil
-            // 非阻塞提问可与运行并存, active 状态不代表请求已被回应
+            // 非阻塞提问期间任务仍可运行, 收到 active 不能据此清除等待
             requests = requests.filter { status.type == .active && $0.value.isBlocking == false }
         }
     }
@@ -154,6 +156,8 @@ nonisolated struct ActivityLivePresentation {
         boundStorage()
     }
 
+    // MARK: - 请求与执行项
+
     private mutating func consumeRequest(_ notification: ActivityInput, at date: Date) {
         guard let id = notification.id else { return }
         let key: String
@@ -188,7 +192,7 @@ nonisolated struct ActivityLivePresentation {
             operations.removeValue(forKey: "retry")
         } else if !starting {
             let removed = items.removeValue(forKey: item.id)
-            // 完成是最近事件, 不能覆盖已经到达的回答增量
+            // 结束事件更新最近记录, 保留已收到的回答增量
             if phaseItemID == item.id || removed.map({ phase.at <= $0.at }) == true {
                 phase = Entry(label: ActivityLiveLabel("processing"), at: items.isEmpty ? date : .distantPast)
                 phaseItemID = nil
@@ -225,6 +229,8 @@ nonisolated struct ActivityLivePresentation {
             record("request-ended", at: date)
         }
     }
+
+    // MARK: - 补充事件与操作状态
 
     private mutating func consumeSupplement(_ notification: ActivityInput, at date: Date) {
         let live = notification.live
@@ -282,7 +288,7 @@ nonisolated struct ActivityLivePresentation {
     }
 
     private mutating func boundStorage() {
-        // 限制未结束的 item 和 request 数量, 避免异常服务端使内存持续增长
+        // 限制未结束的 item 和 request 数量, 避免服务端漏发结束事件时内存持续增长
         if items.count > 128 {
             items = Dictionary(uniqueKeysWithValues: items.sorted { $0.value.at > $1.value.at }.prefix(128).map { ($0.key, $0.value) })
             inventoryKnown = false

@@ -87,7 +87,7 @@ struct ActivityCardInteractionView: NSViewRepresentable {
             ownsGesture = false
             if deferringNotification {
                 let callback = onSwipe
-                // updateNSView 和 dismantleNSView 仍在 SwiftUI 更新内, 退出后再通知视图清理状态
+                // updateNSView 和 dismantleNSView 都在 SwiftUI 更新期间运行, 等更新结束再清理视图状态
                 cancellationTask = Task { @MainActor [weak self] in
                     await Task.yield()
                     guard !Task.isCancelled else { return }
@@ -136,7 +136,7 @@ struct ActivityCardInteractionView: NSViewRepresentable {
 
         @discardableResult
         func scroll(delta: CGFloat, timestamp: TimeInterval, phase: NSEvent.Phase, momentum: NSEvent.Phase = [], precise: Bool = true, inside: Bool = true) -> Bool {
-            // 只在接手手势时检查命中, 卡片缩小使鼠标落到外面时仍完成本轮滑动
+            // 只在手势开始时检查命中, 即使卡片缩小后指针落在外面, 本轮滑动仍可完成
             guard isEnabled, ownsGesture || inside else { return false }
             if phase.contains(.cancelled) {
                 finish(.cancelled)
@@ -150,7 +150,7 @@ struct ActivityCardInteractionView: NSViewRepresentable {
                 finish(.ended(velocity: recentVelocity))
                 return true
             }
-            // 先结束手指拖动阶段, 惯性不能开启新手势, 也不能触发第二次翻页
+            // 手指离开后忽略惯性滚动, 防止同一次滑动翻两页
             guard momentum.isEmpty, delta.isFinite, timestamp.isFinite, delta != 0 else { return true }
             if !precise, phase.isEmpty {
                 finish(.cancelled)

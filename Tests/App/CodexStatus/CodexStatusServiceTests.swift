@@ -59,6 +59,8 @@ struct CodexStatusServiceTests {
         try server.finish()
     }
 
+    // MARK: - 账户切换与认证刷新
+
     @Test(arguments: ["account/rateLimits/read", "account/usage/read"], ["none", "account/rateLimits/read", "account/usage/read"])
     func accountChangeDuringAuthRefreshDiscardsOldData(authMethod: String, failedRead: String) async throws {
         let server = try AppServerWebSocketFixture { peer in
@@ -250,6 +252,8 @@ struct CodexStatusServiceTests {
         }
         try server.finish()
     }
+
+    // MARK: - 连接失败与自动重置重试
 
     @Test(arguments: ["authentication", "invalidPayload", "unsupportedVersion"], [false, true])
     func connectionFailurePreservesFetchStageAndOperationError(failure: String, readsConfiguration: Bool) async throws {

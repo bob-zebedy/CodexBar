@@ -149,7 +149,7 @@ struct ActivityReconciliationTests {
             try await Task.sleep(for: .milliseconds(5))
         }
         try #require(ready)
-        // 按时核对时, 失败线程在第 5, 20, 50 秒重试, 随后每 60 秒探测一次
+        // 按时核对时先快速重试, 错过重试窗口后直接转为低频探测
         let schedule = delayedRetry ? [(0, 2, 2), (70, 3, 3), (75, 3, 3), (129, 3, 3)]
             : [(0, 2, 2), (4, 2, 2), (5, 3, 2), (19, 3, 2), (20, 4, 2), (49, 4, 2), (50, 5, 2), (60, 5, 3), (109, 5, 3)]
         for (seconds, missingReads, normalReads) in schedule {
@@ -166,7 +166,7 @@ struct ActivityReconciliationTests {
         let recoveredReads = delayedRetry ? ["missing": 4, "normal": 4] : ["missing": 6, "normal": 3]
         #expect(await reader.drainForRecovery(generation: recovery).status == .completed)
         #expect(state.withLock { $0.reads } == recoveredReads)
-        // 新一轮恢复重新执行完整屏障, 后续读取沿用这轮恢复的重试预算
+        // 开始新一轮恢复时重新核对所有线程, 同一轮内的后续读取共用重试次数
         let nextRecovery = UUID()
         #expect(await reader.drainForRecovery(generation: nextRecovery).status == .completed)
         #expect(state.withLock { $0.reads } == recoveredReads.mapValues { $0 + 1 })
@@ -181,6 +181,8 @@ struct ActivityReconciliationTests {
         #expect(await reader.stop())
         try server.finish()
     }
+
+    // MARK: - 读取期间的线程变化与重连
 
     @Test(arguments: [ThreadFailure.missingRollout, .modelProviderMismatch])
     func liveThreadChangesInvalidateOnlyItsRecoveryResult(failure: ThreadFailure) async throws {
@@ -380,6 +382,8 @@ struct ActivityReconciliationTests {
         #expect(await reader.stop())
         try server.finish()
     }
+
+    // MARK: - 模拟线程故障与恢复
 
     nonisolated enum ThreadFailure: String, CaseIterable {
         case missingRollout

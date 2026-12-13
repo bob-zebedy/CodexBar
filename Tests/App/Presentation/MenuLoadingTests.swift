@@ -105,6 +105,8 @@ struct MenuLoadingTests {
         #expect(fixture.size() == initialSize)
     }
 
+    // MARK: - 重开菜单与手势期间的卡片刷新
+
     @Test(.tags(.integration)) func reopeningRecreatesTaskCardBeforeMeasuringTheMenu() async throws {
         let server = try makeServer(signedIn: false)
         defer { server.close() }
@@ -225,6 +227,8 @@ struct MenuLoadingTests {
     private func eventRegion(in view: NSView) -> ActivityCardInteractionView.EventRegion? {
         view as? ActivityCardInteractionView.EventRegion ?? view.subviews.lazy.compactMap { eventRegion(in: $0) }.first
     }
+
+    // MARK: - 首次响应与面板定位
 
     @Test(.tags(.integration), arguments: [true, false])
     func firstResponseRestoresConfiguredLayoutAndStopsLoading(signedIn: Bool) async throws {

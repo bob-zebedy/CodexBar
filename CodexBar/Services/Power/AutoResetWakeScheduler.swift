@@ -181,6 +181,7 @@ final class AutoResetWakeScheduler {
         guard preparationState == .none, isPowerHelperReady else {
             return
         }
+        // 请求尚未返回时只记下目标有变, 等这次同步结束后再核对
         guard syncTask == nil else {
             needsReconcile = true
             return
@@ -265,6 +266,7 @@ final class AutoResetWakeScheduler {
                 return
             }
 
+            // 等待 XPC 回复期间目标可能改变, 成功时只能记下本次实际发送的时间
             let requestedDate = desiredWakeDate
             let result = await runtimeClient.setAutoResetWakeSchedule(
                 connection: connection ?? makeConnection(),
@@ -328,7 +330,10 @@ final class AutoResetWakeScheduler {
         }
     }
 
+    // MARK: - 连接保留与断线清理
+
     private func closeIdleConnectionIfNeeded() {
+        // 唤醒计划归这条连接所有, 确认计划已清除后才能主动断开
         guard desiredWakeDate == nil,
               appliedSchedule == .cleared,
               connection != nil else {

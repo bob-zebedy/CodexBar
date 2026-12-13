@@ -27,7 +27,7 @@ final class SettingsWindowController: HostingWindowController {
     private var windowVisibilityObserver: AnyCancellable?
     private lazy var bridgeWindowController = BridgeSettingsWindowController(screenProvider: screenProvider)
     private lazy var licensesWindowController = LicensesWindowController(screenProvider: screenProvider)
-    /// 首次展开时才构造, 避免未使用的子面板持有 hosting controller 和订阅直到 App 退出
+    /// 首次展开时才创建子面板, 以免没用过的面板一直占用宿主和订阅
     private var optionsPanelControllers: [SettingsOptionsPanel: SettingsOptionsPanelController] = [:]
     private var optionsDismissEventMonitor: Any?
     private var optionsDismissFocusObserver: AnyCancellable?
@@ -359,7 +359,7 @@ final class SettingsWindowController: HostingWindowController {
         optionsDismissedByClick = nil
     }
 
-    /// 子面板共用设置窗口右侧的位置, 展开前用 immediate 收起其他面板, 避免出入场动画交叠
+    /// 各子面板共用右侧位置, 先收起旧面板并跳过退场动画, 避免两段动画重叠
     private func handleOptionsAction(_ action: SettingsOptionsPanelAction) {
         switch action {
         case let .toggle(panel, anchorProvider):

@@ -1,6 +1,6 @@
 import Foundation
 
-/// 识别 Bridge 线程, 供其他连接隐藏日志中的消息内容, 业务仍处理原始消息
+/// 按线程来源决定其他连接写日志时是否隐藏消息正文, 业务处理仍使用原始消息
 final nonisolated class BridgeLogPrivacy: @unchecked Sendable {
     static let shared = BridgeLogPrivacy(interactive: .shared)
     let interactive: BridgeInteractiveThreadRegistry?
@@ -79,6 +79,8 @@ final nonisolated class BridgeLogPrivacy: @unchecked Sendable {
         linkCount = 0
     }
 
+    // MARK: - 线程来源与祖先关系
+
     private struct Lineage {
         var ancestors: Set<String>
         var hasParent: Bool
@@ -138,8 +140,8 @@ final nonisolated class BridgeLogPrivacy: @unchecked Sendable {
                     protectAllThreads()
                     return
                 }
-                // 缓存满后仍可沿已记录的祖先关系判断线程来源
-                // 如果漏记过祖先, 后来只查到一个普通父线程也要继续隐藏正文
+                // 缓存满后仍可沿已知的祖先关系追溯来源
+                // 一旦漏记过祖先, 即使直接父线程看似普通也要继续隐藏正文
                 if rootsAtLineageLimit == nil {
                     rootsAtLineageLimit = Set(children.keys).subtracting(lineages.keys)
                 }
@@ -168,6 +170,8 @@ final nonisolated class BridgeLogPrivacy: @unchecked Sendable {
         }
         cachedRedactions.removeAll(keepingCapacity: true)
     }
+
+    // MARK: - 日志正文的隐藏条件
 
     private func shouldRedact(_ id: String, registry: BridgeInteractiveThreadRegistry?) -> Bool {
         if let cached = cachedRedactions[id] {
@@ -228,6 +232,7 @@ final nonisolated class BridgeLogPrivacy: @unchecked Sendable {
                 remember(thread)
             }
             if restoring {
+                // 恢复期间还不知道哪些线程属于 Bridge, 只放行不带线程标识的账户消息
                 let method = method ?? object?["method"] as? String
                 return method?.hasPrefix("account/") != true || id != nil
             }
@@ -250,7 +255,7 @@ final nonisolated class BridgeLogPrivacy: @unchecked Sendable {
                     cachedRedactions.removeAll(keepingCapacity: true)
                     return true
                 case let .ready(revision):
-                    // 另一个进程也能在这个目录登记线程, 目录变化后要重新检查线程及其祖先的标记
+                    // 其他进程也能登记线程, 目录变化后要重新检查线程及其祖先的标记
                     if registryRevision != revision {
                         cachedRedactions.removeAll(keepingCapacity: true)
                         registryRevision = revision

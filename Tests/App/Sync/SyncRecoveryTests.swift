@@ -134,6 +134,8 @@ struct SyncRecoveryTests {
         #expect(try Data(contentsOf: url) == original)
     }
 
+    // MARK: - 分页重建与缓存恢复
+
     @Test(arguments: [false, true])
     func activityDataRebuildCommitsOnlyAfterAllPagesSucceed(failSecondPage: Bool) async throws {
         let directory = try TestDirectory()
@@ -226,6 +228,8 @@ struct SyncRecoveryTests {
         }
         #expect(try Data(contentsOf: url) == original)
     }
+
+    // MARK: - 局部失败与重试
 
     @Test(arguments: [false, true]) func activityDataFailureOnlyStopsTokenUsageForSharedErrors(shared: Bool) async throws {
         let directory = try TestDirectory()
@@ -364,6 +368,8 @@ struct SyncRecoveryTests {
         #expect(try Data(contentsOf: url) == original)
     }
 
+    // MARK: - 版本校验与无效记录
+
     @Test func unsupportedTokenUsageVersionIsNotTreatedAsCorruption() async throws {
         let directory = try TestDirectory()
         defer { try? directory.remove() }
@@ -446,6 +452,8 @@ struct SyncRecoveryTests {
         return TestFixtures.tokenUsageAggregate(at: now, tokenUsage: .zero)
     }
 }
+
+// MARK: - 按设备汇总与跨设备展示
 
 extension SyncRecoveryTests {
     @Test func activityDataAndTokenUsageKeepSeparateDailyRecordsAndMergeOtherDevicesOnlyForDisplay() async throws {

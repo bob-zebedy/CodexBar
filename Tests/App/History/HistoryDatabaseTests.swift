@@ -120,6 +120,8 @@ struct HistoryDatabaseTests {
         #expect(aggregate.eventCount == 36)
     }
 
+    // MARK: - 去重与保留期
+
     @Test func compactedIdentityStillDeduplicatesLateEvents() throws {
         let directory = try TestDirectory()
         defer { try? directory.remove() }
@@ -164,6 +166,8 @@ struct HistoryDatabaseTests {
         try database.entries { _ in count += 1 }
         #expect(count == 2)
     }
+
+    // MARK: - 格式校验与局部损坏
 
     @Test func unsupportedDatabaseIsRejectedWithoutResettingData() throws {
         let directory = try TestDirectory()
@@ -228,6 +232,8 @@ struct HistoryDatabaseTests {
             toolName: "read", commandActionTypes: commandActionTypes, model: nil, effort: nil, threadID: "thread", turnID: "turn", agentThreadID: nil, id: id
         ), recordedAt: date)
     }
+
+    // MARK: - 每日汇总的独立读取进度
 
     @Test func aggregateColumnsStoreProgressWithEachResultAndLeaveMissingUsageNull() throws {
         let directory = try TestDirectory()

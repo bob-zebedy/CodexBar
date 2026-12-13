@@ -186,6 +186,8 @@ struct ActivityArchitectureTests {
         #expect(monitor.graph.tasks[key]?.snapshot.activeSubagentCount == nil)
     }
 
+    // MARK: - 快照核对与审批信息
+
     @Test func snapshotReconciliationIncludesEveryRetainedTaskWithoutDelay() throws {
         let directory = try TestDirectory()
         defer { try? directory.remove() }
@@ -254,6 +256,8 @@ struct ActivityArchitectureTests {
         let stored = try #require(HistoryEventRecord.decode(from: HistoryEventRecord(activityData: event).jsonLineData()).activityData)
         #expect(stored.commandActionTypes == event.commandActionTypes)
     }
+
+    // MARK: - 开始时间与服务端耗时
 
     @Test(arguments: [false, true])
     func unknownStartRemainsUnknownUntilServerBackfill(snapshot: Bool) throws {

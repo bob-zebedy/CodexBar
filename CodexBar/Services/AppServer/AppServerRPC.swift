@@ -7,9 +7,10 @@ nonisolated struct AppServerRPCError: Error {
     let data: Data?
 }
 
-/// 账户, 活动和 Bridge 连接共用 RPC 解码, 响应结构有误和 result 内容不符会返回不同错误
+/// 响应结构无效时要重连, 如果只是 result 无法解码, 则只让当前请求失败
 nonisolated enum AppServerRPC {
     static func isBoolean(_ value: Any?) -> Bool {
+        // JSONSerialization 会把布尔值和整数都解成 NSNumber, 不能让 true 匹配请求 ID 1
         guard let number = value as? NSNumber else { return false }
         return CFGetTypeID(number) == CFBooleanGetTypeID()
     }

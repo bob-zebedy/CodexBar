@@ -94,6 +94,8 @@ struct CodexServiceStatusTests {
         #expect(CodexServiceStatus.operational.componentNames.isEmpty)
     }
 
+    // MARK: - 状态刷新与取消
+
     @Test func eachRefreshFetchesOnceWhileMonitorIsEnabled() async {
         let probe = ServiceStatusProbe()
         let monitor = CodexServiceStatusMonitor(fetch: { try await probe.fetch() })
@@ -223,6 +225,8 @@ struct CodexServiceStatusTests {
         #expect(await probe.calls == 2)
     }
 
+    // MARK: - 响应校验与模拟网络请求
+
     @Test(arguments: ["valid", "http-error", "invalid-json", "oversized-header", "oversized-body"])
     func transportValidatesResponses(_ scenario: String) async throws {
         // CFNetwork 的自定义协议调度器以默认优先级初始化, 直接等待 Task.value 会继承测试任务的高优先级
@@ -244,10 +248,14 @@ struct CodexServiceStatusTests {
             continuation.onTermination = { _ in task.cancel() }
         }
         var iterator = responses.makeAsyncIterator()
-        if scenario == "valid" {
+        switch scenario {
+        case "valid":
             #expect(try await iterator.next(isolation: #isolation) == .operational)
-        } else {
-            await #expect(throws: (any Error).self) { try await iterator.next(isolation: #isolation) }
+        case "invalid-json":
+            await #expect(throws: DecodingError.self) { try await iterator.next(isolation: #isolation) }
+        default:
+            let error = await #expect(throws: URLError.self) { try await iterator.next(isolation: #isolation) }
+            #expect(error?.code == (scenario == "http-error" ? .badServerResponse : .dataLengthExceedsMaximum))
         }
     }
 
@@ -322,10 +330,10 @@ private final nonisolated class ServiceStatusURLProtocol: URLProtocol, @unchecke
     override func startLoading() {
         let scenario = request.value(forHTTPHeaderField: "X-Test-Scenario") ?? "valid"
         do {
-            let data: Data = switch scenario {
-            case "invalid-json": Data("<html>Unavailable</html>".utf8)
-            case "oversized-body": Data(repeating: 32, count: 256 * 1024 + 1)
-            default: try CodexServiceStatusTests.response()
+            var data = try scenario == "invalid-json" ? Data("<html>Unavailable</html>".utf8) : CodexServiceStatusTests.response()
+            if scenario == "oversized-body" {
+                // 在合法 JSON 后补空格, 让超限成为唯一的失败原因
+                data.append(Data(repeating: 32, count: 256 * 1024 + 1 - data.count))
             }
             let headers = scenario == "oversized-header" ? ["Content-Length": "1048576"] : [:]
             let response = HTTPURLResponse(url: request.url!, statusCode: scenario == "http-error" ? 503 : 200, httpVersion: nil, headerFields: headers)!

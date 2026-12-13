@@ -3,8 +3,8 @@ import Combine
 import Testing
 
 @MainActor
-struct ActivityCenterPanelControllerTests {
-    @Test func resizeRealignsChildBeforeTheNextFrame() async throws {
+struct ActivityCenterPanelAnchorTests {
+    @Test func resizePublishesAnchorPositionBeforeTheNextFrame() async throws {
         let host = makeWindow()
         let child = makeWindow()
         defer {
@@ -17,6 +17,7 @@ struct ActivityCenterPanelControllerTests {
         let top = try #require(anchor.screenFrame(in: host)).maxY
         child.setFrame(NSRect(x: 600, y: top - 180, width: 200, height: 180), display: false)
         host.addChildWindow(child, ordered: .above)
+        // 离屏订阅锚点变化, 只检查 AppKit 移动子窗口与重新对齐的先后顺序
         let subscription = anchor.layoutChanges(in: host).sink {
             if let target = anchor.screenFrame(in: host), child.frame.maxY != target.maxY {
                 child.setFrameTopLeftPoint(NSPoint(x: child.frame.minX, y: target.maxY))

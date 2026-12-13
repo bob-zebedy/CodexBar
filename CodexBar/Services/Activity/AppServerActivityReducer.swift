@@ -29,6 +29,7 @@ nonisolated struct AppServerActivityReducer {
     }
 
     mutating func reconnect() {
+        // 等待中的请求属于旧连接, 重连后按新快照重新核对审批状态
         approvals.removeAll()
         approvalWaitingSinceByThreadID.removeAll()
         for key in states.keys {
@@ -77,6 +78,7 @@ nonisolated struct AppServerActivityReducer {
     }
 
     mutating func applyTokenUsage(_ snapshot: TokenUsageThreadSnapshot) {
+        // 恢复读取可能晚于实时写入返回, 按存储位置拒绝旧快照
         guard snapshot.position >= tokenUsagePositions[snapshot.threadID, default: 0] else { return }
         tokenUsagePositions[snapshot.threadID] = snapshot.position
         for (turnID, usage) in snapshot.turns {
@@ -84,6 +86,7 @@ nonisolated struct AppServerActivityReducer {
             if states[key] != nil {
                 states[key]?.tokenUsage = usage
             } else {
+                // 用量可能先于轮次到达, 等轮次身份确定后再关联
                 pendingTokenUsageByTurn[key] = usage
             }
         }
@@ -141,7 +144,7 @@ nonisolated struct AppServerActivityReducer {
         return events
     }
 
-    /// 补查只填缺失资料, 不刷新生命周期验证时间或制造进展事件
+    /// 补查只填缺失资料, 不延长生命周期的有效期, 也不算作新进展
     mutating func mergeSubagentContexts(threadID: String, turns: [ActivityTurn], now: Date) {
         for turn in turns {
             mergeTurnMetadata(turn, threadID: threadID)
@@ -241,7 +244,7 @@ nonisolated struct AppServerActivityReducer {
         case .threadStatusChanged:
             activeReference(threadID)
         case .requestResolved:
-            // resolved 不携带 turnId, 必须先匹配原请求, 不能误清除新轮次的等待
+            // resolved 不带 turnId, 要先匹配原请求, 以免清掉新轮次的等待状态
             notification.params.requestID.flatMap { id in
                 states.keys.first { $0.threadID == threadID && states[$0]?.presentation?.requests[id] != nil }
             }
@@ -577,7 +580,7 @@ nonisolated struct AppServerActivityReducer {
 
     private func effort(for key: ActivityTurnReference) -> String? {
         let current = threads[key.threadID]?.reasoningEffort
-        // 创建参数只属于创建时的根工作, 子会话参与其他根轮次时不能继续带入
+        // 创建子会话时指定的推理强度只适用于当时的根轮次
         guard let context = subagentContexts[key.threadID], let root = states[key]?.rootTurnID,
               states[context.parentTurn]?.rootTurnID == root else { return current }
         if let created = context.effort, let current, created != current {

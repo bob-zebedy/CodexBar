@@ -65,9 +65,7 @@ struct BridgePermissionsTests {
             #expect(form["message"].text == expectedMessage)
             let choices = form["requestedSchema"]["properties"]["decision"]["oneOf"].elements
             #expect(choices.map { $0["title"].text } == [allow, deny == "拒绝" ? "本次会话内允许" : "Allow for this session", deny])
-            try #require(choices.map { $0["const"].text } == ["allow_turn", "allow_session", "deny"])
-            #expect(try rpc.answer(["action": "accept", "content": ["decision": choices[0]["const"]]]) == ["permissions": network, "scope": "turn"])
-            #expect(try rpc.answer(["action": "accept", "content": ["decision": choices[2]["const"]]]) == ["permissions": [:], "scope": "turn"])
+            #expect(choices.map { $0["const"].text } == ["allow_turn", "allow_session", "deny"])
         }
     }
 
@@ -180,6 +178,7 @@ struct BridgePermissionsTests {
         #expect(BridgeRPCRequest.Method.permissions.declinedResult == ["scope": "turn", "permissions": [:]])
         let permissionRequest = try #require(request(.permissions, .init(), network))
         #expect(try permissionRequest.answer(accept) == ["scope": "turn", "permissions": network["permissions"]])
+        #expect(try permissionRequest.answer(["action": "accept", "content": ["decision": "deny"]]) == ["scope": "turn", "permissions": [:]])
         #expect(request(.command, offline, command) != nil)
         let destination = try #require(request(.command, offline, ["networkApprovalContext": ["host": "example.org:443", "protocol": "https"]]))
         #expect(destination.summary == "https://example.org:443")

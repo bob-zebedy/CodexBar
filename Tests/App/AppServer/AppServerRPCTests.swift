@@ -82,14 +82,14 @@ struct AppServerRPCTests {
     }
 
     @Test func rpcMalformedEnvelopeAndPayloadHaveDifferentBoundaries() {
-        #expect(throws: AppServerError.self) {
-            let _: Int = try AppServerRPC.decode(["error": [:], "result": 3], as: Int.self)
+        let envelopeError = #expect(throws: AppServerError.self) {
+            try AppServerRPC.decode(["error": ["code": -32600, "message": "Invalid request"], "result": 3], as: Int.self)
         }
-        do {
-            let _: Int = try AppServerRPC.decode(["result": "wrong"], as: Int.self)
-            Issue.record("Expected invalid response payload")
-        } catch let error as AppServerError {
-            #expect(!error.isTransportFailure)
-        } catch { Issue.record(error) }
+        #expect(envelopeError?.isTransportFailure == true)
+
+        let payloadError = #expect(throws: AppServerError.self) {
+            try AppServerRPC.decode(["result": "wrong"], as: Int.self)
+        }
+        #expect(payloadError?.isTransportFailure == false)
     }
 }

@@ -1,6 +1,6 @@
 import Foundation
 
-/// 协议适配后的输入, 状态处理只依赖 kind, 原方法名称只用于来源诊断
+/// 状态判断只看适配后的 kind, 保留原始方法名用于排查事件来源
 nonisolated struct ActivityInput {
     enum Category { case state, progress, presentation, ignored }
 
@@ -174,7 +174,7 @@ nonisolated struct ActivityItem {
     var success: Bool?
     var agentsStates: [String: AgentState]?
     var asyncQuestionCount = 0
-    /// 仅完整且格式正确的回应才为非 nil, 空列表不视为普通消息
+    /// 只有完整且格式正确的回应才有值, 空列表也不能当作普通消息
     var questionReplies: [QuestionReply]?
     var affectsInputWait: Bool {
         asyncQuestionCount > 0 || type == .userMessage

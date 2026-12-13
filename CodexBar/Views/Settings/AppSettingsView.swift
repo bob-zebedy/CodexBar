@@ -186,7 +186,7 @@ private extension AppSettingsView {
 
     static let githubProjectURL = URL(string: "https://github.com/bob-zebedy/CodexBar")!
 
-    // MARK: - 分页骨架
+    // MARK: - 设置分页与布局
 
     var settingsTabBar: some View {
         HStack(spacing: Metrics.tabSpacing) {
@@ -364,7 +364,7 @@ private extension AppSettingsView {
         }
     }
 
-    // MARK: - 通用页各行
+    // MARK: - 通用设置
 
     var themeRow: some View {
         HStack(spacing: SettingsRowMetrics.spacing) {
@@ -445,7 +445,7 @@ private extension AppSettingsView {
         MainPanelLayoutSettingsRow(onOptionsAction: onOptionsAction)
     }
 
-    // MARK: - 高级页各行
+    // MARK: - 高级设置
 
     var refreshIntervalRow: some View {
         HStack(spacing: SettingsRowMetrics.spacing) {
@@ -627,12 +627,12 @@ private extension AppSettingsView {
         }
     }
 
-    /// 使用 KeepAliveController 从 sleepBlockReason 派生的结果, 避免视图重复判定时漏掉新增阻断条件
+    /// 选项入口沿用控制器的判定, 避免两处对防睡眠条件的解释不一致
     var canShowKeepAliveOptions: Bool {
         keepAliveController.canShowOptions
     }
 
-    /// 返回 nil 时隐藏此行, 正常防睡眠状态由主面板的太阳标记显示
+    /// 防睡眠正常生效时由主面板的太阳图标提示, 设置页无需再占一行
     var keepAliveCaption: SettingsStatusCaption? {
         guard keepAliveController.isEnabled else {
             return nil
@@ -651,15 +651,12 @@ private extension AppSettingsView {
             )
         }
 
-        // 低电量阻断时说明开关已开启但防睡眠未生效的原因
-        // 使用 isLowBatteryBlocking, 避免 isLowBatteryActive 在无任务时也显示阻断提示
-        // 此状态要求 Power Helper 已就绪, 不会遮住后续 switch 中的 Power Helper 错误
-        // 提示不写具体电量, 因为滞回会让保护持续到电量超过恢复阈值
+        // 只有低电量确实阻止了防睡眠才提示, 无任务时即使电量低也不显示
+        // 电量回升到解除门槛前保护仍有效, 提示里不写触发时的电量
         if keepAliveController.isLowBatteryBlocking {
             return SettingsStatusCaption(message: String(localized: "keep-alive.status.low-battery"))
         }
 
-        // 仅在达到时限时解释防睡眠未生效的原因, 其他运行状态隐藏此行
         guard keepAliveController.hasReachedMaximumDuration else {
             return nil
         }
@@ -794,8 +791,8 @@ private extension AppSettingsView {
         }
     }
 
-    /// 防睡眠控制器通过 didBecomeActive 和窗口打开时的 refreshSettingsState 刷新
-    /// 此处再次调用会重复读取电源, 查询 Power Helper 状态并计算其二进制哈希
+    /// App 激活和设置窗口打开时已刷新防睡眠状态
+    /// 这里再刷新会重复读取电源, 查询 Power Helper 注册状态并计算文件哈希
     func refreshStatusRows() {
         refreshCodexVersionSection()
         refreshRebuildableDates()
@@ -831,7 +828,7 @@ private extension AppSettingsView {
                     isError: false
                 )
             case let .failure(error):
-                // 请求被后续请求顶替时工作本身并没有失败, 不该报错
+                // 后来的重建请求取代了本次请求, 无需报告失败
                 guard !(error is CancellationError) else {
                     rebuildResult = nil
                     return

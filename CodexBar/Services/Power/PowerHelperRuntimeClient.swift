@@ -136,6 +136,8 @@ final class PowerHelperRuntimeClient {
         }
     }
 
+    // MARK: - 状态观察与取消
+
     func startObservation(
         interval: Duration,
         action: @escaping @MainActor () async -> Void
@@ -164,9 +166,12 @@ final class PowerHelperRuntimeClient {
         guard isRequestInFlight else {
             return
         }
+        // 先让原请求的回调失效, 再以取消结果唤醒等待者
         requestGeneration &+= 1
         finishRequest(.cancelled, generation: requestGeneration)
     }
+
+    // MARK: - XPC 请求与超时
 
     private func performRequest(
         connection: NSXPCConnection,
@@ -269,7 +274,7 @@ final class PowerHelperRuntimeClient {
     }
 
     private func finishRequest(_ result: RequestResult, generation: UInt64) {
-        // 取消或超时后仍可能收到 XPC 回复, 旧请求的回调不能结束新请求
+        // 超时, 取消和 XPC 回复都可能结束等待, 只有当前请求的第一个结果有效
         guard generation == requestGeneration, let continuation = requestContinuation else {
             return
         }

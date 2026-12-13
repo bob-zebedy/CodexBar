@@ -68,7 +68,7 @@ struct AppServerRequestBudgetTests {
                 #expect(account["method"] as? String == "account/read")
                 try peer.reply(to: account, result: ["account": ["type": "chatgpt", "email": "test@example.com", "planType": "plus"]])
             }
-            // 凭证已过安全截止时间, 即使请求还没超时, 服务端也不该再收到消费请求
+            // 即使请求本身还没超时, 过了凭证的安全截止时间也不能再发起兑换
             var byte: UInt8 = 0
             #expect(Darwin.read(peer.descriptor, &byte, 1) == 0)
         }
@@ -85,7 +85,7 @@ struct AppServerRequestBudgetTests {
                 )
                 Issue.record("Credit past safety cutoff was consumed")
             } catch AutoResetServiceError.deadlineReached {
-                // 离开闭包后 service 会释放连接, 服务端才能读到 EOF
+                // 等闭包结束释放 service 持有的连接后, 服务端才能读到 EOF
             }
         }.value
         try server.finish()

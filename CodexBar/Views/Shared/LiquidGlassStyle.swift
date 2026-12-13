@@ -9,8 +9,7 @@ extension Animation {
 
 /// 共享语义色和 Display P3 十六进制初始化
 extension Color {
-    // 某些自定义 View 需要具体 Color
-    // 不能直接使用 .primary/.secondary 这类 ShapeStyle
+    // 自定义视图有时需要具体的 Color, 不能直接使用 .primary 等 ShapeStyle
     static let codexLabel = Color(nsColor: NSColor.labelColor)
     static let codexSecondaryLabel = Color(nsColor: NSColor.secondaryLabelColor)
 
@@ -89,7 +88,7 @@ private struct NumericTransitionModifier<Value: Equatable>: ViewModifier {
     }
 }
 
-/// 自绘 Liquid Glass 背景和 stale 状态修饰
+/// 自绘玻璃背景与缓存数据的显示样式
 extension View {
     func liquidGlassSurface(
         cornerRadius: CGFloat,
@@ -128,7 +127,7 @@ extension View {
         }
     }
 
-    /// 数据为缓存回退 (本轮刷新失败) 时弱化显示
+    /// 本次刷新失败时淡化沿用缓存的数据
     func markStale(_ isStale: Bool) -> some View {
         animation(.codexStatus) { content in
             content.opacity(isStale ? 0.55 : 1)
@@ -421,8 +420,8 @@ private struct LiquidGlassFrostedTexture: View {
             let outerScale = isOuterSurface ? 0.75 : 1.0
             let shadowFactor = 0.16
 
-            // 按强度分桶合并同色点, 把上万次单点 fill 压缩成每桶一次路径填充
-            // 桶内取中值不透明度, 与逐点绘制的偏差不超过 baseOpacity / (2 * bucketCount)
+            // 把强度接近的点分组, 每组只填充一次路径
+            // 每组取中间值作为不透明度, 与逐点绘制的偏差不超过 baseOpacity / (2 * bucketCount)
             var highlightPaths = [Path](repeating: Path(), count: Self.bucketCount)
             var shadowPaths = [Path](repeating: Path(), count: Self.bucketCount)
 

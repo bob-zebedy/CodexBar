@@ -49,6 +49,7 @@ nonisolated enum BridgeMCPElicitation {
             return
         }
         guard mode == .form ? schema["type"] == "object" : params.fields?["requestedSchema"] != nil else { return nil }
+        // 带有 Codex 审批标记的表单只能按对应的审批类型解析, 未知类型不能当成普通输入
         if meta.fields?["codex_approval_kind"] != nil {
             guard mode == .form, Self.isFieldless(schema), let server else { return nil }
             switch meta["codex_approval_kind"] {
@@ -102,6 +103,8 @@ nonisolated enum BridgeMCPElicitation {
         return url
     }
 
+    // MARK: - 链接与工具请求
+
     private static func urlRequest(_ params: BridgeJSON, server: String) -> Self? {
         let meta = params["_meta"]
         let connector = server == "codex_apps" && params["environmentId"] == .null && meta.fields?["_codex_apps"] != nil
@@ -152,11 +155,13 @@ nonisolated enum BridgeMCPElicitation {
             link = nil
         } else {
             guard let url = httpsURL(meta["install_url"]), let host = url.host, let address = meta["install_url"].text else { return nil }
-            // Codex 用表单发送安装建议, Bridge 临时生成客户端打开链接时用的请求 ID
+            // 安装建议通过表单发来, Bridge 为客户端打开链接的这一步另建请求 ID
             link = Link(url: address, host: host, id: UUID().uuidString, message: "\(action.capitalized) \(name) (\(id))\n\(reason)", server: "codex_apps")
         }
         return Suggestion(action: action, name: name, id: id, reason: reason, link: link, canDisable: persistModes(meta["persist"])?.contains("always") == true)
     }
+
+    // MARK: - 授权范围与表单元数据
 
     private static func scopes(for offered: [String]) -> [BridgeApprovalOptions.Scope] {
         var scopes: [BridgeApprovalOptions.Scope] = [.once]
@@ -177,7 +182,7 @@ nonisolated enum BridgeMCPElicitation {
         return values.compactMap(\.text)
     }
 
-    /// 服务方可以使用不带命名空间的字段名, 所以要单独识别 MCP 协议和 Codex 审批的保留字段
+    /// 服务方可能使用不带命名空间的字段名, 要单独排除 MCP 和 Codex 审批的保留字段
     private static func inputMetadata(_ meta: BridgeJSON, ignoring keys: Set<String> = []) -> BridgeJSON? {
         if meta == .null {
             return .null
@@ -258,10 +263,13 @@ nonisolated enum BridgeMCPElicitation {
         }
     }
 
+    // MARK: - 客户端展示与答复
+
     func presentation(modes: Set<BridgeElicitationMode>, options: BridgeApprovalOptions, stage: BridgePendingRequest.Stage) -> BridgePendingRequest.Presentation? {
         switch self {
         case let .input(input):
             let scope: BridgeApprovalOptions.Scope?
+            // 需要授权的表单先确认授权范围, 再向客户端索取输入
             if let approval = input.approval, stage == .initial {
                 let prompt = "\(approval.server)\n\(input.message)"
                 return .init(form: ["message": .string(prompt), "requestedSchema": options.schema(for: approval.scopes)], mcpStep: .chooseScope(approval.scopes))

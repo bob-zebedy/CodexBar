@@ -12,8 +12,8 @@ enum SettingsOptionsPanel: CaseIterable, Hashable {
     case keepAlive
 }
 
-/// 子选项面板动作, 由 AppSettingsView 发出并在 SettingsWindowController 中路由
-/// 展开时传入主开关行的 anchor, 用于对齐面板顶边
+/// AppSettingsView 发出请求, SettingsWindowController 决定展开或收起哪个子面板
+/// 子面板的顶边对齐主开关行
 enum SettingsOptionsPanelAction {
     case toggle(panel: SettingsOptionsPanel, anchorProvider: ScreenFrameProvider)
     case close(panel: SettingsOptionsPanel)
@@ -21,8 +21,8 @@ enum SettingsOptionsPanelAction {
     case closeAll
 }
 
-/// 原生开关的滑块由 WindowPortal 绘制, 首次布局可能缺失
-/// 首次展开时趁内容还在可视区外重建一次
+/// WindowPortal 绘制的原生开关滑块在首次布局时可能缺失
+/// 趁面板还在可视区域外重建一次内容
 @MainActor
 private final class SidePanelEntryCue: ObservableObject {
     @Published private(set) var pass = 0
@@ -32,7 +32,7 @@ private final class SidePanelEntryCue: ObservableObject {
     }
 }
 
-/// 在内容外层接收重建信号, 内容视图无需保存宿主的重建状态
+/// 在外层接收重建信号, 让内容视图无需保存宿主状态
 private struct SidePanelEntryRebuildHost<Content: View>: View {
     @ObservedObject var cue: SidePanelEntryCue
     let content: Content
@@ -42,8 +42,8 @@ private struct SidePanelEntryRebuildHost<Content: View>: View {
     }
 }
 
-/// 设置窗口的子面板共用同一个控制器类型, 各自提供内容和高度变化来源
-/// 宿主保留交互状态, 窗口组何时收起由 SettingsWindowController 决定
+/// 各子面板分别提供内容和高度变化来源, 宿主保留交互状态
+/// SettingsWindowController 决定何时收起整组窗口
 @MainActor
 final class SettingsOptionsPanelController {
     private let animationKey: String
@@ -134,14 +134,14 @@ final class SettingsOptionsPanelController {
     }
 
     private func scheduleResize() {
-        // 面板隐藏时跳过测量, 也不用为已经收起的内容排队调整窗口
+        // 隐藏的面板无需测量, 已随内容逐帧调整高度的面板也无需重复调整
         guard !resizesWithContent, panel?.isVisible == true else {
             return
         }
 
         panelResizeTask?.cancel()
         panelResizeTask = Task { @MainActor [weak self] in
-            // 等待入场重建后的 SwiftUI 布局提交, 再读取 fitting size
+            // 等入场重建后的 SwiftUI 布局完成再读 fittingSize
             await Task.yield()
             await Task.yield()
             guard let self,
@@ -156,6 +156,8 @@ final class SettingsOptionsPanelController {
         }
     }
 
+    // MARK: - 首次布局与展开
+
     private func show(
         relativeTo window: NSWindow?,
         contentView: NSView?,
@@ -167,7 +169,7 @@ final class SettingsOptionsPanelController {
         }
 
         willShow?()
-        // 仅首次构造后需要重建, 后续复用常驻 hosting controller 和已创建的 portal
+        // 首次展开后会复用 hosting controller 和已创建的 WindowPortal
         let needsEntryRebuild = panel == nil
         guard let panel = ensurePanel(),
               let panelSize = hostingController?.view.validFittingSize else {
@@ -242,6 +244,8 @@ final class SettingsOptionsPanelController {
         return panel
     }
 
+    // MARK: - 内容高度与窗口定位
+
     private func resizeFromContent(_ size: CGSize) {
         guard resizesWithContent,
               acceptsContentResize,
@@ -259,8 +263,8 @@ final class SettingsOptionsPanelController {
             return
         }
 
-        // 增删内容时固定顶边, 让高度向下变化, 保持与主开关行对齐
-        // 直接修改 size 会固定底边, 导致顶边偏移
+        // 改变窗口高度时同时移动原点, 让顶边始终对齐主开关行
+        // 单独修改 size 会固定底边, 导致顶边偏移
         var targetFrame = panel.frame
         let topEdge = targetFrame.maxY
         targetFrame.size = size

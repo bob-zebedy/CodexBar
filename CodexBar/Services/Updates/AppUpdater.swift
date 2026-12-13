@@ -3,7 +3,7 @@ import Combine
 import os
 import Sparkle
 
-/// Sparkle 更新状态桥接层, 同时驱动设置窗和菜单面板的更新提示
+/// 设置窗口和菜单面板共用同一份 Sparkle 更新状态
 @MainActor
 final class AppUpdater: NSObject, ObservableObject {
     @Published private var settingsCheckMessage: String?
@@ -38,15 +38,14 @@ final class AppUpdater: NSObject, ObservableObject {
     }
 
     private static let missingUpdateConfigurationMessage = String(localized: "updater.status.missing-configuration")
-    /// Sparkle 启动失败时检查请求可能直接返回, 不触发完成回调
-    /// 此时也要清除手动检查状态, 避免将后续后台检查结果误认为手动检查结果
+    /// Sparkle 启动失败时可能不会回调, 这里也要清除手动检查状态
+    /// 否则下次后台检查的结果会显示为手动检查结果
     private static let manualCheckTimeout = Duration.seconds(30)
 
     init(bundle: Bundle = .main) {
         super.init()
 
-        // 开发环境可能没有 Sparkle feed 或公钥
-        // 此时保留设置 UI, 但禁用更新能力
+        // 开发环境可能没有配置更新源或公钥, 此时保留设置界面并禁用更新
 
         guard Self.hasUsableSparkleConfiguration(in: bundle) else {
             return
@@ -127,12 +126,12 @@ final class AppUpdater: NSObject, ObservableObject {
         }
     }
 
-    /// 手动与自动检查共用 Sparkle 回调, 触发来源由当前手动检查状态判断
+    /// 手动和自动检查共用 Sparkle 回调, 需要根据当前状态区分来源
     private var checkTrigger: LogTrigger {
         isManualCheckInProgress ? .manual : .auto
     }
 
-    /// 手动检查态决定是否在设置窗显示检查结果, 检查结束后统一复位
+    /// 手动检查结束后清除标记, 后台检查就不会在设置窗口显示结果
     private func finishManualCheck() {
         manualCheckTimeoutTask?.cancel()
         manualCheckTimeoutTask = nil
@@ -168,13 +167,15 @@ final class AppUpdater: NSObject, ObservableObject {
     }
 }
 
+// MARK: - Sparkle 安装与检查回调
+
 extension AppUpdater: SPUUpdaterDelegate {
     func updater(
         _: SPUUpdater,
         willInstallUpdateOnQuit item: SUAppcastItem,
         immediateInstallationBlock immediateInstallHandler: @escaping () -> Void
     ) -> Bool {
-        // 保留当前安装会话, 避免重新检查时恢复已下载更新的信息
+        // 保存已下载更新的安装回调, 用户选择立即安装时无需重新检查
         pendingInstallation = (
             Bundle.displayVersionLabel(version: item.displayVersionString, build: item.versionString),
             immediateInstallHandler

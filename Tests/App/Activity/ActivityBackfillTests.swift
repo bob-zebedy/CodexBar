@@ -79,6 +79,8 @@ struct ActivityBackfillTests {
         try server.finish()
     }
 
+    // MARK: - 回填期间的实时采集与错误处理
+
     @Test(arguments: BackfillOutcome.allCases)
     func slowItemResponseDoesNotBlockLiveCollectionOrDrain(outcome: BackfillOutcome) async throws {
         let directory = try TestDirectory()
@@ -336,6 +338,8 @@ struct ActivityBackfillTests {
     }
 }
 
+// MARK: - 子任务发现与分页进度
+
 extension ActivityBackfillTests {
     @Test func newSubagentDoesNotRestartCurrentHistoryScan() async throws {
         let directory = try TestDirectory()
@@ -463,6 +467,8 @@ extension ActivityBackfillTests {
     }
 }
 
+// MARK: - 历史去重与重启恢复
+
 extension ActivityBackfillTests {
     @Test(arguments: [false, true])
     func historyAndLiveActivityShareIdentityWithoutReplayingState(historyFirst: Bool) async throws {
@@ -582,6 +588,8 @@ extension ActivityBackfillTests {
         }
     }
 }
+
+// MARK: - 回填条件与无效分页
 
 extension ActivityBackfillTests {
     @Test func taskStartedWhileReaderIsConnectedDoesNotQueryHistory() async throws {

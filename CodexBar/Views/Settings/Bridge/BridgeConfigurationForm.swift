@@ -96,6 +96,8 @@ struct BridgeConfigurationForm: View {
         .onAppear { nameFocused = true }
     }
 
+    // MARK: - 权限选项与可写目录
+
     private func permission(
         _ title: LocalizedStringResource, hint: LocalizedStringResource, selection: Binding<some Hashable>,
         @ViewBuilder options: () -> some View
@@ -123,6 +125,7 @@ struct BridgeConfigurationForm: View {
     }
 
     private var interactiveInputSelection: Binding<Bool> {
+        // 关闭交互输入时省略该字段, 让 Bridge 按普通线程处理
         Binding(get: { permissions.allowsInteractiveInput == true }, set: { permissions.allowsInteractiveInput = $0 ? true : nil })
     }
 
@@ -195,6 +198,8 @@ struct BridgeConfigurationForm: View {
         save(trimmedName, permissions)
     }
 }
+
+// MARK: - 权限选项名称
 
 extension BridgePermissions.Sandbox {
     var title: LocalizedStringResource {

@@ -180,6 +180,8 @@ struct ResetCreditsPanelView: View {
     }
 }
 
+// MARK: - 日期分组与行高过渡
+
 /// 保留正在收起的日期行, 如果动画中途又收到更新, 各行就从当前高度继续展开或收起
 @Observable
 final class ResetCreditsPanelContent {

@@ -189,6 +189,8 @@ struct UsageHeatmapTests {
         }
     }
 
+    // MARK: - 指针定位与日期选择
+
     @Test(arguments: [UsageHeatmapMode.daily, .weekly])
     func pointerReconciliationKeepsSelectionAndFollowsAnotherCell(mode: UsageHeatmapMode) throws {
         let today = try #require(CodexDateFormat.dayDate(from: "2026-10-24"))
@@ -251,6 +253,8 @@ struct UsageHeatmapTests {
         #expect(period.startDate == updated.dateID)
         #expect(period.endDate == (mode == .daily ? "2026-10-21" : "2026-10-24"))
     }
+
+    // MARK: - 周汇总与缺失数据
 
     @Test(arguments: ["2026-10-18", "2026-10-20", "2026-10-24"])
     func currentWeekAlwaysHasSevenSelectableRowsWhileDailyFutureStaysEmpty(todayKey: String) throws {
@@ -409,6 +413,8 @@ struct UsageHeatmapTests {
         #expect(daily.tokenUsage == current.tokenUsage)
     }
 
+    // MARK: - 跨周选择与边界
+
     @Test(arguments: [("2026-01-01", "2025-12-28", "2026-01-03"), ("2026-03-31", "2026-03-29", "2026-04-04")])
     func fullWeekRangeCrossesMonthAndYearBoundaries(todayKey: String, start: String, end: String) throws {
         let today = try #require(CodexDateFormat.dayDate(from: todayKey))
@@ -522,6 +528,8 @@ struct UsageHeatmapTests {
             totalTokens: input + output
         )
     }
+
+    // MARK: - 日期网格与每日数据
 
     @Test func weekGridStartsSundayAndLeavesFutureDaysBlankAcrossDST() throws {
         var calendar = Calendar(identifier: .gregorian)

@@ -220,7 +220,7 @@ private func cleanupRepositoryURL() -> URL {
                 }
         }
 
-        /// Check candidates in order and verify the App using CFBundleIdentifier in Info.plist
+        /// Check candidates in order and match CFBundleIdentifier in Info.plist against the selected configuration
         private func resolveAppURL(configuration: CleanupBuildConfiguration) throws -> URL? {
             let bundleIdentifier = configuration.bundleIdentifier
             var candidates: [URL] = []
@@ -240,15 +240,15 @@ private func cleanupRepositoryURL() -> URL {
                 return candidate
             }
 
-            // A failed build lookup does not tell us whether an installed app is damaged
+            // A build lookup can fail even when the installed app is intact
             guard let builtAppURL = try? resolveBuiltAppURL(configuration: configuration) else {
                 return nil
             }
             return try appBundleIdentifier(at: builtAppURL) == bundleIdentifier ? builtAppURL : nil
         }
 
-        /// Return nil if Info.plist is missing or CFBundleIdentifier is not a string
-        /// Throw on read or parse errors so corrupt installations are not silently skipped
+        /// A missing Info.plist or a non-string CFBundleIdentifier means this candidate does not match
+        /// Report read and parse errors so a damaged installation cannot go unnoticed
         private func appBundleIdentifier(at appURL: URL) throws -> String? {
             let infoURL = appURL.appending(path: "Contents/Info.plist")
             guard fileManager.fileExists(atPath: infoURL.path) else {
@@ -322,7 +322,7 @@ private func cleanupRepositoryURL() -> URL {
                 throw CleanupError.codeSigningValidationFailed("Manager app and main App have different Team IDs")
             }
 
-            // The cleanup process needs the main App's signing identity to pass Power Helper XPC validation
+            // Power Helper validates the XPC client, so the cleanup process needs the main app's signing identity
             let cleanupAppURL = temporaryRoot
                 .appending(path: "\(target.bundleIdentifier).app", directoryHint: .isDirectory)
             let contentsURL = cleanupAppURL.appending(path: "Contents", directoryHint: .isDirectory)

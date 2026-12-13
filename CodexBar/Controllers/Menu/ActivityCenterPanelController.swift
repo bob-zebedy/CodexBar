@@ -1,7 +1,7 @@
 import AppKit
 import Combine
 
-/// 点击活动卡片后展开的并发任务中心, 复用菜单侧边抽屉定位和动画
+/// 任务中心沿用菜单侧边面板的定位和抽屉动画
 @MainActor
 final class ActivityCenterPanelController {
     private let activityMonitor: ActivityMonitor
@@ -76,6 +76,8 @@ final class ActivityCenterPanelController {
         presenter.hide(immediate: immediate)
     }
 
+    // MARK: - 延迟展开与取消
+
     private func schedulePresentation(
         anchor: ActivityCenterPanelAnchor,
         relativeTo menuSurfaceWindow: NSWindow?,
@@ -115,7 +117,7 @@ final class ActivityCenterPanelController {
         contentView: NSView?
     ) {
         cancelScheduledPanelUpdate()
-        // 尺寸订阅会跳过初始值, 先订阅再读快照才不会漏掉打开面板时的变化
+        // 尺寸订阅会跳过初始值, 先订阅再读快照才不会漏掉展开期间的变化
         panelSubscriptions = [observePanelSize()]
         let snapshot = activityMonitor.snapshot
         guard snapshot.hasActivityCenterContent,
@@ -154,6 +156,8 @@ final class ActivityCenterPanelController {
             }
             .store(in: &panelSubscriptions)
     }
+
+    // MARK: - 尺寸变化与锚点定位
 
     private func observePanelSize() -> AnyCancellable {
         activityMonitor.$snapshot

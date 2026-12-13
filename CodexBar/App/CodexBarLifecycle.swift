@@ -51,7 +51,7 @@ final class CodexBarLifecycle: NSObject, NSApplicationDelegate {
     private var terminationPreparationTask: Task<Void, Never>?
     private var hasPreparedForTermination = false
 
-    // MARK: - App 生命周期
+    // MARK: - 启动服务
 
     func applicationDidFinishLaunching(_: Notification) {
         AppProcessDiagnostics.install()
@@ -121,8 +121,10 @@ final class CodexBarLifecycle: NSObject, NSApplicationDelegate {
         }
     }
 
+    // MARK: - 菜单与设置窗口
+
     private func installStatusItem() -> StatusItemController {
-        // 先让 TUI 通知设置订阅 app-server 连接, 不等首次打开设置窗口
+        // 在创建闭包时就让 TUI 通知设置订阅连接, 无需等用户打开设置窗口
         let settingsWindowFactory: StatusItemController.SettingsWindowFactory = { [weak self, tuiNotificationSettings] screenProvider in
             self?.makeSettingsWindowController(tuiNotificationSettings: tuiNotificationSettings, screenProvider: screenProvider)
         }
@@ -178,6 +180,8 @@ final class CodexBarLifecycle: NSObject, NSApplicationDelegate {
         )
     }
 
+    // MARK: - 历史维护与外观订阅
+
     private func observeHistoryMaintenance() {
         viewModel.$autoRefreshCountdownStartedAt
             .compactMap(\.self)
@@ -190,7 +194,7 @@ final class CodexBarLifecycle: NSObject, NSApplicationDelegate {
 
         syncSettings.$syncAvailability
             .removeDuplicates()
-            // 同步调度会回读设置, 等可用性提交后再处理恢复
+            // 调度器会回读同步设置, 等可用性更新后再判断是否恢复同步
             .receive(on: DispatchQueue.main)
             .sink { [weak self] availability in
                 guard let self, availability == syncSettings.syncAvailability else { return }
@@ -206,12 +210,12 @@ final class CodexBarLifecycle: NSObject, NSApplicationDelegate {
         }
         appearanceObserver = appearanceSettings.$theme
             .dropFirst()
-            // @Published 在属性赋值前通知, 截图必须等本轮赋值完成后再刷新 SwiftUI
+            // @Published 先发通知再写入主题, 等新值生效后再截图并刷新 SwiftUI
             .receive(on: RunLoop.main)
             .sink { [weak self] theme in
                 guard let self,
                       theme == appearanceSettings.theme else { return }
-                // 连续选择只应用最终主题及其来源, 即使外观未变也要清除本次保存的过渡起点
+                // 连续切换时只应用最后一次选择, 即使主题没变也要清除保存的动画起点
                 let origin = appearanceSettings.takeTransitionOrigin()
                 guard NSApplication.shared.appearance?.name != theme.appearance?.name else { return }
                 windowAppearanceTransition?.performChange(from: origin) {
@@ -220,6 +224,8 @@ final class CodexBarLifecycle: NSObject, NSApplicationDelegate {
                 }
             }
     }
+
+    // MARK: - 退出与取消退出
 
     func applicationWillTerminate(_: Notification) {
         AppLog.app.notice("App 即将退出: reason=userQuit")
@@ -258,6 +264,7 @@ final class CodexBarLifecycle: NSObject, NSApplicationDelegate {
             if !activitySaved {
                 AppLog.app.error("退出 App 前数据保存失败")
             }
+            // 即使活动数据未能写盘, 仍要清理唤醒计划和防睡眠租约
             let success = await keepAliveController.prepareForTermination()
             guard !Task.isCancelled else {
                 return

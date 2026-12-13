@@ -110,6 +110,8 @@ struct ActivityLifecycleNotificationTests {
         ["thread/reverted", "thread/archived"]
     ]
 
+    // MARK: - 读取期间的线程状态变化
+
     @MainActor
     @Test(.tags(.integration), arguments: notificationSequences, [false, true])
     func notificationDuringReadCannotRestoreOldTask(notifications: [String], duringPagination: Bool) async throws {
@@ -235,6 +237,8 @@ struct ActivityLifecycleNotificationTests {
         #expect(await reader.stop())
         try server.finish()
     }
+
+    // MARK: - 历史回填与待写入的用量
 
     @MainActor
     @Test(.tags(.integration), arguments: methods)

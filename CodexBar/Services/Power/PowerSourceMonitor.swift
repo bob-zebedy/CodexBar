@@ -5,9 +5,9 @@ import os
 
 /// 低电量保护需要区分读取失败和确认没有电池, 这两种结果对上次判定的影响不同
 nonisolated enum BatteryReading: Equatable {
-    /// 确认这台机器没有内置电池 (台式机)
+    /// 已确认没有内置电池
     case unavailable
-    /// 读取失败, 有没有电池以及电量都未知
+    /// 读取失败时无法判断是否有电池, 电量也未知
     case unreadable
     case present(BatteryStatus)
 
@@ -18,7 +18,7 @@ nonisolated enum BatteryReading: Equatable {
         return status
     }
 
-    /// 只有确认没有电池才隐藏设置项; 读不出来时按"可能有"处理, 避免设置项闪烁
+    /// 暂时读不到电量时仍显示设置项, 只有确认没有内置电池才隐藏
     var hasBattery: Bool {
         self != .unavailable
     }
@@ -39,8 +39,7 @@ nonisolated struct BatteryStatus: Equatable {
     let isOnBattery: Bool
 }
 
-/// 读取系统电源状态并在变化时通知调用方, 阈值和防睡眠由调用方处理
-/// 封装 IOKit 的 C 接口及内存管理
+/// 监测电源变化, 由调用方根据阈值决定是否解除防睡眠
 @MainActor
 final class PowerSourceMonitor {
     private(set) var reading = BatteryReading.unreadable
@@ -54,8 +53,8 @@ final class PowerSourceMonitor {
     /// 曾检测到内置电池后, 空列表按读取失败处理, 避免暂时枚举不到电池时解除保护
     private var hasSeenBattery = false
 
-    /// 回调持有 unretained 指针, 持有者必须在 stop 时显式停止监听
-    /// 在此释放资源, 因为 Swift 6 的 nonisolated deinit 无法访问这些非 Sendable 属性
+    /// IOKit 回调持有未保留的指针, 对象释放前必须调用 stop 移除监听
+    /// Swift 6 的 nonisolated deinit 无法访问这些非 Sendable 属性
     func stop() {
         isMonitoring = false
         pollTask?.cancel()
@@ -78,16 +77,15 @@ final class PowerSourceMonitor {
         }
         isMonitoring = true
         self.onChange = onChange
-        // refresh 会跳过与初始 unreadable 相同的结果, 因此首次读取单独处理
-        // 首读失败也要记录, 才能与恢复日志配对, 确认低电量判定暂停的时段
+        // 初始状态也是 unreadable, 首次读取单独处理才能记录第一次失败
         let initialReading = currentReading()
         if initialReading == .unreadable {
             AppLog.keepAlive.error("电源监听读取失败: stage=start")
         }
         reading = initialReading
 
-        // 先安装唤醒观察者, source 注册失败后仍可与轮询一起补读
-        // 睡眠期间电量可能变化很大, 而系统不一定为此补发电源通知
+        // 先监听唤醒, 即使电源通知注册失败也能在唤醒时立即补读
+        // 系统未必补发睡眠期间的电量变化通知
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification,
             object: nil,
@@ -103,14 +101,13 @@ final class PowerSourceMonitor {
             guard let context else {
                 return
             }
-            // 回调跑在注册它的 runloop 上, 这里就是主线程
+            // 回调在注册时的 RunLoop 上执行, 这里是主线程
             MainActor.assumeIsolated {
                 Unmanaged<PowerSourceMonitor>.fromOpaque(context)
                     .takeUnretainedValue()
                     .refresh()
             }
         }, context)?.takeRetainedValue() else {
-            // action= 记录注册失败后仍可用的监测方式
             let details = LogFields.joined(
                 "stage=createRunLoopSource",
                 "action=poll"
@@ -141,8 +138,7 @@ final class PowerSourceMonitor {
         onChange?()
     }
 
-    /// 注册失败后改用轮询
-    /// 防睡眠生效期间没有唤醒通知, 需通过轮询继续读取电源状态
+    /// 注册失败后改用轮询, 防睡眠生效期间无法靠唤醒事件补读电量
     private func startPolling() {
         pollTask?.cancel()
         pollTask = Task { @MainActor [weak self] in
@@ -181,7 +177,7 @@ final class PowerSourceMonitor {
             }
 
             let percent = Int((Double(current) / Double(maximum) * 100).rounded())
-            // Battery Power 表示电池供电, Is Charging 在接电但停充时也为 false, 不能用于判断供电方式
+            // 接通电源后也可能暂停充电, 根据 Battery Power 判断供电方式, 不能只看 Is Charging
             let isOnBattery = description[kIOPSPowerSourceStateKey] as? String
                 == kIOPSBatteryPowerValue
             return .present(
@@ -192,7 +188,7 @@ final class PowerSourceMonitor {
             )
         }
 
-        // 已知有内置电池时, IOKit 返回空列表可能只是正在重新枚举, 按读取失败返回, 由调用方沿用上次的保护状态
+        // 已检测到内置电池后, 空列表可能只是 IOKit 正在重新枚举, 此时沿用上次的保护判定
         return hasSeenBattery ? .unreadable : .unavailable
     }
 

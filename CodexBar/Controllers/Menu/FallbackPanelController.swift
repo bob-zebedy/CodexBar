@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// 全局快捷键无法通过 status item 锚点可靠定位时使用的无箭头菜单面板
+/// 全局快捷键打开菜单时, 如果找不到可靠的状态栏锚点, 就用无箭头面板
 @MainActor
 final class FallbackPanelController {
     private let makeContentController: () -> NSHostingController<AnyView>

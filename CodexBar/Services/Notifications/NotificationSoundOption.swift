@@ -28,7 +28,7 @@ struct NotificationSoundOption: Identifiable, Hashable {
         Category(title: "Material", sounds: materialSounds)
     ]
 
-    /// 已保存的声音如果被移除或不再受支持, 返回 nil 让调用方选择备用声音
+    /// 已保存的声音被移除或不再受支持时返回 nil, 由调用方选择备用声音
     static func option(forID id: String) -> NotificationSoundOption? {
         if id == silent.id {
             return silent
@@ -65,7 +65,7 @@ struct NotificationSoundOption: Identifiable, Hashable {
         }
     }
 
-    /// 记录回退原因以便排查声音变化, 仅记录选项 id 和来源, 不记录完整文件路径
+    /// 记录回退原因时只写选项 ID 和来源, 省略完整文件路径
     private static func degraded(id: String, source: String) -> UNNotificationSound {
         let details = LogFields.joined(
             "id=\(id)",
@@ -167,8 +167,7 @@ struct NotificationSoundOption: Identifiable, Hashable {
     /// 系统声音列表只在首次访问时加载并缓存
     private static let systemSounds: [NotificationSoundOption] = loadSystemSounds()
 
-    /// 打包声音优先占用 id, 跳过同 id 的系统声音
-    /// 避免 System 组选项在下次读取时被解析为同名打包资源
+    /// 同名时优先使用打包声音, 确保保存的 ID 能还原为用户选择的那一项
     private static let reservedIDs: Set<String> = Set((modernSounds + materialSounds).map(\.id))
 
     private static func bundled(

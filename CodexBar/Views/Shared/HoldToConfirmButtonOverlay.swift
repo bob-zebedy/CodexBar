@@ -68,6 +68,7 @@ final class HoldToConfirmButtonOverlay: NSView {
     }
 
     override func hitTest(_: NSPoint) -> NSView? {
+        // 覆盖层只负责绘制进度, 鼠标事件仍交给原按钮
         nil
     }
 
@@ -83,6 +84,8 @@ final class HoldToConfirmButtonOverlay: NSView {
         }
         super.viewWillMove(toWindow: newWindow)
     }
+
+    // MARK: - 长按与确认反馈
 
     @objc private func handlePress(_ gesture: NSPressGestureRecognizer) {
         switch gesture.state {
@@ -133,6 +136,7 @@ final class HoldToConfirmButtonOverlay: NSView {
 
     private func advancePress() -> Bool {
         let time = Self.clock.now
+        // 按住期间窗口可能失焦或错过松手事件, 每帧核对实际按键和指针位置
         if press.isHolding, !isPointerHoldingButton {
             press.release(at: time)
         }
@@ -234,6 +238,8 @@ private nonisolated struct ConfirmationCheckmarkStroke: Shape {
     }
 }
 
+// MARK: - 长按与回退进度
+
 struct HoldToConfirmPress {
     private enum Phase {
         case ready
@@ -266,6 +272,7 @@ struct HoldToConfirmPress {
         case .holding, .holdCompleted:
             return false
         }
+        // 回退途中再次按下时从剩余进度继续, 反推起点以保持填充速度
         let retainedDuration = Self.holdDuration * progress
         phase = .holding(time.advanced(by: .zero - retainedDuration))
         return true

@@ -16,8 +16,7 @@ final class HistoryWorkScheduler {
     private var pendingRebuild: RebuildRequest?
     private var cooldownTask: Task<Void, Never>?
     private var lastSyncFinishedAt: Date?
-    /// 待执行请求的触发来源, 非 nil 表示已有请求排队
-    /// 多个请求合并执行时保留最早的触发来源
+    /// 已排队的请求只保留最早的触发来源
     private var pendingSyncTrigger: LogTrigger?
     private var pendingMaintenanceTrigger: LogTrigger?
 
@@ -81,7 +80,7 @@ final class HistoryWorkScheduler {
 
     private func cancelSyncKeepingLocalMaintenance() {
         if let runningWork, runningWork.synchronizes {
-            // 同步取消时, 仍需完成这轮本地维护
+            // 当前任务同时负责本地维护时, 取消同步前先把维护请求放回队列
             if let trigger = runningWork.localMaintenanceTrigger {
                 pendingMaintenanceTrigger = trigger
             }
@@ -101,6 +100,8 @@ final class HistoryWorkScheduler {
         pendingRebuild = nil
     }
 
+    // MARK: - 任务调度与执行
+
     private func drain() {
         guard runningWork == nil else {
             return
@@ -111,6 +112,7 @@ final class HistoryWorkScheduler {
             return
         }
 
+        // 同步冷却期间仍可单独执行本地维护, 同步请求留到冷却结束
         var syncCooldownRemaining: TimeInterval?
         if pendingSyncTrigger != nil, syncActivation().isActive {
             let remaining = remainingSyncCooldown()
@@ -223,8 +225,7 @@ final class HistoryWorkScheduler {
         }
     }
 
-    /// 空转轮次不记录日志, 避免周期刷新产生重复信息
-    /// 此处只记录维护结果, 同步起止由 SyncService 记录
+    /// 没有变化时省略周期日志, 同步的起止时间由 SyncService 另行记录
     private func logMaintenanceOutcome(
         synchronize: Bool,
         trigger: LogTrigger,
@@ -253,6 +254,8 @@ final class HistoryWorkScheduler {
         )
         AppLog.history.notice("统计刷新完成: \(details, privacy: .public)")
     }
+
+    // MARK: - 同步冷却与延迟执行
 
     private func remainingSyncCooldown() -> TimeInterval {
         guard let lastSyncFinishedAt else {

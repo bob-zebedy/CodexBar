@@ -26,7 +26,7 @@ nonisolated enum ActivityEventDrainResult: Sendable {
     case cancelled
 }
 
-/// actor 独占连接与解析状态, UI 仅消费任务图和本次状态变化
+/// 连接和解析状态只由这个 actor 访问, 界面只接收任务快照和本轮变化
 actor AppServerActivityReader {
     /// 只排除已确认无需采集的来源, 缺失或未知来源继续正常处理
     private static let ignoredThreadSources: Set<String> = ["thread_title"]
@@ -218,8 +218,8 @@ actor AppServerActivityReader {
         return saved
     }
 
-    /// 每个调用方都要等一轮在它发出请求后才开始的查询
-    /// 同一次恢复只补查尚未成功的线程, 下次恢复再全部核对
+    /// 每个调用方都要等到请求发出后开始的一轮读取结束
+    /// 同一次恢复只补查尚未成功的线程, 下一次恢复再全部核对
     func drainForRecovery(generation: UUID) async -> ActivityEventDrainResult {
         guard isRunning, !Task.isCancelled else { return .cancelled }
         guard session != nil else { return .sourceUnavailable }
@@ -239,6 +239,7 @@ actor AppServerActivityReader {
                 }
                 try await consumeAvailable(generation: current)
                 if !drainWaiters.isEmpty || Date().timeIntervalSince(reconciledAt) >= discoveryInterval {
+                    // 先取走本轮的等待者, 读取期间新来的请求留给下一轮
                     let waiters = drainWaiters
                     drainWaiters.removeAll()
                     let requestedRecovery = waiters.last?.recoveryID
@@ -289,7 +290,7 @@ actor AppServerActivityReader {
     }
 
     private func connect(generation current: Int) async throws {
-        // 连接前先尝试取得用量写入租约, 这样首批通知到达时就知道是否该由本进程记账
+        // 在首批用量通知到达前先申请写入租约, 避免多个进程重复记账
         try acquireTokenUsageWriter(generation: current)
         isReconciliationComplete = false
         recoveryID = UUID()
@@ -629,7 +630,7 @@ actor AppServerActivityReader {
         let newSubscription = !subscribed.contains(id)
         let read: ActivityThreadRead = try await request(ActivityRequests.thread(id), generation: current)
         if checkpoint.lifecycleID != lifecycleChanges[id]?.id, reducer.threads[id] == nil {
-            // 旧响应仍可补全已接收事件的线程身份, 不能用它恢复任务的运行状态
+            // 用旧响应补齐暂存事件的线程身份, 随后重新应用关闭或回退状态
             reducer.threads[id] = read.thread
             consumeDeferred(for: id)
             applyLifecycleChange(id)
@@ -784,6 +785,7 @@ actor AppServerActivityReader {
                 guard let thread = state.rootThreadID, let turn = state.rootTurnID else { return nil }
                 return ActivityTurnReference(threadID: thread, turnID: turn)
             }
+            // 连接后已收到开始事件的轮次无需补读, 即使服务端没有提供开始时间
             let existedBeforeConnection = !liveStartedTurns.contains(reference) && (turn.startedAt.map { $0 < connectedAt } ?? true)
             let midTurn = joined && turn.status == .running && existedBeforeConnection
             guard existedBeforeConnection, midTurn || root.map({ backfillRoots.contains($0) }) == true else { continue }
@@ -999,7 +1001,7 @@ actor AppServerActivityReader {
             }
         }
         applyLifecycleChange(id)
-        // 回退核对优先保留, 此时上一步只暂停轮次, 关闭或归档仍需清理实时状态
+        // 回退仍需核对, 上一步只暂停了轮次, 这里还要处理随后收到的关闭或归档通知
         if effectiveKind == .threadReverted, kind == .threadClosed || kind == .threadArchived {
             reducer.threads[id]?.status = ActivityThreadStatus(type: .notLoaded)
             reducer.retireTurns(threadID: id, removed: false)

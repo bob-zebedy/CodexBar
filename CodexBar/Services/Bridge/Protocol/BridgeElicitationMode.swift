@@ -8,6 +8,7 @@ nonisolated enum BridgeElicitationMode: String, CaseIterable {
     static func negotiated(_ capabilities: BridgeJSON) -> Set<Self> {
         var modes: Set<Self> = []
         let standard = capabilities["elicitation"]
+        // 空的 elicitation 对象表示支持基本表单, URL 模式需要客户端明确声明
         if standard == [:] || standard["form"].fields != nil {
             modes.insert(.form)
         }

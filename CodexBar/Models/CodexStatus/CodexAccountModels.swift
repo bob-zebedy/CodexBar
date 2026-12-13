@@ -28,7 +28,7 @@ nonisolated struct CodexAccount: Decodable, Equatable {
     }
 }
 
-/// account/read 允许 account 为空, 上层将其转换为 `未登录` 状态
+/// account/read 允许 account 为 null, 此时界面显示未登录
 nonisolated struct AccountReadResponse: Decodable {
     let account: CodexAccount?
 
@@ -40,7 +40,7 @@ nonisolated struct AccountReadResponse: Decodable {
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        // 缺字段是无效响应, 只有显式 null 才表示没有账户
+        // 缺少 account 字段表示响应无效, 只有显式 null 才表示没有账户
         account = try container.decodeNil(forKey: .account) ? nil : container.decode(CodexAccount.self, forKey: .account)
     }
 }

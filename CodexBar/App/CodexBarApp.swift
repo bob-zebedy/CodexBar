@@ -10,7 +10,7 @@ struct CodexBarApp: App {
     }
 
     var body: some Scene {
-        // 菜单栏 UI 由 CodexBarLifecycle 驱动; 系统设置命令转交给自定义设置窗口
+        // 菜单栏由 CodexBarLifecycle 管理, 设置命令交给自定义窗口
         Settings {
             EmptyView()
         }

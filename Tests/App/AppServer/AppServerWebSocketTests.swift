@@ -79,6 +79,8 @@ nonisolated struct AppServerWebSocketTests {
         try server.finish()
     }
 
+    // MARK: - 分段读取与请求时限
+
     @Test(arguments: ["header", "extended length", "payload", "continuation"])
     func partialMessageLetsAnotherConnectionAnswerApprovalBeforeItResumes(boundary: String) throws {
         let event = try JSONSerialization.data(withJSONObject: ["method": "item/started", "params": ["text": String(repeating: "x", count: 140)]])
@@ -221,6 +223,8 @@ nonisolated struct AppServerWebSocketTests {
         session.closeImmediately()
         try server.finish()
     }
+
+    // MARK: - 关闭握手与控制帧
 
     struct PeerCloseCase: Sendable {
         let input: [UInt8]

@@ -67,7 +67,7 @@ struct CodexVersionTests {
         #expect(missing.bundledPath == nil)
     }
 
-    @Test func standaloneCLIStillTakesPriorityOverManifestEntrypoint() throws {
+    @Test func discoversStandaloneCLIAndBundledManifestEntrypointTogether() throws {
         let directory = try TestDirectory()
         defer { try? directory.remove() }
         _ = try directory.write(#"{"entrypoint":"bin/codex"}"#, to: "codex-cli/codex-package.json")

@@ -221,6 +221,7 @@ final class PowerHelperRuntime: NSObject, NSXPCListenerDelegate, @unchecked Send
                 return
             }
 
+            // 重连后旧请求仍可能到达, 同一代请求可以重发, 但不能改变租约目标
             if let currentLease = clients[clientIdentifier] {
                 guard generation >= currentLease.generation else {
                     let result = currentOperationResult()
@@ -300,7 +301,7 @@ final class PowerHelperRuntime: NSObject, NSXPCListenerDelegate, @unchecked Send
             let previousUpdateIdentifier = lastCompletedUpdateIdentifier
             lastCompletedUpdateIdentifier = updateIdentifier
             do {
-                // 更新完成不代表系统必须允许睡眠, 有效租约和外部设置仍然保留
+                // 更新完成后仍要尊重有效租约和外部睡眠设置
                 try persistOwnership(ownership)
             } catch {
                 lastCompletedUpdateIdentifier = previousUpdateIdentifier
@@ -340,6 +341,7 @@ final class PowerHelperRuntime: NSObject, NSXPCListenerDelegate, @unchecked Send
             }
 
             if unixTimestamp == 0 {
+                // 新连接可能已经替换了计划, 旧连接迟到的取消请求不能撤销新计划
                 if let owner = autoResetWakeConnectionIdentifier, owner != identifier {
                     reply(kIOReturnSuccess)
                     return
@@ -376,6 +378,8 @@ final class PowerHelperRuntime: NSObject, NSXPCListenerDelegate, @unchecked Send
         }
     }
 
+    // MARK: - 连接断开与租约保留
+
     func listener(
         _: NSXPCListener,
         shouldAcceptNewConnection newConnection: NSXPCConnection
@@ -406,6 +410,7 @@ final class PowerHelperRuntime: NSObject, NSXPCListenerDelegate, @unchecked Send
                 return
             }
 
+            // 唤醒计划随连接清理, 正在防睡眠的客户端则有一段时间可以重连取回租约
             cancelAutoResetWakeSchedule(ifOwnedBy: identifier)
             for (clientIdentifier, lease) in clients {
                 guard case let .connected(connection) = lease.attachment, connection == identifier else { continue }
@@ -456,6 +461,7 @@ final class PowerHelperRuntime: NSObject, NSXPCListenerDelegate, @unchecked Send
     private func keepDisconnectedLease(_ lease: ClientLease, for clientIdentifier: UUID) {
         let token = UUID()
         let workItem = DispatchWorkItem { [weak self] in
+            // 重新连接后可能再次断开, 只清理这次断开时保留的租约
             guard let self, let currentLease = clients[clientIdentifier],
                   case let .awaitingReconnect(currentToken, _) = currentLease.attachment,
                   currentToken == token else {
@@ -508,6 +514,7 @@ final class PowerHelperRuntime: NSObject, NSXPCListenerDelegate, @unchecked Send
             return SleepOperationResult(exitCode: 0, source: wasOwned ? .codexBar : .external, sleepDisabled: true)
         }
 
+        // 先写入所有权记录, 这样修改系统设置后即使进程退出, 下次启动也能判断应由谁恢复
         if !wasOwned {
             do {
                 try persistOwnership(.owned)
@@ -559,7 +566,7 @@ final class PowerHelperRuntime: NSObject, NSXPCListenerDelegate, @unchecked Send
         do {
             try persistOwnership(.restoring)
         } catch {
-            // 写入恢复中标记失败后仍需尝试写回 0, 否则记录写入故障会使系统一直禁止睡眠
+            // 即使无法记录恢复状态也要尝试写回 0, 以免写盘失败导致系统一直无法睡眠
             logOwnershipWriteFailure(error)
         }
 
@@ -765,6 +772,8 @@ final class PowerHelperRuntime: NSObject, NSXPCListenerDelegate, @unchecked Send
         )
         powerHelperLog.error("自动重置遗留唤醒计划清理失败: \(details, privacy: .public)")
     }
+
+    // MARK: - 定期核查与退出信号
 
     func enqueueOwnershipCheck() {
         queue.async { [self] in

@@ -17,8 +17,10 @@ struct SyncSettingsTests {
         let preferences = try TestPreferences()
         defer { preferences.remove() }
         var reads: [CheckedContinuation<Date?, any Error>] = []
+        var finishedReads = 0
         let settings = SyncSettings(defaults: preferences.defaults, queryAvailability: { .available }, loadLastUpload: {
-            try await withCheckedThrowingContinuation { reads.append($0) }
+            defer { finishedReads += 1 }
+            return try await withCheckedThrowingContinuation { reads.append($0) }
         })
         try await waitUntil { reads.count == 1 }
         settings.refresh()
@@ -26,13 +28,20 @@ struct SyncSettingsTests {
         let latest = Date(timeIntervalSince1970: 200)
         reads[1].resume(returning: latest)
         try await waitUntil { settings.lastUploadAt == latest }
+        // 让旧读取最后返回, 等它结束后再检查新时间是否被覆盖
         reads[0].resume(returning: Date(timeIntervalSince1970: 100))
+        try await waitUntil { finishedReads == 2 }
+        #expect(settings.lastUploadAt == latest)
+
         settings.refresh()
         try await waitUntil { reads.count == 3 }
         reads[2].resume(throwing: POSIXError(.EWOULDBLOCK))
+        // 下一次刷新会取消未完成的读取, 先等这次锁冲突处理完再验证保留值
+        try await waitUntil { finishedReads == 3 }
+        #expect(settings.lastUploadAt == latest)
+
         settings.refresh()
         try await waitUntil { reads.count == 4 }
-        #expect(settings.lastUploadAt == latest)
         reads[3].resume(returning: nil)
         try await waitUntil { settings.lastUploadAt == nil }
     }

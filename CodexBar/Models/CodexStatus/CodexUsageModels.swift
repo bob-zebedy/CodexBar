@@ -1,12 +1,11 @@
 import Foundation
 
-/// app-server account/usage 的原始响应, summary 和按日 bucket 分开使用
+/// account/usage 可以只返回汇总, 不提供每日明细
 nonisolated struct AccountUsageResponse: Decodable {
     let summary: UsageSummary
     let dailyUsageBuckets: [DailyUsageBucket]?
 }
 
-/// token 区域展示的汇总指标
 nonisolated struct UsageSummary: Decodable, Equatable {
     let currentStreakDays: Int?
     let lifetimeTokens: Int?
@@ -15,16 +14,16 @@ nonisolated struct UsageSummary: Decodable, Equatable {
     let peakDailyTokens: Int?
 }
 
-/// 单日 token bucket, startDate 使用 yyyy-MM-dd 作为稳定键
+/// startDate 是按日汇总用的 yyyy-MM-dd 日期键
 nonisolated struct DailyUsageBucket: Decodable {
     let startDate: String
     let tokens: Int
 }
 
-/// token 热力图使用的只读快照, 负责按日期聚合重复 bucket
+/// 同一天可能有多条记录, 创建快照时先按日期求和, 供热力图反复查询
 nonisolated struct CodexUsageSnapshot: Equatable {
     let summary: UsageSummary
-    /// 构造时聚合一次; 该快照在菜单面板每次渲染中被反复查询
+    /// nil 表示接口没提供每日明细, 空字典表示提供了明细但没有记录
     private let tokensByDate: [String: Int]?
 
     var hasDailyUsageBuckets: Bool {

@@ -1,7 +1,5 @@
 import SwiftUI
 
-// MARK: - 摘要区
-
 /// Token 摘要和近期用量热力图的组合区
 struct UsageSummaryView: View {
     @Environment(\.contentAnimationsEnabled) private var allowsAnimations

@@ -43,7 +43,7 @@ final class AuxiliaryHostingWindow: NSWindow {
     }
 }
 
-/// 承载 SwiftUI 内容的单窗口控制器基类, 按需创建窗口并统一处理居中和窗口管理
+/// 按需创建并居中显示承载 SwiftUI 内容的窗口
 @MainActor
 class HostingWindowController {
     let screenProvider: () -> NSScreen?

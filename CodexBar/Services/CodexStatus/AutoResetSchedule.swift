@@ -1,6 +1,6 @@
 import Foundation
 
-/// 同一凭证的尝试预算独立于快照刷新和定时任务生命周期
+/// 刷新快照或重建定时任务都不重置凭证的尝试次数
 nonisolated struct AutoResetSchedule {
     enum Phase: Equatable {
         case initial
@@ -45,7 +45,7 @@ nonisolated struct AutoResetSchedule {
         let threshold = expirationDate.addingTimeInterval(-leadTime)
         let finalDate = expirationDate.addingTimeInterval(-Self.finalLeadTime)
         if finalExpirationDate != expirationDate {
-            // 到期时间变化只重排最终机会, 不恢复已耗尽的初始预算
+            // 到期时间变化只调整最终复查时间, 已用完的初始尝试次数不再恢复
             if let finalExpirationDate, expirationDate < finalExpirationDate {
                 self.finalExpirationDate = expirationDate
             } else {
@@ -129,7 +129,7 @@ nonisolated struct AutoResetSchedule {
         }
     }
 
-    /// 普通评估跨过最终复查点时, 该评估承接最终机会, 不额外发起并行请求
+    /// 常规检查跨过最终复查时间时, 这次检查同时算作最终复查, 避免并发请求
     mutating func coverFinalIfNeeded(_ attempt: Attempt, expirationDate: Date, transientFailure: Bool, now: Date) {
         guard attempt.phase != .final,
               now >= expirationDate.addingTimeInterval(-Self.finalLeadTime) else { return }

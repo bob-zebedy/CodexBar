@@ -1,9 +1,7 @@
 import AppKit
 
-/// 屏幕坐标相关的共享几何工具
 @MainActor
 extension NSScreen {
-    /// 鼠标当前所在屏幕
     static func containingMouse() -> NSScreen? {
         let mouseLocation = NSEvent.mouseLocation
         return NSScreen.screens.first { screen in
@@ -13,7 +11,7 @@ extension NSScreen {
 }
 
 nonisolated extension CGRect {
-    /// 各分量有限且宽高为正, 才能作为可信的屏幕坐标参与定位
+    /// 屏幕坐标和尺寸必须有限, 宽高必须为正
     var isValidScreenRect: Bool {
         minX.isFinite
             && minY.isFinite
@@ -26,7 +24,7 @@ nonisolated extension CGRect {
 
 @MainActor
 extension NSView {
-    /// SwiftUI hosting 视图的 fittingSize 可能给出非有限或非正尺寸, 校验通过才能用于窗口布局
+    /// SwiftUI 宿主可能返回非有限或非正的 fittingSize, 这种尺寸不能用于窗口布局
     var validFittingSize: NSSize? {
         layoutSubtreeIfNeeded()
         let size = fittingSize

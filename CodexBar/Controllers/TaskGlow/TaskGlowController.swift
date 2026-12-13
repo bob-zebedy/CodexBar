@@ -2,7 +2,7 @@ import AppKit
 import Combine
 import QuartzCore
 
-/// 只消费实时任务的展示更新, 不参与任务通知或防睡眠判定
+/// 光带只跟随实时任务的展示状态, 不影响通知或防睡眠判定
 @MainActor
 final class TaskGlowController {
     private let settings: TaskGlowSettings
@@ -111,6 +111,8 @@ final class TaskGlowController {
         removePanels()
     }
 
+    // MARK: - 预览与恢复播放
+
     private func handlePreviewRequest(_ request: TaskGlowPreviewRequest) {
         if request == .endColorPreview {
             if preview?.isColorPreview == true {
@@ -192,7 +194,7 @@ final class TaskGlowController {
             guard let self, !Task.isCancelled else { return }
             scheduledExpiration = nil
             expirationTask = nil
-            // 相同期限可能跨越预览和真实状态, 到期时按当前展示选择动作
+            // 预览和实际任务可能共用同一个截止时间, 到期时再判断应结束哪种展示
             if preview != nil {
                 finishPreview()
             } else {
@@ -200,6 +202,8 @@ final class TaskGlowController {
             }
         }
     }
+
+    // MARK: - 睡眠与屏幕变化
 
     private func handleWorkspaceNotification(_ notification: Notification) {
         switch notification.name {
@@ -214,7 +218,7 @@ final class TaskGlowController {
         if isSystemSleeping || isDisplaySleeping || !isSessionActive {
             cancelPreview()
         }
-        // 唤醒时按墙上时间重算, 不恢复已经过期的终态光带
+        // 唤醒后按当前时间重算, 已过期的终态光带不再显示
         refreshPresentation()
     }
 

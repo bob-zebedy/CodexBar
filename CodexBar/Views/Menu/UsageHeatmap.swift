@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// hover 详情面板需要的完整上下文, 包括屏幕坐标和峰值 token
+/// 悬停详情需要日期数据, 屏幕坐标和 Token 用量峰值
 nonisolated struct UsageHeatmapHoverContext: Equatable {
     let period: UsageHeatmapPeriod
     let mode: UsageHeatmapMode
@@ -11,7 +11,7 @@ nonisolated struct UsageHeatmapHoverContext: Equatable {
     let peakTokens: Int
 }
 
-/// 选择跟随日期, 位置从最新网格计算
+/// 选择状态跟随日期, 位置按最新网格重新计算
 nonisolated struct UsageHeatmapSelection: Equatable {
     let dateID: String
 
@@ -48,9 +48,9 @@ nonisolated struct UsageHeatmapSelection: Equatable {
     }
 }
 
-// MARK: - 热力图与 hover 吸附
+// MARK: - 热力图与悬停选取
 
-/// 近期 Token 用量热力图, hover 时把指针吸附到最近的有效日期格
+/// 指针经过网格间隙时, 选取最近的有效日期格
 struct UsageHeatmap: View {
     let days: [UsageHeatmapDay?]
     let weeks: [UsageHeatmapPeriod?]
@@ -287,6 +287,8 @@ struct UsageHeatmapGrid: View {
         }
     }
 
+    // MARK: - 切换动画与指针定位
+
     private func startTransition(from oldMode: UsageHeatmapMode?) {
         activeTransition = animatesHeatmapTransitions ? UsageHeatmapTransition(to: mode, from: oldMode, interrupting: activeTransition, at: uptime()) : nil
     }
@@ -297,6 +299,7 @@ struct UsageHeatmapGrid: View {
         let timing = UsageHeatmapTransition.tileTimings[column * Metrics.rowCount + row]
         let sampleFrame = activeTransition.frameSampler(at: uptime())
         let frame = sampleFrame(timing)
+        // 各格的切换进度不同, 只允许悬停选中已经切到目标模式且动画结束的格子
         return frame.isSettled && frame.mode == mode
     }
 
@@ -325,7 +328,7 @@ struct UsageHeatmapGrid: View {
             }
         }
         guard let window = frameProvider.window else { return }
-        // 快照可能中断 hover, 只在过渡期间按真实指针核对, 结束时再校准一次
+        // 快照过渡可能打断悬停事件, 过渡期间按实际指针位置核对, 结束时再校准一次
         while !Task.isCancelled, appearanceTrackingID == id, frameProvider.window === window,
               window.isVisible, !window.isMiniaturized {
             if let frame = frameProvider.currentScreenFrame(in: window, allowingCachedFrame: false) {
@@ -406,7 +409,7 @@ extension UsageHeatmap {
     }
 }
 
-// MARK: - 单元格
+// MARK: - 单元格过渡与绘制
 
 struct UsageHeatmapTransition {
     struct TileTiming {
@@ -444,7 +447,7 @@ struct UsageHeatmapTransition {
             } else if source != nil, progress < 0.5 {
                 scale = 1 - UsageHeatmapTransition.ease(progress / 0.46)
             } else {
-                // 切换日周时在零尺寸换色, 首次入场直接展开
+                // 日视图与周视图切换时等单元格缩到零再换色, 首次显示时直接展开
                 let start = source == nil ? 0.0 : 0.54
                 scale = 1.06 * UsageHeatmapTransition.ease((progress - start) / (0.8 - start))
             }
@@ -455,7 +458,7 @@ struct UsageHeatmapTransition {
     private static let baseDiagonalInterval: TimeInterval = 0.024
     private static let waveWidthInCells = 5.0
 
-    /// 节奏按网格位置只抽取一次, 连续切换和重新开面板时仍沿用
+    /// 各单元格的动画节奏只按网格位置生成一次, 切换视图或重开面板时保持不变
     static let tileTimings: [TileTiming] = {
         let timings = (0 ..< UsageHeatmap.Metrics.columnCount).flatMap { column in
             (0 ..< UsageHeatmap.Metrics.rowCount).map { row in

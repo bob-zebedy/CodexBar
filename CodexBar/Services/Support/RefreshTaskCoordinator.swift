@@ -54,6 +54,7 @@ final nonisolated class RefreshTaskCoordinator: Sendable {
             $0.generation += 1
             return (task, $0.generation)
         }
+        // 先让旧结果失效再取消任务, 避免在持锁时触发取消回调
         task?.cancel()
         return generation
     }

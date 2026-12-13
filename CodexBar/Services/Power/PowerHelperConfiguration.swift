@@ -51,6 +51,8 @@ enum PowerHelperConfiguration {
         rawValue: kSecCSCheckAllArchitectures | kSecCSStrictValidate
     ).union(.noNetworkAccess)
 
+    // MARK: - 安装包与签名校验
+
     nonisolated static func validatePackage(appURL: URL, serviceIdentifier: String) -> PowerHelperPackageIssue? {
         let managerURL = PowerHelperManagement.bundleURL(in: appURL)
         let powerHelperURL = managerURL.appending(path: "Contents/Helpers/CodexBarPowerHelper")
@@ -94,7 +96,7 @@ enum PowerHelperConfiguration {
             return false
         }
 
-        // App 资源封印覆盖 plist, Power Helper 另按客户端校验使用的签名团队验证全部架构
+        // App 签名覆盖包内的 plist, 还要核对 Power Helper 各架构的签名团队与标识
         let requirementText = "anchor apple generic"
             + " and certificate leaf[subject.OU] = \"\(teamIdentifier)\""
             + " and identifier \"\(expectedIdentifier)\""
@@ -109,6 +111,8 @@ enum PowerHelperConfiguration {
         return SecStaticCodeCheckValidity(code, signatureValidationFlags, requirement) == errSecSuccess
     }
 
+    // MARK: - 注册指纹与待完成的更新
+
     static func registrationNeedsRefresh(defaults: UserDefaults, fingerprint: String) -> Bool {
         defaults.string(forKey: registrationFingerprintKey) != fingerprint
     }
@@ -118,7 +122,7 @@ enum PowerHelperConfiguration {
         requiresSleepReset: Bool,
         fingerprint: String
     ) -> String {
-        // 待完成重置必须跨 Power Helper 版本保留, 后续更新只能转交给新指纹
+        // 上次更新留下的睡眠重置请求要交给新版本处理, 直到收到完成确认
         let hasPendingSleepReset = defaults.string(forKey: pendingUpdateIdentifierKey) != nil
         if requiresSleepReset || hasPendingSleepReset {
             defaults.set(fingerprint, forKey: pendingUpdateIdentifierKey)
@@ -140,6 +144,7 @@ enum PowerHelperConfiguration {
         _ updateIdentifier: String,
         defaults: UserDefaults
     ) {
+        // 旧版本的完成回调不能清除新版本仍在等待的重置请求
         guard defaults.string(forKey: pendingUpdateIdentifierKey) == updateIdentifier else {
             return
         }
@@ -216,6 +221,8 @@ enum PowerHelperConfiguration {
     }
 }
 
+// MARK: - 后台校验与结果发布
+
 nonisolated struct PowerHelperPackageSnapshot {
     let issue: PowerHelperPackageIssue?
     let fingerprint: String?
@@ -223,7 +230,7 @@ nonisolated struct PowerHelperPackageSnapshot {
 
 @MainActor
 final class PowerHelperPackageValidation: ObservableObject {
-    /// 同一轮校验提供注册与就绪判断共用的指纹, 不在主 actor 读取包文件
+    /// 在主 actor 之外读取安装包, 注册和就绪判断共用同一次校验得到的指纹
     @Published private(set) var issue: PowerHelperPackageIssue?
     private(set) var fingerprint: String?
     var onValidated: (() -> Void)?

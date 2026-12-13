@@ -129,6 +129,8 @@ struct MainPanelOptionsView: View {
         .padding(.horizontal, Metrics.rowHorizontalPadding)
     }
 
+    // MARK: - 分区拖动与排序
+
     private var displayedSections: [MainPanelSection] {
         dragState?.displayedSections ?? settings.layout.orderedSections
     }
@@ -155,6 +157,7 @@ struct MainPanelOptionsView: View {
         }
 
         dragTranslation = translation
+        // 用拖动开始时的顺序计算目标位置, 避免相邻行让位后重复计算偏移
         let indexOffset = Int((translation / Metrics.rowStride).rounded())
         let targetIndex = min(
             max(dragState.originIndex + indexOffset, 0),
@@ -188,6 +191,7 @@ struct MainPanelOptionsView: View {
             return
         }
 
+        // 拖动期间只预览顺序, 松手后一次写入, 让撤销操作能还原整次拖动
         settings.setSectionOrder(
             dragState.displayedSections,
             undoManager: undoManager
@@ -202,6 +206,7 @@ struct MainPanelOptionsView: View {
             dragTranslation = CGFloat(dragState.targetIndex - dragState.originIndex)
                 * Metrics.rowStride
         } completion: {
+            // 回弹结束前可能已经开始下一次拖动, 只清理自己的状态
             guard self.dragState?.id == dragID else {
                 return
             }

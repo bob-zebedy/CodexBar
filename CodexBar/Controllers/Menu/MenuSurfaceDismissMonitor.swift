@@ -1,6 +1,6 @@
 import AppKit
 
-/// 菜单面板关闭监听器, 汇总本地/全局鼠标, 键盘和应用激活变化
+/// 根据键盘, 鼠标和应用激活事件判断是否收起菜单
 @MainActor
 final class MenuSurfaceDismissMonitor {
     private let isPresented: () -> Bool
@@ -138,6 +138,8 @@ final class MenuSurfaceDismissMonitor {
         }
     }
 
+    // MARK: - 应用切换与键盘焦点
+
     private nonisolated func scheduleDismiss() {
         Task { @MainActor [weak self] in
             self?.dismiss()
@@ -204,6 +206,8 @@ final class MenuSurfaceDismissMonitor {
             observer = nil
         }
     }
+
+    // MARK: - 快捷键与鼠标事件
 
     private func handleKeyEvent(_ event: NSEvent) -> Bool {
         guard isPresented(), event.type == .keyDown else {
@@ -293,6 +297,8 @@ final class MenuSurfaceDismissMonitor {
         }
     }
 
+    // MARK: - 面板外观与点击范围
+
     private func restabilizeActiveMenuSurfaceChromeAfterEvent() {
         Task { @MainActor [weak self] in
             await Task.yield()
@@ -309,8 +315,8 @@ final class MenuSurfaceDismissMonitor {
             return
         }
 
-        // AppKit 会在点击后重新强调 NSVisualEffectView
-        // 这里固定为 inactive 避免背景明暗跳变
+        // AppKit 处理点击后可能重新激活背景的 NSVisualEffectView
+        // 保持 inactive 状态, 避免背景忽明忽暗
         stabilizeVisualEffectViews(in: rootView)
     }
 

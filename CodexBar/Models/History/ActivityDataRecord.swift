@@ -1,7 +1,5 @@
 import Foundation
 
-// MARK: - 归一化活动事件
-
 /// 本地只记录事件的来源类别, 不保存原始 context 内容
 nonisolated enum ActivityDataOrigin: String, Codable, Sendable {
     case main
@@ -16,7 +14,7 @@ nonisolated enum ActivityDataOrigin: String, Codable, Sendable {
     }
 }
 
-/// 只保留统计需要的 app-server 事件字段, 读取时按本地格式整理来源和可选字段
+/// 只保留统计需要的事件字段, 读取时按本地格式整理来源和可选字段
 nonisolated struct ActivityDataRecord: Codable, Equatable {
     let id: String?
     let timestamp: Date
@@ -150,7 +148,7 @@ nonisolated struct ActivityDataRecord: Codable, Equatable {
     }
 }
 
-/// 记录任务归属和轮次状态, 起止时间用 Date 表示, 耗时以秒计, method 用于排查事件来源
+/// 起止时间用 Date 表示, 耗时以秒计, 保留 method 用于排查事件来源
 nonisolated struct ActivityDataContext: Codable, Equatable {
     let method: String
     let threadID: String

@@ -58,6 +58,8 @@ final class CodexDesktopLaunchSettings: ObservableObject {
         isEnabled = defaults.bool(forKey: Self.enabledKey)
     }
 
+    // MARK: - 偏好恢复与操作排队
+
     func refresh() {
         enqueue(.read)
     }
@@ -97,6 +99,7 @@ final class CodexDesktopLaunchSettings: ObservableObject {
     private func enqueue(_ operation: Operation) {
         guard !isPreparingForTermination else { return }
         switch operation {
+        // 刷新请求可以合并, 不能覆盖尚未执行的设置变更
         case .read:
             guard pendingOperation == nil else { return }
         case .change:
@@ -139,6 +142,8 @@ final class CodexDesktopLaunchSettings: ObservableObject {
         CodexPaths.desktopApplication() != nil
     }
 
+    // MARK: - 环境变量核对与写入
+
     private func refreshEnvironment() async {
         let needsAddress = isEnabled || failure == .environment(.change(true))
         let daemonAddress = needsAddress ? await CodexDesktopDaemonEndpoint.resolve(in: codexHome)?.address : nil
@@ -154,7 +159,7 @@ final class CodexDesktopLaunchSettings: ObservableObject {
             return
         }
         hasMismatch = !matchesPreference(environment, enabled: isEnabled, daemonAddress: daemonAddress)
-        // 环境变量匹配只能确认读写结果, 连接失败需要重新握手确认
+        // 环境变量一致只能说明读写成功, 连接故障要等重新握手成功后才能清除
         guard case let .environment(failedOperation) = failure else { return }
         switch failedOperation {
         case .read: failure = nil
@@ -192,7 +197,7 @@ final class CodexDesktopLaunchSettings: ObservableObject {
         } catch {
             AppLog.settings.error("无法应用 Codex Desktop 的启动设置: \(String(describing: error), privacy: .public)")
             failure = .environment(.change(enabled))
-            // 回读属于已接受的写入, 即使正在退出也要执行
+            // 即使 App 正在退出, 也要回读已受理的写入结果
             pendingOperation = .read
         }
     }
@@ -208,7 +213,7 @@ final class CodexDesktopLaunchSettings: ObservableObject {
                 _ = try await launchctl("unsetenv", addressKey, nil)
             }
         }
-        // 先保存用户的选择, 即使回读失败, 下次启动也会按这个选择设置环境变量
+        // 先保存用户的选择, 回读失败时下次启动仍可重新应用
         if enabled != isEnabled {
             defaults.set(enabled, forKey: Self.enabledKey)
             isEnabled = enabled
@@ -245,7 +250,7 @@ final class CodexDesktopLaunchSettings: ObservableObject {
             do {
                 _ = try await launchctl("setenv", forceCLIKey, daemonForceCLIValue)
             } catch {
-                // 只撤回本次写入的地址, 保留期间由其他程序设置的地址
+                // 只撤回自己刚写入的地址, 以免覆盖其他程序随后写入的值
                 if environment.address != socketAddress, try await launchctl("getenv", addressKey, nil) == socketAddress {
                     _ = try await launchctl(environment.address == nil ? "unsetenv" : "setenv", addressKey, environment.address)
                 }
@@ -273,6 +278,8 @@ final class CodexDesktopLaunchSettings: ObservableObject {
         case verificationFailed
     }
 }
+
+// MARK: - 后台服务地址与连接校验
 
 private nonisolated struct CodexDesktopDaemonEndpoint {
     private static let rpcPath: StaticString = "/rpc"

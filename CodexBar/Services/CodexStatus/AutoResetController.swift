@@ -12,7 +12,7 @@ protocol AutoResetWakeActivity: AnyObject {
 
 extension SystemSleepService: AutoResetWakeActivity {}
 
-/// 定时器只负责触发, 控制器管理凭证的尝试预算和执行结果
+/// 定时器只负责触发检查, 每张凭证的尝试次数和兑换结果由控制器跟踪
 @MainActor
 final class AutoResetController {
     struct Dependencies {
@@ -113,6 +113,8 @@ final class AutoResetController {
         activationTask?.cancel()
     }
 
+    // MARK: - 启停与系统事件
+
     func start() {
         guard !isStarted else { return }
         isStarted = true
@@ -188,7 +190,7 @@ final class AutoResetController {
         }
         activationTask?.cancel()
         activationTask = Task { @MainActor [weak self] in
-            // @Published 在 willSet 发值, 等设置提交后再读取
+            // @Published 在 willSet 发出通知, 等设置写入后再读新值
             await Task.yield()
             guard let self, !Task.isCancelled else { return }
             activationTask = nil
@@ -239,6 +241,8 @@ final class AutoResetController {
             accountIdentity = nil
         }
     }
+
+    // MARK: - 执行前复查与兑换
 
     private func requestEvaluation(trigger: LogTrigger) {
         guard canEvaluate else { return }
@@ -300,7 +304,7 @@ final class AutoResetController {
             if let evaluation, evaluation.target.key != currentTarget.key {
                 return
             }
-            // 新有效期可能落在本次执行窗口之外, 按最新凭证重新判断
+            // 有效期变更后可能还没到执行时间, 按最新凭证重新判断
             if evaluation?.target.candidate.expirationDate != currentTarget.candidate.expirationDate {
                 evaluation = beginDueEvaluation(now: dependencies.now())
             }
@@ -321,6 +325,8 @@ final class AutoResetController {
             handleFailure(error, evaluation: evaluation)
         }
     }
+
+    // MARK: - 尝试次数与处理结果
 
     private func beginDueEvaluation(now: Date) -> Evaluation? {
         guard let target, var record = records[target.key], record.state == .eligible,
@@ -344,7 +350,7 @@ final class AutoResetController {
         let attempted = evaluation.target
         switch result.outcome {
         case .reset, .alreadyRedeemed:
-            // 兑换确认迟到时也要记下已兑换的凭证, 以免重复兑换
+            // 即使本轮检查已经失效, 也要记下已确认的兑换, 防止重复使用同一张凭证
             var record = records[attempted.key] ?? Record(expirationDate: attempted.candidate.expirationDate)
             let wasConsumed = record.state == .consumed
             record.state = .consumed
@@ -356,7 +362,7 @@ final class AutoResetController {
             if target?.key == attempted.key {
                 target = nil
             }
-            // 只用当前任务读回的凭证数据重新安排唤醒计划
+            // 只有当前这轮读回的凭证才能改变唤醒计划
             if isCurrent, let read = result.refreshedRead {
                 reconcile(read)
             }
@@ -406,7 +412,7 @@ final class AutoResetController {
         dependencies.failed(.permanent, key)
     }
 
-    // MARK: - 新鲜凭证与计划
+    // MARK: - 凭证核对与唤醒计划
 
     private func reconcile(_ read: AutoResetRead) {
         let now = dependencies.now()
@@ -484,7 +490,7 @@ final class AutoResetController {
     private func invalidateEvaluation() {
         generation += 1
         evaluationTask?.cancel()
-        // 保留引用直到旧轮收尾, 新触发只排队, 不并行消费同一凭证
+        // 保留任务引用直到本轮结束, 后续触发先排队, 避免同时兑换同一张凭证
     }
 
     private func cancelWork() {
