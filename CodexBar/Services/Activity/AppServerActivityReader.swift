@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 nonisolated struct ActivityUpdate {
     enum Phase {
@@ -125,7 +126,7 @@ actor AppServerActivityReader {
     private var preparingThread: String?
     private var invalidThreads = Set<String>()
     private var storageRetryAfter = Date.distantPast
-    private var isHistoryRecordingPaused = false
+    private var historyRecordingPause: LogDuration?
     private var tokenUsageRetryAfter = Date.distantPast
     private let maximumPendingEvents: Int
     private let maximumPendingBytes: Int
@@ -295,7 +296,7 @@ actor AppServerActivityReader {
         isReconciliationComplete = false
         recoveryID = UUID()
         reducer.reconnect()
-        reducer.setTokenUsageRecordingEnabled(isTokenUsageWriter && !isHistoryRecordingPaused)
+        reducer.setTokenUsageRecordingEnabled(isTokenUsageWriter && historyRecordingPause == nil)
         try checkGeneration(current)
         let connection = try AppServerSession(socketURL: socketURL, logStorage: logStorage, recordsConnectionAttempts: false)
         try connection.initialize(clientName: "codex_bar_activity", minimumVersion: CodexVersionReader.minimumAppServerVersion)
@@ -316,7 +317,7 @@ actor AppServerActivityReader {
                 try checkGeneration(current)
                 isTokenUsageWriter = true
                 writerRetryAfter = .distantPast
-                reducer.setTokenUsageRecordingEnabled(!isHistoryRecordingPaused)
+                reducer.setTokenUsageRecordingEnabled(historyRecordingPause == nil)
             } else {
                 writerRetryAfter = Date().addingTimeInterval(1)
             }
@@ -1252,14 +1253,14 @@ actor AppServerActivityReader {
     private func enqueueHistory(events: [ActivityDataRecord], samples: [TokenUsageSample]) {
         do {
             for event in events {
-                guard !isHistoryRecordingPaused else { return }
+                guard historyRecordingPause == nil else { return }
                 let bytes = try HistoryEventRecord(activityData: event).jsonLineData().count
                 pendingEvents.append((event, bytes))
                 pendingStorageBytes += bytes
                 enforceStorageLimit()
             }
             for sample in samples where isTokenUsageWriter {
-                guard !isHistoryRecordingPaused else { return }
+                guard historyRecordingPause == nil else { return }
                 let bytes = try StorageJSON.stableEncoder.encode(sample).count
                 pendingSamples.append((sample, bytes))
                 pendingStorageBytes += bytes
@@ -1267,19 +1268,25 @@ actor AppServerActivityReader {
             }
         } catch {
             recordStorageFailure(error)
-            pauseHistoryRecording()
+            pauseHistoryRecording(reason: "encoding")
         }
     }
 
     private func enforceStorageLimit() {
-        if pendingEvents.count + pendingSamples.count >= maximumPendingEvents || pendingStorageBytes >= maximumPendingBytes {
-            pauseHistoryRecording()
+        if pendingEvents.count + pendingSamples.count >= maximumPendingEvents {
+            pauseHistoryRecording(reason: "countLimit")
+        } else if pendingStorageBytes >= maximumPendingBytes {
+            pauseHistoryRecording(reason: "byteLimit")
         }
     }
 
-    private func pauseHistoryRecording() {
-        isHistoryRecordingPaused = true
+    private func pauseHistoryRecording(reason: String) {
+        guard historyRecordingPause == nil else { return }
+        historyRecordingPause = LogDuration()
         reducer.setTokenUsageRecordingEnabled(false)
+        let pending = pendingEvents.count + pendingSamples.count
+        let bytes = pendingStorageBytes
+        AppLog.history.error("历史记录已暂停: reason=\(reason, privacy: .public); pending=\(pending); bytes=\(bytes)")
     }
 
     private func invalidateThread(_ id: String, method: String) {
@@ -1300,9 +1307,10 @@ actor AppServerActivityReader {
         do {
             try await persistPending()
             storageRetryAfter = .distantPast
-            if isHistoryRecordingPaused, pendingEvents.isEmpty, pendingSamples.isEmpty, isRunning, !Task.isCancelled {
-                isHistoryRecordingPaused = false
+            if let pause = historyRecordingPause, pendingEvents.isEmpty, pendingSamples.isEmpty, isRunning, !Task.isCancelled {
+                historyRecordingPause = nil
                 reducer.setTokenUsageRecordingEnabled(isTokenUsageWriter)
+                AppLog.history.notice("历史记录已恢复: elapsed=\(pause.elapsed, privacy: .public)")
             }
         } catch {
             recordStorageFailure(error)

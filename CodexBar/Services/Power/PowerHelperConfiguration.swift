@@ -1,6 +1,7 @@
 import Combine
 import CryptoKit
 import Foundation
+import os
 import Security
 import ServiceManagement
 
@@ -258,6 +259,11 @@ final class PowerHelperPackageValidation: ObservableObject {
             fingerprint = result.issue == nil ? result.fingerprint : nil
             if issue != result.issue {
                 issue = result.issue
+                if let issue {
+                    AppLog.keepAlive.error("Power Helper 安装包校验失败: reason=\(String(describing: issue), privacy: .public)")
+                } else {
+                    AppLog.keepAlive.notice("Power Helper 安装包校验已恢复")
+                }
             }
             onValidated?()
         }

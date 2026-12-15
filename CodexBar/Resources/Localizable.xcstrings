@@ -4849,6 +4849,54 @@
         }
       }
     },
+    "keep-alive.release-delay.immediate" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Immediately"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "立即"
+          }
+        }
+      }
+    },
+    "keep-alive.release-delay.title" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Release Delay"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "延迟解除防睡眠"
+          }
+        }
+      }
+    },
+    "keep-alive.release-delay.title.help" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose how long to keep your Mac awake after tasks end"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设置任务结束后多久解除防睡眠"
+          }
+        }
+      }
+    },
     "keep-alive.status.disabled-by-other-source" : {
       "localizations" : {
         "en" : {

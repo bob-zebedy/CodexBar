@@ -51,7 +51,7 @@ CodexBar is a macOS menu bar app for viewing your Codex account, rate limits, to
 
 ### Keep awake
 
-- Keep your Mac awake while tasks run, then allow normal sleep when they finish
+- Keep your Mac awake while tasks run, then allow normal sleep immediately or after a delay
 - Choose whether to keep your Mac awake while tasks await a response and whether to keep the display on
 - Set a keep-awake time limit and enable low-battery and stalled task protection
 

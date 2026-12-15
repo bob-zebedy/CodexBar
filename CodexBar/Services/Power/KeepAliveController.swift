@@ -11,6 +11,7 @@ final class KeepAliveController: ObservableObject {
     @Published private(set) var powerHelperRegistrationStatus = PowerHelperRegistrationStatus.notRegistered
     @Published private(set) var sleepPreventionSource = CodexBarSleepPreventionSource.none
     @Published private(set) var lowBatteryThreshold: LowBatteryThreshold
+    @Published private(set) var releaseDelay: ReleaseDelay
     /// 是否将审批等待和明确阻塞的提问计入防睡眠
     @Published private(set) var keepsAwakeWhileWaiting: Bool
     /// 防睡眠生效期间保持屏幕常亮, 同时阻止屏保与闲置锁屏
@@ -86,8 +87,7 @@ final class KeepAliveController: ObservableObject {
     private let durationLimiter: KeepAliveDurationLimiter
     /// 设置页观察整个控制器, 直接发布任务列表会让整页随任务起停反复刷新
     /// 只在 isLowBatteryBlocking 或 canShowOptions 改变时通知界面
-    private var runningTaskIDs = Set<UUID>()
-    private var waitingTaskIDs = Set<UUID>()
+    private let taskState = KeepAliveTaskState()
     /// 同一进程重连时沿用这个 ID, 让 Power Helper 能认出原租约
     private let powerHelperClientSessionID = UUID().uuidString
     private var connection: NSXPCConnection?
@@ -131,6 +131,8 @@ final class KeepAliveController: ObservableObject {
         self.defaults = defaults
         durationLimiter = KeepAliveDurationLimiter(defaults: defaults)
         isEnabled = defaults.bool(forKey: Self.enabledKey)
+        releaseDelay = (defaults.object(forKey: Self.releaseDelayKey) as? Int)
+            .flatMap(ReleaseDelay.init(rawValue:)) ?? .immediate
         // 低电量保护默认关闭, 由用户选择是否允许它解除防睡眠
         lowBatteryThreshold = (defaults.object(forKey: Self.lowBatteryThresholdKey) as? Int)
             .flatMap(LowBatteryThreshold.init(rawValue:)) ?? .off
@@ -157,6 +159,9 @@ final class KeepAliveController: ObservableObject {
             .sink { [weak self] in self?.objectWillChange.send() }
             .store(in: &cancellables)
 
+        taskState.onDelayExpired = { [weak self] in
+            self?.reconcileSleepState(trigger: .taskChanged)
+        }
         activityMonitor.$snapshot
             .sink { [weak self] snapshot in
                 self?.handleActivitySnapshot(snapshot)
@@ -199,8 +204,7 @@ final class KeepAliveController: ObservableObject {
         powerHelperPackageValidation.cancel()
         autoResetWakeScheduler.stop()
         cancelExternalObservation()
-        runningTaskIDs.removeAll()
-        waitingTaskIDs.removeAll()
+        taskState.reset()
         durationLimiter.stop()
         powerSourceMonitor.stop()
         assign(false, to: \.isLowBatteryActive)
@@ -220,6 +224,7 @@ final class KeepAliveController: ObservableObject {
         }
 
         isPreparingForTermination = true
+        taskState.cancelDelay(reason: SleepBlockReason.terminating.rawValue)
         cancelRetryTask()
         cancelPowerHelperRegistrationTask()
         cancelExternalObservation()
@@ -284,6 +289,17 @@ final class KeepAliveController: ObservableObject {
         durationLimiter.setMaximumDuration(duration)
     }
 
+    func setReleaseDelay(_ delay: ReleaseDelay) {
+        guard delay != releaseDelay else { return }
+
+        AppLog.keepAlive.notice("KeepAlive 延迟解除防睡眠变更: seconds=\(delay.rawValue)")
+        releaseDelay = delay
+        defaults.set(delay.rawValue, forKey: Self.releaseDelayKey)
+        guard taskState.isDelayingRelease else { return }
+        taskState.rescheduleRelease(after: delay)
+        reconcileSleepState(trigger: .settings)
+    }
+
     func setKeepsAwakeWhileWaiting(_ enabled: Bool) {
         guard enabled != keepsAwakeWhileWaiting else {
             return
@@ -293,6 +309,9 @@ final class KeepAliveController: ObservableObject {
         keepsAwakeWhileWaiting = enabled
         defaults.set(enabled, forKey: Self.keepsAwakeWhileWaitingKey)
         // 用户改设置时不会收到新任务快照, 需要立即重新计算等待任务是否计入防睡眠
+        if hasKeepAliveTasks {
+            taskState.cancelDelay(reason: "waitingEnabled")
+        }
         reconcileSleepState(trigger: .settings)
     }
 
@@ -398,38 +417,18 @@ final class KeepAliveController: ObservableObject {
         pendingLowBatteryPercent = status.percent
     }
 
-    private func flushPendingLowBatteryNotification() async {
-        guard let percent = pendingLowBatteryPercent else {
-            return
-        }
-
-        pendingLowBatteryPercent = nil
-        guard isLowBatteryBlocking else {
-            return
-        }
-
-        // 只有提交成功才算本轮已通知
-        hasNotifiedLowBattery = await onLowBatteryTriggered?(percent) ?? false
-    }
-
-    /// 睡眠恢复前阻断原因可能变化, 只发仍符合当前原因的提醒
-    /// 清除待发的低电量提醒时保留本轮去重状态
+    /// 保护触发时会取消延迟, 此后任务列表可能已空, 按最近一次判定发送提醒
     private func flushPendingSleepRestoreNotification() async {
-        switch sleepBlockReason {
-        case .lowBattery:
-            pendingKeepAliveLimit = nil
-            await flushPendingLowBatteryNotification()
-        case .limitReached:
-            pendingLowBatteryPercent = nil
-            guard let duration = pendingKeepAliveLimit else {
-                return
-            }
-
-            pendingKeepAliveLimit = nil
+        let percent = pendingLowBatteryPercent
+        let duration = pendingKeepAliveLimit
+        pendingLowBatteryPercent = nil
+        pendingKeepAliveLimit = nil
+        guard !isPreparingForTermination else { return }
+        if isLowBatteryBlocking, let percent {
+            // 只有提交成功才算本轮已通知
+            hasNotifiedLowBattery = await onLowBatteryTriggered?(percent) ?? false
+        } else if let duration {
             _ = await onKeepAliveLimitTriggered?(duration)
-        default:
-            pendingLowBatteryPercent = nil
-            pendingKeepAliveLimit = nil
         }
     }
 
@@ -439,27 +438,17 @@ final class KeepAliveController: ObservableObject {
     }
 
     private func handleActivitySnapshot(_ snapshot: ActivitySnapshot) {
-        let (currentRunningTaskIDs, currentWaitingTaskIDs) = snapshot.keepAliveTaskIDs
-        // 运行与等待互斥, 新任务和等待后恢复都表现为运行集合新增成员
-        let hasEnteredRunning = !currentRunningTaskIDs.isSubset(of: runningTaskIDs)
-        runningTaskIDs = currentRunningTaskIDs
-        waitingTaskIDs = currentWaitingTaskIDs
-
-        if runningTaskIDs.isEmpty, waitingTaskIDs.isEmpty {
-            durationLimiter.reset()
-        } else if hasEnteredRunning {
-            restartMaximumDurationPeriod()
+        // 只延续已请求的防睡眠, 不为已结束的任务重新申请
+        let canDelayRelease = lastSleepPreventionRequestTarget == true && shouldDisableSleep
+        let runningChange = taskState.update(
+            snapshot,
+            includingWaiting: keepsAwakeWhileWaiting,
+            releaseDelay: canDelayRelease ? releaseDelay : .immediate
+        )
+        if let runningChange, isEnabled {
+            durationLimiter.restart(isPreventingSleep: isPreventingSleep, reason: runningChange)
         }
         reconcileSleepState(trigger: .taskChanged)
-    }
-
-    /// 防睡眠未生效时只清零, 禁用睡眠成功后再由 begin 开始计时
-    private func restartMaximumDurationPeriod() {
-        guard isEnabled else {
-            return
-        }
-
-        durationLimiter.restart(isPreventingSleep: isPreventingSleep)
     }
 
     // MARK: - Power Helper 注册
@@ -629,6 +618,7 @@ final class KeepAliveController: ObservableObject {
             assign(nil, to: \.registrationErrorMessage)
         } else {
             // 失去授权后停止重连, 租约是否已释放仍要等清理结果确认
+            taskState.cancelDelay(reason: SleepBlockReason.powerHelperUnavailable.rawValue)
             cancelRetryTask()
             invalidateConnection()
             assign(nil, to: \.operationErrorMessage)
@@ -651,6 +641,13 @@ final class KeepAliveController: ObservableObject {
         // 所有输入变化都经过此处, 关闭防睡眠后立即解除屏幕常亮, 无需等待 XPC 回复
         reconcileDisplayAwake()
         logSleepConditionsIfChanged(blockReason: blockReason, trigger: trigger)
+
+        if let blockReason {
+            taskState.cancelDelay(reason: blockReason.rawValue)
+            if taskState.isEmpty {
+                durationLimiter.reset()
+            }
+        }
 
         // Power Helper 未授权或刷新期间不发普通租约请求, 未确认的租约留待恢复后清理
         guard isPowerHelperRegistrationStatusAvailable, powerHelperRegistrationStatus == .enabled, !isRefreshingPowerHelper else {
@@ -1324,7 +1321,10 @@ final class KeepAliveController: ObservableObject {
                 return
             }
             lastSleepPreventionRequestTarget = nil
-            applySleepPreventionRequested(requested, isRetry: true)
+            applySleepPreventionRequested(requested, isRetry: true) { success in
+                guard success else { return }
+                AppLog.keepAlive.notice("KeepAlive 睡眠切换重试成功: attempt=\(attempt); requested=\(requested ? 1 : 0)")
+            }
         }
     }
 
@@ -1337,7 +1337,7 @@ final class KeepAliveController: ObservableObject {
 
     /// 任务快照和设置变更共用同一条规则, 由用户决定等待是否计入防睡眠
     private var hasKeepAliveTasks: Bool {
-        !runningTaskIDs.isEmpty || (keepsAwakeWhileWaiting && !waitingTaskIDs.isEmpty)
+        taskState.hasTasks(includingWaiting: keepsAwakeWhileWaiting)
     }
 
     /// 界面和日志都使用第一个未满足的条件, 全部满足时返回 nil
@@ -1355,7 +1355,7 @@ final class KeepAliveController: ObservableObject {
         if !isPowerHelperRegistrationStatusAvailable || powerHelperRegistrationStatus != .enabled {
             return .powerHelperUnavailable
         }
-        if !hasKeepAliveTasks {
+        if !hasKeepAliveTasks, !taskState.isDelayingRelease {
             return .noTasks
         }
         if isRefreshingPowerHelper {
@@ -1373,6 +1373,7 @@ final class KeepAliveController: ObservableObject {
     // MARK: - 配置常量
 
     private static let enabledKey = "KeepAlive.isEnabled"
+    private static let releaseDelayKey = "KeepAlive.releaseDelaySeconds"
     private static let lowBatteryThresholdKey = "KeepAlive.lowBatteryThresholdPercent"
     private static let keepsAwakeWhileWaitingKey = "KeepAlive.keepsAwakeWhileWaiting"
     private static let keepsDisplayAwakeKey = "KeepAlive.keepsDisplayAwake"

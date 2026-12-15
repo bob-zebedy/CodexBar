@@ -42,7 +42,7 @@ final class AutoResetController {
         var notifiedExpiration: Date?
     }
 
-    private struct Target {
+    private struct Target: Equatable {
         let accountIdentity: String
         let candidate: AutoResetCandidate
         var key: String {
@@ -254,31 +254,36 @@ final class AutoResetController {
         let generation = generation
         evaluationTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            await performEvaluation(trigger: trigger, generation: generation)
-            finishEvaluation()
+            let failedTarget = await performEvaluation(trigger: trigger, generation: generation)
+            finishEvaluation(retryFor: failedTarget)
         }
     }
 
-    private func finishEvaluation() {
+    private func finishEvaluation(retryFor failedTarget: Target?) {
         evaluationTask = nil
         if let trigger = pendingTrigger {
             pendingTrigger = nil
             requestEvaluation(trigger: trigger)
         }
         refreshSchedule()
+        // 只记录失败后实际排定的下一次检查, 普通额度刷新也会重建同一个定时器
+        if let failedTarget, failedTarget == target, let scheduledDate {
+            let epoch = Int64(scheduledDate.timeIntervalSince1970)
+            AppLog.app.notice("自动重置重试已安排: epoch=\(epoch)")
+        }
     }
 
     private func isCurrent(_ generation: Int) -> Bool {
         generation == self.generation && canEvaluate && !Task.isCancelled
     }
 
-    private func performEvaluation(trigger: LogTrigger, generation: Int) async {
-        guard isCurrent(generation) else { return }
+    private func performEvaluation(trigger: LogTrigger, generation: Int) async -> Target? {
+        guard isCurrent(generation) else { return nil }
         let now = dependencies.now()
         var evaluation = beginDueEvaluation(now: now)
         let readDeadline = evaluation?.attempt.deadline ?? now.addingTimeInterval(60)
         let timeout = readDeadline.timeIntervalSince(now)
-        guard timeout > 0 else { return }
+        guard timeout > 0 else { return nil }
         let budget = AppServerRequestBudget(deadline: readDeadline, now: now)
         let activity = dependencies.makeWakeActivity(timeout)
         let holdsAssertion = activity.beginPreventingIdleSleep() == kIOReturnSuccess
@@ -296,33 +301,45 @@ final class AutoResetController {
                 finishAttempt(evaluation, transientFailure: transientFailure, coversFinal: isCurrent(generation))
             }
         }
+        var stage = "read"
         do {
             let read = try await dependencies.read(budget)
-            guard isCurrent(generation) else { return }
+            guard isCurrent(generation) else { return nil }
             reconcile(read)
-            guard read.candidates != nil, let currentTarget = target else { return }
+            guard let currentTarget = target else { return nil }
             if let evaluation, evaluation.target.key != currentTarget.key {
-                return
+                return nil
+            }
+            guard read.candidates != nil else {
+                guard let evaluation else { return nil }
+                logFailure(stage: stage, reason: "missingCreditDetails")
+                return evaluation.target
             }
             // 有效期变更后可能还没到执行时间, 按最新凭证重新判断
             if evaluation?.target.candidate.expirationDate != currentTarget.candidate.expirationDate {
                 evaluation = beginDueEvaluation(now: dependencies.now())
             }
-            guard let evaluation, records[evaluation.target.key]?.state == .eligible else { return }
+            guard let evaluation, records[evaluation.target.key]?.state == .eligible, isCurrent(generation) else { return nil }
             let deadline = min(evaluation.attempt.deadline, AutoResetSchedule.cutoff(for: currentTarget.candidate.expirationDate))
-            guard dependencies.now() < deadline, isCurrent(generation) else { return }
+            guard dependencies.now() < deadline else {
+                logFailure(stage: stage, reason: "deadlineReached")
+                return evaluation.target
+            }
             records[currentTarget.key]?.schedule = evaluation.schedule
             updateWakeDate(during: evaluation)
             AppLog.app.notice("自动重置开始: trigger=\(trigger.rawValue, privacy: .public)")
+            stage = "consume"
             let result = try await dependencies.consume(
                 currentTarget.candidate, currentTarget.accountIdentity,
                 budget.constrained(to: deadline, now: dependencies.now())
             )
             transientFailure = false
             handleConsumeResult(result, evaluation: evaluation, isCurrent: isCurrent(generation))
+            return nil
         } catch {
-            guard isCurrent(generation) else { return }
-            handleFailure(error, evaluation: evaluation)
+            guard isCurrent(generation), !(error is CancellationError) else { return nil }
+            handleFailure(error, stage: stage, evaluation: evaluation)
+            return evaluation?.target
         }
     }
 
@@ -380,17 +397,22 @@ final class AutoResetController {
         }
     }
 
-    private func handleFailure(_ error: Error, evaluation: Evaluation?) {
-        if case AutoResetServiceError.accountChanged = error {
-            target = nil
-            dependencies.refresh()
-            return
-        }
-        if error is CancellationError || error is AutoResetServiceError {
-            return
-        }
+    private func logFailure(stage: String, reason: String) {
+        AppLog.app.error("自动重置失败: stage=\(stage, privacy: .public); reason=\(reason, privacy: .public)")
+    }
+
+    private func handleFailure(_ error: Error, stage: String, evaluation: Evaluation?) {
         let key = evaluation?.target.key ?? target?.key
-        if let error = error as? AppServerError, error.isAuthenticationRequired {
+        switch error {
+        case let error as AutoResetServiceError:
+            logFailure(stage: stage, reason: String(describing: error))
+            if case .accountChanged = error {
+                target = nil
+                dependencies.refresh()
+            }
+            return
+        case let error as AppServerError where error.isAuthenticationRequired:
+            logFailure(stage: stage, reason: "authentication")
             if let key {
                 dependencies.failed(.authentication, key)
             }
@@ -401,11 +423,18 @@ final class AutoResetController {
             }
             dependencies.refresh()
             return
+        case let error as AppServerError where error.isProtocolOrParameterFailure:
+            logFailure(stage: stage, reason: "protocolOrParameter")
+        case AppServerError.serverTimeout:
+            logFailure(stage: stage, reason: "timeout")
+            return
+        case let error as AppServerError:
+            logFailure(stage: stage, reason: error.isTransportFailure ? "transport" : "server")
+            return
+        default:
+            logFailure(stage: stage, reason: "unknown")
         }
         guard let key else { return }
-        if let error = error as? AppServerError, !error.isProtocolOrParameterFailure {
-            return
-        }
         if records[key]?.state == .eligible {
             records[key]?.state = .permanentlyBlocked
         }
@@ -421,27 +450,37 @@ final class AutoResetController {
             target = nil
             accountIdentity = read.accountIdentity
         }
-        guard read.availableCount != 0 else { target = nil
+        guard read.availableCount != 0 else {
+            target = nil
             return
         }
         guard let candidates = read.candidates else { return }
-        if let target, let expired = candidates.first(where: { $0.id == target.candidate.id && $0.expirationDate <= now }),
-           records[target.key]?.notifiedExpiration != expired.expirationDate {
-            records[target.key]?.notifiedExpiration = expired.expirationDate
-            dependencies.failed(.expired, target.key)
+        // 先核对旧目标, 避免把已清理凭证的通知状态写入新记录
+        if let target, let expired = candidates.first(where: { $0.id == target.candidate.id && $0.expirationDate <= now }) {
+            notifyExpirationIfNeeded(key: target.key, expirationDate: expired.expirationDate)
         }
+
+        var earliest: AutoResetCandidate?
         for candidate in candidates {
             let key = AutoResetIdentity.notificationToken(accountIdentity: read.accountIdentity, creditID: candidate.id)
             var record = records[key] ?? Record(expirationDate: candidate.expirationDate)
             record.expirationDate = candidate.expirationDate
             records[key] = record
+
+            guard candidate.expirationDate > now, record.state == .eligible else { continue }
+            if let earliest, (earliest.expirationDate, earliest.id) <= (candidate.expirationDate, candidate.id) { continue }
+            earliest = candidate
         }
-        target = candidates.filter { candidate in
-            let key = AutoResetIdentity.notificationToken(accountIdentity: read.accountIdentity, creditID: candidate.id)
-            return candidate.expirationDate > now && records[key]?.state == .eligible
-        }.sorted {
-            $0.expirationDate == $1.expirationDate ? $0.id < $1.id : $0.expirationDate < $1.expirationDate
-        }.first.map { Target(accountIdentity: read.accountIdentity, candidate: $0) }
+        target = earliest.map { Target(accountIdentity: read.accountIdentity, candidate: $0) }
+    }
+
+    private func notifyExpirationIfNeeded(key: String, expirationDate: Date) {
+        guard records[key]?.notifiedExpiration != expirationDate else { return }
+        records[key]?.notifiedExpiration = expirationDate
+        if isEnabled {
+            logFailure(stage: "reconcile", reason: "expired")
+        }
+        dependencies.failed(.expired, key)
     }
 
     private func refreshSchedule() {

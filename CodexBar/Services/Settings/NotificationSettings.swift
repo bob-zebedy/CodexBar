@@ -206,6 +206,7 @@ final class NotificationSettings: ObservableObject {
             return
         }
 
+        AppLog.notification.notice("低额度通知阈值变更: percent=\(percent)")
         lowQuotaThresholdPercent = percent
         defaults.set(percent, forKey: Self.lowQuotaThresholdKey)
     }
@@ -216,6 +217,7 @@ final class NotificationSettings: ObservableObject {
             return
         }
 
+        AppLog.notification.notice("任务完成通知最短时长变更: seconds=\(seconds)")
         taskCompletionMinimumDurationSeconds = seconds
         defaults.set(seconds, forKey: Self.taskCompletionMinimumDurationKey)
     }
@@ -384,6 +386,7 @@ final class NotificationSettings: ObservableObject {
             return
         }
 
+        AppLog.notification.notice("通知音变更: key=\(key, privacy: .public); id=\(sound.id, privacy: .public)")
         current = sound
         defaults.set(sound.id, forKey: key)
     }

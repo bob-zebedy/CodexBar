@@ -26,6 +26,28 @@ nonisolated struct SleepPreventionRetry {
 }
 
 extension KeepAliveController {
+    enum ReleaseDelay: Int, CaseIterable {
+        case immediate = 0
+        case thirtySeconds = 30
+        case oneMinute = 60
+        case threeMinutes = 180
+        case fiveMinutes = 300
+        case tenMinutes = 600
+        case fifteenMinutes = 900
+        case thirtyMinutes = 1800
+
+        var title: String {
+            switch self {
+            case .immediate:
+                String(localized: "keep-alive.release-delay.immediate")
+            case .thirtySeconds:
+                String(localized: "duration.seconds", defaultValue: "\(rawValue, specifier: "%lld")")
+            default:
+                String(localized: "duration.minutes", defaultValue: "\(rawValue / 60, specifier: "%lld")")
+            }
+        }
+    }
+
     /// 阈值按百分比保存, 用 -1 表示关闭, 以免与有效百分比混淆
     enum LowBatteryThreshold: Int, CaseIterable, Identifiable {
         case off = -1

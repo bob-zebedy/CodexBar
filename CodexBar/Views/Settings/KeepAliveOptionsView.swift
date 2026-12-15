@@ -11,6 +11,8 @@ struct KeepAliveOptionsView: View {
             waitingApprovalRow
             displayAwakeRow
                 .padding(.top, Metrics.rowSpacing)
+            releaseDelayRow
+                .padding(.top, Metrics.rowSpacing)
             maximumDurationRow
                 .padding(.top, Metrics.rowSpacing)
             protectionRow
@@ -33,10 +35,23 @@ struct KeepAliveOptionsView: View {
             alignment: .topLeading
         )
         .fixedSize(horizontal: true, vertical: true)
-        .settingsOptionsPanel(height: SettingsOptionsPanelMetrics.height(rowCount: keepAliveController.hasBattery ? 5 : 4))
+        .settingsOptionsPanel(height: SettingsOptionsPanelMetrics.height(rowCount: keepAliveController.hasBattery ? 6 : 5))
         .animation(
             allowsAnimations ? SettingsOptionsPanelMetrics.contentAnimation : nil,
             value: keepAliveController.hasBattery
+        )
+    }
+
+    private var releaseDelayRow: some View {
+        pickerRow(
+            title: "keep-alive.release-delay.title",
+            help: "keep-alive.release-delay.title.help",
+            selection: Binding(
+                get: { keepAliveController.releaseDelay },
+                set: { keepAliveController.setReleaseDelay($0) }
+            ),
+            options: KeepAliveController.ReleaseDelay.allCases,
+            label: \.title
         )
     }
 

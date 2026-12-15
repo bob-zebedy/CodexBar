@@ -166,9 +166,20 @@ final class NotificationService: NSObject {
                 }
             )
         case let .completed(completion):
-            guard settings.isTaskCompletionEnabled,
-                  let duration = completion.duration,
-                  duration >= TimeInterval(settings.taskCompletionMinimumDurationSeconds) else {
+            guard settings.isTaskCompletionEnabled else { return nil }
+            guard let duration = completion.duration else {
+                AppLog.notification.notice("通知已跳过: kind=taskCompleted; reason=durationUnknown")
+                return nil
+            }
+            let minimumSeconds = settings.taskCompletionMinimumDurationSeconds
+            guard duration >= TimeInterval(minimumSeconds) else {
+                let details = LogFields.joined(
+                    "kind=taskCompleted",
+                    "reason=durationTooShort",
+                    "durationSeconds=\(duration)",
+                    "minimumSeconds=\(minimumSeconds)"
+                )
+                AppLog.notification.notice("通知已跳过: \(details, privacy: .public)")
                 return nil
             }
             return send(

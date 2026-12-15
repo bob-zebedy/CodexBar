@@ -113,14 +113,9 @@ final class SettingsWindowController: HostingWindowController {
             .environmentObject(appUpdater)
             .environmentObject(animationState)
         )
-        hostingController.sizingOptions = []
-
-        let window = AuxiliaryHostingWindow(contentViewController: hostingController)
+        let window = Self.makeWindow(hosting: hostingController)
         window.sharedUndoManager = mainPanelUndoManager
         window.title = String(localized: "settings.window.title")
-        window.styleMask = [.titled, .closable, .miniaturizable]
-        window.contentMinSize = Metrics.minimumContentSize
-        window.setContentSize(Metrics.initialContentSize)
         // LSUIElement 窗口重新获得焦点时不一定伴随 App 激活事件
         windowFocusObserver = NotificationCenter.default
             .publisher(for: NSWindow.didBecomeKeyNotification, object: window)
@@ -145,6 +140,23 @@ final class SettingsWindowController: HostingWindowController {
                 removeOptionsDismissMonitor()
             }
         }
+        return window
+    }
+
+    static func makeWindow(hosting controller: NSHostingController<some View>) -> AuxiliaryHostingWindow {
+        controller.sizingOptions = []
+        // NSHostingView 直接作为窗口内容时仍会改写窗口尺寸约束, 用普通容器隔离这条布局反馈路径
+        let container = NSViewController()
+        container.view = NSView(frame: NSRect(origin: .zero, size: Metrics.initialContentSize))
+        container.addChild(controller)
+        controller.view.frame = container.view.bounds
+        controller.view.autoresizingMask = [.width, .height]
+        container.view.addSubview(controller.view)
+
+        let window = AuxiliaryHostingWindow(contentViewController: container)
+        window.styleMask = [.titled, .closable, .miniaturizable]
+        window.contentMinSize = Metrics.minimumContentSize
+        window.setContentSize(Metrics.initialContentSize)
         return window
     }
 
@@ -388,15 +400,14 @@ final class SettingsWindowController: HostingWindowController {
 
     // MARK: - 设置窗口尺寸
 
-    private func resizeContentHeight(_ height: CGFloat) {
-        guard height.isFinite, height > 0 else {
+    private func resizeContentHeight(_ measuredHeight: CGFloat) {
+        guard measuredHeight.isFinite, measuredHeight > 0 else {
             return
         }
 
+        let height = measuredHeight.rounded(.up)
         preferredContentHeight = height
-        guard let window else {
-            return
-        }
+        guard let window else { return }
 
         var targetContentSize = window.contentLayoutRect.size
         targetContentSize.height = height
@@ -413,7 +424,8 @@ final class SettingsWindowController: HostingWindowController {
         targetFrame.size.height = targetFrameHeight
         targetFrame.origin.y = topEdge - targetFrame.height
         targetFrame = constrainedFrame(targetFrame, for: window)
-        window.setFrame(targetFrame, display: true)
+        // 切页时同步更新窗口和滚动区域的尺寸, 由 AppKit 在本轮布局结束后统一绘制
+        window.setFrame(targetFrame, display: false)
     }
 
     private func positionForTabResizing(_ window: NSWindow) {

@@ -87,15 +87,13 @@ final class KeepAliveDurationLimiter: ObservableObject {
 
     /// 有新任务或等待任务恢复运行时重新计时
     /// 调用方传入 isPreventingSleep, 尚未生效时只清零, 等 begin 开始计时
-    func restart(isPreventingSleep: Bool) {
-        cancelTask()
+    func restart(isPreventingSleep: Bool, reason: KeepAliveTaskState.RunningChange) {
+        if isRunning, hasAccumulated, maximumDuration != .unlimited {
+            AppLog.keepAlive.notice("KeepAlive 最长持续时间计时已重置: reason=\(reason.rawValue, privacy: .public)")
+        }
         accumulated = 0
         clearReached()
         runningSince = isPreventingSleep ? .now : nil
-        guard isPreventingSleep else {
-            return
-        }
-
         schedule()
     }
 
@@ -129,6 +127,7 @@ final class KeepAliveDurationLimiter: ObservableObject {
     }
 
     private func schedule() {
+        let wasScheduled = task != nil
         cancelTask()
 
         guard isRunning,
@@ -142,6 +141,12 @@ final class KeepAliveDurationLimiter: ObservableObject {
         guard remaining > 0 else {
             fireReached()
             return
+        }
+
+        if !wasScheduled {
+            let threshold = maximumDuration.loggedHours
+            let timeLeft = LogDuration.seconds(remaining)
+            AppLog.keepAlive.notice("KeepAlive 最长持续时间计时已开始: threshold=\(threshold); remaining=\(timeLeft, privacy: .public)")
         }
 
         // 到期计时与累计时长使用同一种时钟, 避免唤醒后提前触发上限

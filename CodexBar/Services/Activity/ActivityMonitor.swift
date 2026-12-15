@@ -76,6 +76,8 @@ final class ActivityMonitor: ObservableObject {
     @Published var isActivitySourceHealthy = false
     @Published private(set) var sourcePresentation: ActivityLiveLabel? = ActivityLiveLabel("unavailable")
     private var hasConnectedActivitySource = false
+    private var sourceInterruption: LogDuration?
+    var wakeRecoveryDuration: LogDuration?
     var activeRecoveryID: UUID?
     var isProtectionRecoveryInProgress: Bool {
         activeRecoveryID != nil
@@ -129,6 +131,7 @@ final class ActivityMonitor: ObservableObject {
                     return
                 }
                 isSystemSleeping = true
+                wakeRecoveryDuration = nil
                 recoveryTask?.cancel()
                 beginProtectionRecovery()
                 AppLog.activity.notice("异常任务判定已暂停: reason=systemSleep")
@@ -146,6 +149,7 @@ final class ActivityMonitor: ObservableObject {
                     "事件重读已触发: trigger=\(LogTrigger.wake.rawValue, privacy: .public)"
                 )
                 isSystemSleeping = false
+                wakeRecoveryDuration = LogDuration()
                 beginProtectionRecovery()
                 requestActivityRecovery()
             }
@@ -166,21 +170,12 @@ final class ActivityMonitor: ObservableObject {
         }
         isStarted = false
         cancellables.removeAll()
-        cancelProtectionStateLoad()
         stopReaderAndClearState()
     }
 
     func prepareForTermination() async -> Bool {
         isPreparingForTermination = true
-        cancelProtectionStateLoad()
-        recoveryTask?.cancel()
-        recoveryTask = nil
-        resetProtectionRecovery()
-        cancelInactivityCheck()
-        recoveryRetryTask?.cancel()
-        recoveryRetryTask = nil
-        activityReaderControlTask?.cancel()
-        activityReaderControlTask = nil
+        cancelMonitoringTasks()
         isActivitySourceHealthy = false
         guard let reader = activityReader else { return true }
         return await reader.stop()
@@ -276,13 +271,22 @@ final class ActivityMonitor: ObservableObject {
         }
     }
 
-    private func stopReaderAndClearState() {
-        activityReaderGeneration &+= 1
+    private func cancelMonitoringTasks() {
+        cancelProtectionStateLoad()
         recoveryTask?.cancel()
         recoveryTask = nil
         resetProtectionRecovery()
+        cancelInactivityCheck()
+        recoveryRetryTask?.cancel()
+        recoveryRetryTask = nil
         activityReaderControlTask?.cancel()
         activityReaderControlTask = nil
+        sourceInterruption = nil
+    }
+
+    private func stopReaderAndClearState() {
+        activityReaderGeneration &+= 1
+        cancelMonitoringTasks()
         let reader = activityReader
         activityReader = nil
         if let reader {
@@ -290,9 +294,6 @@ final class ActivityMonitor: ObservableObject {
                 await reader.stop()
             }
         }
-        recoveryRetryTask?.cancel()
-        recoveryRetryTask = nil
-        cancelInactivityCheck()
         sourcePresentation = ActivityLiveLabel("unavailable")
         isActivitySourceHealthy = false
         cleanupTask?.cancel()
@@ -397,6 +398,10 @@ final class ActivityMonitor: ObservableObject {
                 sourcePresentation = ActivityLiveLabel("recovering-state")
             }
         case .bootstrapEnd:
+            if let interruption = sourceInterruption {
+                sourceInterruption = nil
+                AppLog.activity.notice("活动数据源已恢复: elapsed=\(interruption.elapsed, privacy: .public)")
+            }
             hasConnectedActivitySource = true
             isActivitySourceHealthy = true
             isBootstrapping = false
@@ -409,6 +414,11 @@ final class ActivityMonitor: ObservableObject {
             applyPersistedProtection(now: Date())
             reconcileProtection(now: Date(), sendsNotification: false)
         case .sourceUnavailable:
+            if sourceInterruption == nil {
+                sourceInterruption = LogDuration()
+                let reason = hasConnectedActivitySource ? "disconnected" : "initialConnectionFailed"
+                AppLog.activity.error("活动数据源不可用: reason=\(reason, privacy: .public)")
+            }
             isActivitySourceHealthy = false
             sourcePresentation = ActivityLiveLabel("unavailable")
             resetTerminalPresentationCutoff()

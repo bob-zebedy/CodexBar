@@ -59,10 +59,15 @@ extension ActivityMonitor {
         turnTransitionNotBefore = Date()
         // 恢复期间错过的静默超时只更新任务状态, 不补发提醒
         reconcileProtection(now: Date(), sendsNotification: false)
+        if let duration = wakeRecoveryDuration {
+            wakeRecoveryDuration = nil
+            AppLog.activity.notice("唤醒后任务状态核对完成: elapsed=\(duration.elapsed, privacy: .public)")
+        }
     }
 
     func resetProtectionRecovery() {
         activeRecoveryID = nil
+        wakeRecoveryDuration = nil
         cancelAllProtectionAttempts()
     }
 
