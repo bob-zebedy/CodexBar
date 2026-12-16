@@ -169,31 +169,59 @@ struct OpenSourceLicensesTests {
         #expect(scrollView.window == nil)
     }
 
-    @Test(.tags(.integration)) func componentHeadingsAreCenteredWithoutChangingLicenseText() async throws {
+    @Test(.tags(.integration)) func componentHeadersLinkToSourcesAndCopyOriginalText() async throws {
         let text = try await OpenSourceLicense.thirdParty.load(bundle: Bundle(for: LicenseBundleAnchor.self))
         let scrollView = LicenseTextScrollView(text: text, license: .thirdParty)
         scrollView.setFrameSize(NSSize(width: 622, height: 600))
         scrollView.layoutSubtreeIfNeeded()
         let textView = try #require(scrollView.documentView as? NSTextView)
         let storage = try #require(textView.textStorage)
-        let source = text as NSString
-        #expect(textView.string == text)
-        for title in ["SwiftTreeSitter", "Tree-sitter", "tree-sitter-bash", "Unicode data used by Tree-sitter", "Sparkle"] {
-            let range = source.range(of: title + "\n")
+        let source = textView.string as NSString
+        var links: [NSRange: URL] = [:]
+        storage.enumerateAttribute(.link, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            if let url = value as? URL {
+                links[range] = url
+            }
+        }
+
+        let header = #/(?m)^(?<title>.+)\n={8,}\n\nVersion: (?:Bundled with Tree-sitter )?(?<version>\S+)\nSource: (?<repository>\S+)\nLicense: (?<license>\S+)\n\n/#
+        var titles: [String] = []
+        // 只替换原文里的组件头, 其余正文必须逐字显示
+        let expected = try text.replacing(header) { component in
+            titles.append(String(component.title))
+            let title = component.title == "ICU (Tree-sitter)"
+                ? "ICU\u{2002}(Tree-sitter \(component.version))"
+                : "\(component.title)\u{2002}v\(component.version)"
+            let heading = "\(title)\nRepository\u{2003}\u{2003}License\n\n"
+            let range = source.range(of: heading)
             try #require(range.location != NSNotFound)
             let style = storage.attribute(.paragraphStyle, at: range.location, effectiveRange: nil) as? NSParagraphStyle
             #expect(style?.alignment == .center)
-            let separatorColor = storage.attribute(.foregroundColor, at: NSMaxRange(range), effectiveRange: nil) as? NSColor
-            #expect(separatorColor == .clear)
+            let versionColor = storage.attribute(.foregroundColor, at: range.location + title.utf16.count - 1, effectiveRange: nil) as? NSColor
+            #expect(versionColor == .secondaryLabelColor)
+            for (label, destination) in [("Repository", component.repository), ("License", component.license)] {
+                let link = source.range(of: label, options: [], range: range)
+                let linkStyle = storage.attribute(.paragraphStyle, at: link.location, effectiveRange: nil) as? NSParagraphStyle
+                #expect(linkStyle?.alignment == .center)
+                #expect(links[link]?.absoluteString == String(destination))
+            }
+            return heading
         }
-        let upstreamSeparator = source.range(of: "\n=================\n")
+        #expect(titles == ["SwiftTreeSitter", "Tree-sitter", "tree-sitter-bash", "ICU (Tree-sitter)", "Sparkle"])
+        #expect(links.count == titles.count * 2)
+        #expect(textView.string == expected)
+
+        let upstreamSeparator = source.range(of: "\n=================\nEXTERNAL LICENSES")
         try #require(upstreamSeparator.location != NSNotFound)
         let upstreamColor = storage.attribute(.foregroundColor, at: upstreamSeparator.location + 1, effectiveRange: nil) as? NSColor
         #expect(upstreamColor == .textColor)
 
-        textView.selectAll(nil)
         let pasteboard = NSPasteboard.withUniqueName()
         defer { pasteboard.releaseGlobally() }
+        textView.setSelectedRange(upstreamSeparator)
+        #expect(textView.writeSelection(to: pasteboard, types: textView.writablePasteboardTypes))
+        #expect(pasteboard.string(forType: .string) == source.substring(with: upstreamSeparator))
+        textView.selectAll(nil)
         #expect(textView.writeSelection(to: pasteboard, types: textView.writablePasteboardTypes))
         #expect(pasteboard.string(forType: .string) == text)
         #expect(scrollView.window == nil)
@@ -202,14 +230,19 @@ struct OpenSourceLicensesTests {
     @Test(.tags(.integration), arguments: [false, true])
     func firstTabSelectionSurvivesInitialLoading(switchBeforeInitialLoad: Bool) async throws {
         let bundle = Bundle(for: LicenseBundleAnchor.self)
-        let appLicense = try await OpenSourceLicense.codexBar.load(bundle: bundle)
-        let thirdPartyLicense = try await OpenSourceLicense.thirdParty.load(bundle: bundle)
         let host = NSHostingView(rootView: OpenSourceLicensesView(bundle: bundle))
         host.frame = NSRect(x: 0, y: 0, width: 660, height: 640)
-        func waitForText(_ expected: String) async throws -> Bool {
+        func waitForLicense(_ license: OpenSourceLicense) async throws -> Bool {
             try await waitForCondition(timeout: .seconds(2), pollInterval: .milliseconds(10)) {
                 host.layoutSubtreeIfNeeded()
-                return descendant(NSTextView.self, in: host)?.string == expected
+                guard let view = descendant(NSTextView.self, in: host) else { return false }
+                switch license {
+                case .codexBar:
+                    return view.string.contains("GNU GENERAL PUBLIC LICENSE")
+                case .thirdParty:
+                    let link = (view.string as NSString).range(of: "Repository")
+                    return link.location != NSNotFound && view.textStorage?.attribute(.link, at: link.location, effectiveRange: nil) is URL
+                }
             }
         }
         host.layoutSubtreeIfNeeded()
@@ -221,14 +254,14 @@ struct OpenSourceLicensesTests {
             #expect(tabs.sendAction(tabs.action, to: tabs.target))
         }
         if !switchBeforeInitialLoad {
-            try #require(try await waitForText(appLicense))
+            try #require(try await waitForLicense(.codexBar))
             let scrollView = try #require(descendant(LicenseTextScrollView.self, in: host))
             #expect(scrollView.contentView.bounds.origin == .zero)
         }
 
         selectTab(at: 1)
         #expect(tabs.selectedSegment == 1)
-        #expect(try await waitForText(thirdPartyLicense))
+        #expect(try await waitForLicense(.thirdParty))
         #expect(tabs.selectedSegment == 1)
         let scrollView = try #require(descendant(LicenseTextScrollView.self, in: host))
         #expect(scrollView.contentView.bounds.origin == .zero)
@@ -236,7 +269,7 @@ struct OpenSourceLicensesTests {
         for (index, width) in zip([0, 1, 0, 1], [560.0, 900, 660, 560]) {
             host.setFrameSize(NSSize(width: width, height: 640))
             selectTab(at: index)
-            try #require(try await waitForText(index == 0 ? appLicense : thirdPartyLicense))
+            try #require(try await waitForLicense(index == 0 ? .codexBar : .thirdParty))
             #expect(tabs.selectedSegment == index)
             let document = try #require(descendant(LicenseTextScrollView.self, in: host))
             #expect(document.contentView.bounds.origin == .zero)

@@ -112,8 +112,8 @@ append_license() {
 append_license swift-tree-sitter SwiftTreeSitter LICENSE
 append_license tree-sitter Tree-sitter LICENSE
 append_license tree-sitter-bash tree-sitter-bash LICENSE
-# Include the separate notice for Unicode content bundled with Tree-sitter
-append_license tree-sitter 'Unicode data used by Tree-sitter' lib/src/unicode/LICENSE 'Bundled with Tree-sitter '
+# Include the separate notice for ICU headers bundled with Tree-sitter
+append_license tree-sitter 'ICU (Tree-sitter)' lib/src/unicode/LICENSE 'Bundled with Tree-sitter '
 append_license sparkle Sparkle LICENSE
 
 if [[ -f "${OUTPUT}" ]] && cmp -s "${TEMP_OUTPUT}" "${OUTPUT}"; then
