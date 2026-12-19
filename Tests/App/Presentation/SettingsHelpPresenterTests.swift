@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import Testing
 
 @MainActor
@@ -6,12 +7,15 @@ struct SettingsHelpPresenterTests {
     @Test func doesNotShowForAnAnchorInAHiddenWindow() {
         let window = makeWindow()
         defer { window.close() }
-        let anchor = makeAnchor(in: window)
+        let anchor = NSView(frame: NSRect(x: 40, y: 240, width: 18, height: 18))
+        window.contentView?.addSubview(anchor)
         let presenter = SettingsHelpPresenter()
         defer { presenter.hide() }
+        presenter.anchorProvider.bind(to: anchor)
+        #expect(presenter.anchorProvider.currentScreenFrame(in: window, allowingCachedFrame: false) != nil)
         #expect(!window.isVisible)
 
-        presenter.show("settings.sync.title.help", anchorProvider: anchor)
+        presenter.show(Text("settings.sync.title.help"))
         #expect(window.childWindows?.isEmpty != false)
     }
 
@@ -46,13 +50,5 @@ struct SettingsHelpPresenterTests {
         )
         window.isReleasedWhenClosed = false
         return window
-    }
-
-    private func makeAnchor(in window: NSWindow) -> ScreenFrameProvider {
-        let view = NSView(frame: NSRect(x: 40, y: 240, width: 18, height: 18))
-        window.contentView?.addSubview(view)
-        let provider = ScreenFrameProvider()
-        provider.bind(to: view)
-        return provider
     }
 }

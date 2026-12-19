@@ -38,6 +38,7 @@ struct AppSettingsView: View {
     @State private var selectedRebuildRange: RebuildDateRange?
     @State private var isRebuildingHistoryData = false
     @State private var rebuildResult: RebuildResult?
+    @State private var restartFailure: String?
     @State private var confirmation = DestructiveConfirmationPresenter()
 
     var body: some View {
@@ -102,6 +103,7 @@ struct AppSettingsView: View {
             selectedRebuildRange = nil
             confirmation.dismiss()
             rebuildResult = nil
+            restartFailure = nil
         }
         .onChange(of: selectedTab) { _, _ in
             onOptionsAction(.closeAll)
@@ -954,15 +956,34 @@ private extension AppSettingsView {
         CodexVersionSection(
             snapshot: codexVersions.snapshot,
             connectionInfo: statusViewModel.codexConnectionInfo,
-            isReconnecting: statusViewModel.isReconnecting,
-            isBusy: statusViewModel.isRefreshing || statusViewModel.isReconnecting || codexVersions.isRefreshing,
-            onReconnect: {
-                Task { @MainActor in
-                    await statusViewModel.reconnectCodex()
-                    codexVersions.refresh(force: true)
-                }
-            }
+            connectionAction: statusViewModel.connectionAction,
+            isRefreshing: statusViewModel.isRefreshing || codexVersions.isRefreshing,
+            restartFailure: restartFailure,
+            onReconnect: { performConnectionAction(statusViewModel.reconnectCodex) },
+            onRestart: requestDaemonRestart
         )
+    }
+
+    func requestDaemonRestart() {
+        confirmation.present(
+            title: String(localized: "settings.codex.restart.confirmation.title"),
+            message: String(localized: "settings.codex.restart.confirmation.message"),
+            actionTitle: String(localized: "settings.codex.restart.action")
+        ) {
+            performConnectionAction(statusViewModel.restartDaemon)
+        }
+    }
+
+    func performConnectionAction(_ action: @escaping @MainActor () async throws -> Void) {
+        restartFailure = nil
+        Task {
+            do {
+                try await action()
+            } catch {
+                restartFailure = error.localizedDescription
+            }
+            codexVersions.refresh(force: true)
+        }
     }
 
     var releaseNotesRow: some View {

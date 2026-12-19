@@ -136,11 +136,22 @@ actor CodexStatusService {
 
     /// 只重建当前客户端连接, 不重启 Codex 后台服务
     func reconnect() async throws -> CodexServerConnectionInfo {
+        closeAccountSession()
+        try await startup?.ensureStarted(trigger: .manual)
+        return try ensureConnection().connection.connectionInfo
+    }
+
+    func restartDaemon() async throws {
+        guard let startup else { throw AppServerStartup.StartupError.unsupportedRestart }
+        try await startup.ensureStarted(trigger: .confirmedRestart)
+        // 命令失败时原服务可能仍然可用, 成功后才丢弃旧连接和缓存
+        closeAccountSession()
+    }
+
+    private func closeAccountSession() {
         connection?.session.close()
         connection = nil
         supplementalDataCache = SupplementalDataCache()
-        try await startup?.ensureStarted(trigger: .manual)
-        return try ensureConnection().connection.connectionInfo
     }
 
     func areTUINotificationsEnabled() async throws -> Bool {

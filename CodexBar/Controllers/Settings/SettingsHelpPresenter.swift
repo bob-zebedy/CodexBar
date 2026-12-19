@@ -4,11 +4,12 @@ import SwiftUI
 
 @MainActor
 final class SettingsHelpPresenter {
+    let anchorProvider = ScreenFrameProvider()
     private var panel: NSPanel?
     private var presentedAnchorFrame: CGRect?
     private var dismissObservers = Set<AnyCancellable>()
 
-    func show(_ help: LocalizedStringResource, anchorProvider: ScreenFrameProvider) {
+    func show(_ help: Text) {
         hide()
         guard let window = anchorProvider.window, window.isVisible,
               let anchorFrame = anchorProvider.currentScreenFrame(in: window, allowingCachedFrame: false) else {
@@ -17,7 +18,7 @@ final class SettingsHelpPresenter {
 
         let visibleFrame = window.screen?.visibleFrame ?? window.frame
         let maximumWidth = min(280, visibleFrame.width - SidePanelSupport.Metrics.screenPadding * 2)
-        let content = Text(help)
+        let content = help
             .font(.footnote)
             .foregroundStyle(.primary)
             .fixedSize(horizontal: false, vertical: true)

@@ -159,9 +159,7 @@ struct UsageSummaryView: View {
 
     private var hoverContext: UsageHeatmapHoverContext? {
         // 详情面板由控制器显示, SwiftUI 这里只负责传递屏幕坐标和数据
-        guard let hoverSelection,
-              let column = hoverSelection.currentColumn(in: days),
-              let period = hoverSelection.period(in: days, weeks: weeks, mode: mode) else { return nil }
+        guard let (column, period) = hoverSelection?.resolve(in: days, weeks: weeks, mode: mode) else { return nil }
         return UsageHeatmapHoverContext(
             period: period,
             mode: mode,
@@ -173,7 +171,7 @@ struct UsageSummaryView: View {
     }
 
     private func clearMissingHoverSelection(in days: [UsageHeatmapDay?]) {
-        guard let hoverSelection, hoverSelection.day(in: days) == nil else { return }
+        guard let hoverSelection, hoverSelection.index(in: days) == nil else { return }
         withAnimation(Metrics.statusAnimation) {
             self.hoverSelection = nil
         }

@@ -6,7 +6,6 @@ nonisolated enum CodexWeekGrid {
 
     static func dates(
         columnCount: Int,
-        endingDaysAgo: Int = 0,
         today: Date = Date(),
         calendar: Calendar = .current
     ) -> [Date?] {
@@ -14,12 +13,7 @@ nonisolated enum CodexWeekGrid {
             return []
         }
 
-        let todayStart = calendar.startOfDay(for: today)
-        let lastVisibleDate = calendar.date(
-            byAdding: .day,
-            value: -max(endingDaysAgo, 0),
-            to: todayStart
-        ) ?? todayStart
+        let lastVisibleDate = calendar.startOfDay(for: today)
         let currentWeekStart = sundayStartOfWeek(containing: lastVisibleDate, calendar: calendar)
         guard let firstWeekStart = calendar.date(
             byAdding: .weekOfYear,

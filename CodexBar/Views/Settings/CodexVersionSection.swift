@@ -1,19 +1,26 @@
 import AppKit
 import SwiftUI
 
-/// 分别展示安装版本和 Codex 后台服务运行版本, 只重连当前客户端
+/// 分别展示安装版本和 Codex 后台服务运行版本
 struct CodexVersionSection: View {
-    @EnvironmentObject private var animationState: SettingsWindowAnimationState
     @Environment(\.contentAnimationsEnabled) private var allowsAnimations
+    @Environment(\.colorScheme) private var colorScheme
     let snapshot: CodexVersionSnapshot
     let connectionInfo: CodexServerConnectionInfo?
-    let isReconnecting: Bool
-    let isBusy: Bool
+    let connectionAction: CodexStatusViewModel.ConnectionAction?
+    let isRefreshing: Bool
+    let restartFailure: String?
     let onReconnect: () -> Void
-    @State private var isExpanded = false
+    let onRestart: () -> Void
+    @State private(set) var isExpanded = false
     @State private var copiedPathResetTasks: [String: Task<Void, Never>] = [:]
 
+    private var isConnected: Bool {
+        connectionInfo != nil
+    }
+
     var body: some View {
+        let connectionAnimation = allowsAnimations ? Metrics.statusAnimation : nil
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
                 HStack(spacing: 10) {
@@ -26,15 +33,29 @@ struct CodexVersionSection: View {
                 .contentShape(Rectangle())
                 .onTapGesture(perform: toggleDetails)
 
-                reconnectButton
+                connectionButton(
+                    icon: "cable.coaxial",
+                    label: connectionAction == .reconnect ? "settings.codex.connection.status.reconnecting" : "settings.codex.connection.action.reconnect",
+                    action: onReconnect
+                )
+
+                connectionButton(
+                    icon: "power",
+                    label: connectionAction == .restart ? "settings.codex.connection.status.restarting" : "settings.codex.connection.action.restart",
+                    action: onRestart
+                )
 
                 Button(action: toggleDetails) {
                     HStack(spacing: Metrics.controlSpacing) {
                         Spacer(minLength: 0)
 
                         if !isExpanded {
-                            if let connectionInfo {
+                            if isConnected {
                                 Text("settings.codex.daemon.title")
+                            }
+                            if let restartFailure {
+                                restartFailureBadge(restartFailure, verticalPadding: 1.5)
+                            } else if let connectionInfo {
                                 Text(connectionInfo.version)
                                     .monospacedDigit()
                             } else {
@@ -50,11 +71,13 @@ struct CodexVersionSection: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .animation(connectionAnimation, value: isConnected)
             }
 
             SettingsDrawerLayout(progress: isExpanded ? 1 : 0) {
                 VStack(alignment: .leading, spacing: Metrics.rowSpacing) {
                     daemonRow
+                        .animation(connectionAnimation, value: isConnected)
 
                     ForEach(snapshot.installedItems) { item in
                         codexVersionRow(icon: item.source == .standalone ? "terminal" : "app.badge", item: item)
@@ -78,20 +101,13 @@ struct CodexVersionSection: View {
         }
     }
 
-    private var reconnectButton: some View {
-        let isWorking = isBusy || isReconnecting
-        let isEnabled = !isWorking
-        let label: LocalizedStringKey = isReconnecting
-            ? "settings.codex.connection.status.reconnecting"
-            : "settings.codex.connection.action.reconnect"
-
-        return Button {
-            onReconnect()
-        } label: {
-            let icon = Image(systemName: "cable.coaxial")
+    private func connectionButton(icon name: String, label: LocalizedStringKey, action: @escaping () -> Void) -> some View {
+        let isWorking = isRefreshing || connectionAction != nil
+        return Button(action: action) {
+            let icon = Image(systemName: name)
             Group {
-                if !animationState.allowsAnimations || !isWorking {
-                    // 隐藏时移除动画分支, 同时停止 phaseAnimator 和持续符号效果
+                if !allowsAnimations || !isWorking {
+                    // 关闭动画或隐藏窗口时移除动画分支, 同时停止 phaseAnimator 和持续符号效果
                     icon
                 } else if #available(macOS 26.0, *) {
                     // DrawOn 保持激活会停在隐藏状态, 交替阶段才能持续重复绘制
@@ -109,45 +125,64 @@ struct CodexVersionSection: View {
         }
         .buttonStyle(.plain)
         .controlSize(.small)
-        .foregroundStyle(isEnabled ? Color.accentColor : Color.secondary)
-        .disabled(!isEnabled)
+        .foregroundStyle(isWorking ? Color.secondary : Color.accentColor)
+        .disabled(isWorking)
         .help(label)
     }
 
     private var daemonRow: some View {
-        VStack(alignment: .trailing, spacing: 3) {
+        VStack(alignment: .trailing, spacing: 0) {
             HStack(alignment: .top, spacing: Metrics.controlSpacing) {
                 Image(systemName: "cpu")
-                    .frame(width: Metrics.iconWidth)
+                    .frame(width: Metrics.iconWidth, height: Metrics.iconWidth)
                     .foregroundStyle(.tint)
                 Text("settings.codex.daemon.title")
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 28)
 
-                if let info = connectionInfo {
-                    HStack(spacing: 12) {
-                        Text("settings.codex.daemon.in-use")
-                            .font(SettingsRowMetrics.badgeFont)
-                            .foregroundStyle(Color.green)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .liquidGlassCapsule(tint: Color.green)
+                HStack(spacing: 12) {
+                    if let restartFailure {
+                        restartFailureBadge(restartFailure, verticalPadding: 2)
+                    } else if isConnected {
+                        daemonBadge("settings.codex.daemon.in-use", tint: .green, verticalPadding: 2)
+                    }
 
+                    if let info = connectionInfo {
                         Text(info.version)
                             .monospacedDigit()
                             .foregroundStyle(Color.codexSecondaryLabel)
                             .numericTransition(value: info.version)
+                    } else {
+                        Text("settings.codex.daemon.disconnected")
+                            .foregroundStyle(.secondary)
                     }
-                } else {
-                    Text("settings.codex.daemon.disconnected")
-                        .foregroundStyle(.secondary)
                 }
             }
 
-            if let info = connectionInfo {
-                copyablePath(info.socketPath, key: "shared")
+            SettingsDrawerLayout(progress: isConnected ? 1 : 0) {
+                copyablePath(connectionInfo?.socketPath, key: "shared")
+                    .padding(.top, 3)
             }
+            .clipped()
+            .allowsHitTesting(isConnected)
         }
+    }
+
+    private func restartFailureBadge(_ message: String, verticalPadding: CGFloat) -> some View {
+        let tint = colorScheme == .dark ? Color.orange : Color.red.mix(with: .black, by: 0.25)
+        return daemonBadge("settings.codex.connection.status.restart-failed", tint: tint, verticalPadding: verticalPadding)
+            .contentShape(Rectangle())
+            .modifier(SettingsHoverHelp(text: Text(verbatim: message)))
+    }
+
+    private func daemonBadge(_ title: LocalizedStringKey, tint: Color, verticalPadding: CGFloat) -> some View {
+        Text(title)
+            .font(SettingsRowMetrics.badgeFont)
+            .lineLimit(1)
+            .foregroundStyle(tint)
+            .padding(.horizontal, 6)
+            .padding(.vertical, verticalPadding)
+            .liquidGlassCapsule(tint: tint)
     }
 
     private func codexVersionRow(icon: String, item: CodexVersionItem) -> some View {
@@ -179,10 +214,12 @@ struct CodexVersionSection: View {
         .animation(Metrics.statusAnimation, value: item.path)
     }
 
-    private func copyablePath(_ path: String, key: String) -> some View {
+    private func copyablePath(_ path: String?, key: String) -> some View {
         CopyablePathText(path: path, isCopied: copiedPathResetTasks[key] != nil)
             .padding(.leading, Metrics.iconWidth + Metrics.controlSpacing)
-            .onTapGesture { copyPathToPasteboard(path, key: key) }
+            .onTapGesture {
+                if let path { copyPathToPasteboard(path, key: key) }
+            }
     }
 
     private func copyPathToPasteboard(_ path: String, key: String) {
@@ -208,23 +245,26 @@ struct CodexVersionSection: View {
 
 /// 路径复制后保持同一布局宽度, 避免 `已复制` 状态造成跳动
 private struct CopyablePathText: View {
-    let path: String
+    let path: String?
     let isCopied: Bool
 
     var body: some View {
         ZStack(alignment: .trailing) {
-            Text(path)
-                .font(SettingsRowMetrics.captionFont)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .opacity(isCopied ? 0 : 1)
+            if let path {
+                Text(path)
+                    .font(SettingsRowMetrics.captionFont)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .opacity(isCopied ? 0 : 1)
+            }
 
+            // 断开连接后保留隐藏的文字, 让抽屉收起时仍可测量单行高度
             Text("common.status.copied")
                 .font(SettingsRowMetrics.captionFont)
                 .foregroundStyle(Color.green)
                 .lineLimit(1)
-                .opacity(isCopied ? 1 : 0)
+                .opacity(path != nil && isCopied ? 1 : 0)
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
         .animation(.codexStatus, value: isCopied)

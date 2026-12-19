@@ -3569,6 +3569,22 @@
         }
       }
     },
+    "codex.daemon.busy" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Codex is busy. Try again when the current operation finishes."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Codex 繁忙，请稍后重试"
+          }
+        }
+      }
+    },
     "codex.daemon.command-failed" : {
       "localizations" : {
         "en" : {
@@ -3612,7 +3628,39 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Codex 后台服务无法连接"
+            "value" : "Codex 服务无法连接"
+          }
+        }
+      }
+    },
+    "codex.daemon.restart-failed" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Failed to restart Codex Daemon (%d)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Codex 服务重启失败 (%d)"
+          }
+        }
+      }
+    },
+    "codex.daemon.restart-timeout" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Codex Daemon restart timed out"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Codex 服务重启超时"
           }
         }
       }
@@ -3628,7 +3676,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Codex 后台服务启动超时"
+            "value" : "Codex 服务启动超时"
           }
         }
       }
@@ -3645,6 +3693,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Codex 不支持后台服务"
+          }
+        }
+      }
+    },
+    "codex.daemon.unsupported-restart" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Codex does not support restarts"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Codex 不支持重启"
           }
         }
       }
@@ -6865,6 +6929,22 @@
         }
       }
     },
+    "settings.codex.connection.action.restart" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restart"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重启服务"
+          }
+        }
+      }
+    },
     "settings.codex.connection.status.reconnecting" : {
       "localizations" : {
         "en" : {
@@ -6877,6 +6957,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在重新连接"
+          }
+        }
+      }
+    },
+    "settings.codex.connection.status.restart-failed" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Failed to start"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "启动失败"
+          }
+        }
+      }
+    },
+    "settings.codex.connection.status.restarting" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restarting Codex Daemon"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在重启 Codex 后台服务"
           }
         }
       }
@@ -7021,6 +7133,54 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Codex Desktop 后台服务"
+          }
+        }
+      }
+    },
+    "settings.codex.restart.action" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restart"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重启"
+          }
+        }
+      }
+    },
+    "settings.codex.restart.confirmation.message" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All clients connected to this daemon will disconnect. Running tasks may be interrupted."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所有连接到此服务的客户端都会断开，正在运行的任务可能会中断。"
+          }
+        }
+      }
+    },
+    "settings.codex.restart.confirmation.title" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restart Codex Daemon?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重启 Codex 后台服务？"
           }
         }
       }

@@ -15,22 +15,19 @@ nonisolated struct UsageHeatmapHoverContext: Equatable {
 nonisolated struct UsageHeatmapSelection: Equatable {
     let dateID: String
 
-    func day(in days: [UsageHeatmapDay?]) -> UsageHeatmapDay? {
-        days.lazy.compactMap(\.self).first { $0.id == dateID }
+    func index(in days: [UsageHeatmapDay?]) -> Int? {
+        days.firstIndex { $0?.id == dateID }
     }
 
-    func currentColumn(in days: [UsageHeatmapDay?]) -> Int? {
-        days.firstIndex { $0?.id == dateID }.map { $0 / CodexWeekGrid.rowCount }
-    }
-
-    func period(in days: [UsageHeatmapDay?], weeks: [UsageHeatmapPeriod?], mode: UsageHeatmapMode) -> UsageHeatmapPeriod? {
-        guard let index = days.firstIndex(where: { $0?.id == dateID }) else { return nil }
+    func resolve(in days: [UsageHeatmapDay?], weeks: [UsageHeatmapPeriod?], mode: UsageHeatmapMode) -> (column: Int, period: UsageHeatmapPeriod)? {
+        guard let index = index(in: days), let day = days[index] else { return nil }
+        let column = index / CodexWeekGrid.rowCount
         switch mode {
         case .daily:
-            return days[index].map { UsageHeatmapPeriod(day: $0) }
+            return (column, UsageHeatmapPeriod(day: day))
         case .weekly:
-            let column = index / CodexWeekGrid.rowCount
-            return weeks.indices.contains(column) ? weeks[column] : nil
+            guard weeks.indices.contains(column), let week = weeks[column] else { return nil }
+            return (column, week)
         }
     }
 
@@ -135,16 +132,7 @@ struct UsageHeatmap: View {
             lastDate = visibleWeeks.last?.endDate
         }
         guard let firstDate, let lastDate else { return nil }
-        let firstText = localDayText(firstDate)
-        let lastText = localDayText(lastDate)
-        return String(localized: "date-range.closed", defaultValue: "\(firstText)\(lastText)")
-    }
-
-    private func localDayText(_ dayKey: String) -> String {
-        guard let date = CodexDateFormat.dayDate(from: dayKey) else {
-            return dayKey
-        }
-        return CodexDateFormat.localDayDisplayString(from: date)
+        return String(localized: "date-range.closed", defaultValue: "\(firstDate)\(lastDate)")
     }
 }
 
@@ -259,28 +247,27 @@ struct UsageHeatmapGrid: View {
         if displayedMode == .weekly, weeks.indices.contains(column), let week = weeks[column] {
             let filledRows = week.filledRowCount(peakTokens: peakWeeklyTokens)
             let isFilled = row >= Metrics.rowCount - filledRows
-            let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            shape
-                .fill(
-                    isFilled
-                        ? (colorScheme == .dark ? CodexDarkPalette.heatmap : Color.blue).opacity(0.82)
-                        : (colorScheme == .dark ? CodexDarkPalette.raisedSurface.opacity(0.70) : Color.secondary.opacity(0.09))
-                )
-                .overlay {
-                    shape
-                        .fill(
-                            isFilled
-                                ? (colorScheme == .dark ? Color.white.opacity(0.25) : Color.black.opacity(0.25))
-                                : CodexDarkPalette.heatmap.opacity(0.20)
-                        )
-                        .opacity(isHovered ? 1 : 0)
-                        .animation(.snappy(duration: 0.14), value: isHovered)
-                        .allowsHitTesting(false)
-                }
+            UsageHeatmapSquare(
+                fill: isFilled ? .weekly : .unfilled(week.tokenState),
+                isHovered: false,
+                cornerRadius: cornerRadius
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(
+                        isFilled
+                            ? (colorScheme == .dark ? Color.white.opacity(0.25) : Color.black.opacity(0.25))
+                            : CodexDarkPalette.heatmap.opacity(0.20)
+                    )
+                    .opacity(isHovered ? 1 : 0)
+                    .animation(.snappy(duration: 0.14), value: isHovered)
+                    .allowsHitTesting(false)
+            }
         } else if displayedMode == .daily, let day {
             UsageHeatmapSquare(
-                tokenState: day.tokenState,
-                percent: Double(day.tokensForHeatmap) / Double(peakDailyTokens),
+                fill: day.tokensForHeatmap > 0
+                    ? .daily(Double(day.tokensForHeatmap) / Double(peakDailyTokens))
+                    : .unfilled(day.tokenState),
                 isHovered: isHovered,
                 cornerRadius: cornerRadius
             )
@@ -548,10 +535,20 @@ private struct HeatmapJellySquare<Content: View>: View {
     }
 }
 
-/// 日视图用透明度表示用量强度
+/// 日视图用透明度表示用量, 周视图用填充行数表示用量
 private struct UsageHeatmapSquare: View {
-    let tokenState: UsageHeatmapTokenState
-    let percent: Double
+    enum Fill: Equatable {
+        case missing
+        case empty
+        case daily(Double)
+        case weekly
+
+        static func unfilled(_ state: UsageHeatmapTokenState) -> Self {
+            state.count == nil ? .missing : .empty
+        }
+    }
+
+    let fill: Fill
     let isHovered: Bool
     let cornerRadius: CGFloat
     @Environment(\.colorScheme) private var colorScheme
@@ -570,41 +567,40 @@ private struct UsageHeatmapSquare: View {
             .animation(.snappy(duration: 0.14), value: isHovered)
     }
 
-    private var clampedPercent: Double {
-        min(max(percent, 0), 1)
-    }
-
     private var fillColor: Color {
-        guard tokenState.count != nil else {
+        let accent = colorScheme == .dark ? CodexDarkPalette.heatmap : Color.blue
+        switch fill {
+        case .missing:
             return Color.secondary.opacity(isHovered ? 0.12 : 0.05)
-        }
-        guard (tokenState.count ?? 0) > 0 else {
+        case .empty:
             return colorScheme == .dark
                 ? CodexDarkPalette.raisedSurface.opacity(isHovered ? 1 : 0.70)
                 : Color.blue.opacity(isHovered ? 0.16 : 0.08)
+        case let .daily(percent):
+            let intensity = pow(min(max(percent, 0), 1), 0.62)
+            let opacity = 0.18 + intensity * 0.68
+            return accent.opacity(isHovered ? min(opacity + 0.10, 1.0) : opacity)
+        case .weekly:
+            return accent.opacity(0.82)
         }
-
-        let intensity = pow(clampedPercent, 0.62)
-        let opacity = 0.18 + intensity * 0.68
-        return (colorScheme == .dark ? CodexDarkPalette.heatmap : Color.blue)
-            .opacity(isHovered ? min(opacity + 0.10, 1.0) : opacity)
     }
 
     private var borderColor: Color {
+        if fill == .weekly { return .clear }
         if colorScheme == .dark {
             return isHovered ? CodexDarkPalette.heatmap.opacity(0.55) : Color.clear
         }
-        guard tokenState.count != nil else {
+        if fill == .missing {
             return Color.secondary.opacity(isHovered ? 0.42 : 0.12)
         }
         if isHovered {
             return Color.blue.opacity(0.78)
         }
 
-        return Color.blue.opacity((tokenState.count ?? 0) > 0 ? 0.18 : 0.10)
+        return Color.blue.opacity(fill == .empty ? 0.10 : 0.18)
     }
 
     private var shadowColor: Color {
-        colorScheme == .dark || tokenState.count == nil ? Color.clear : Color.blue.opacity(0.22)
+        colorScheme == .dark || fill == .missing || fill == .weekly ? Color.clear : Color.blue.opacity(0.22)
     }
 }

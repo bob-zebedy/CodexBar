@@ -775,11 +775,13 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             return
         }
 
-        if context != nil {
-            hideSideDetailPanels(except: heatmapDetailPanelController, immediate: false)
+        guard let context else {
+            heatmapDetailPanelController.hide()
+            return
         }
 
-        heatmapDetailPanelController.update(
+        hideSideDetailPanels(except: heatmapDetailPanelController, immediate: false)
+        heatmapDetailPanelController.show(
             context: context,
             relativeTo: menuSurfaceWindow,
             contentView: menuSurfaceContentView

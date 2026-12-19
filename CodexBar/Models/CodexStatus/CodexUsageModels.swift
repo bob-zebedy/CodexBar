@@ -1,5 +1,3 @@
-import Foundation
-
 /// account/usage 可以只返回汇总, 不提供每日明细
 nonisolated struct AccountUsageResponse: Decodable {
     let summary: UsageSummary
@@ -39,8 +37,7 @@ nonisolated struct CodexUsageSnapshot: Equatable {
         }
     }
 
-    func tokenCount(on date: Date) -> Int? {
-        let startDate = CodexDateFormat.dayString(from: date)
-        return tokensByDate?[startDate]
+    func tokenCount(on dayKey: String) -> Int? {
+        tokensByDate?[dayKey]
     }
 }

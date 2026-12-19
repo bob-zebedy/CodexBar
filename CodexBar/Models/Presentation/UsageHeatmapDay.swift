@@ -39,7 +39,6 @@ nonisolated struct UsageHeatmapDay: Equatable, Identifiable {
         columnCount: Int,
         today: Date
     ) -> [UsageHeatmapDay?] {
-        let todayTokenCount = usage?.tokenCount(on: today)
         let hasDailyUsageBuckets = usage?.hasDailyUsageBuckets == true
         let todayString = CodexDateFormat.dayString(from: today)
 
@@ -55,12 +54,10 @@ nonisolated struct UsageHeatmapDay: Equatable, Identifiable {
             let startDate = CodexDateFormat.dayString(from: date)
             let tokenState: UsageHeatmapTokenState = if !hasDailyUsageBuckets {
                 .unavailable
-            } else if startDate == todayString, let todayTokenCount {
-                .available(todayTokenCount)
-            } else if startDate == todayString {
-                .pending
+            } else if let count = usage?.tokenCount(on: startDate) {
+                .available(count)
             } else {
-                .available(usage?.tokenCount(on: date) ?? 0)
+                startDate == todayString ? .pending : .available(0)
             }
             return UsageHeatmapDay(
                 startDate: startDate,

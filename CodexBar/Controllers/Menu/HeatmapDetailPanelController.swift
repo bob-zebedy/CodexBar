@@ -35,24 +35,6 @@ final class HeatmapDetailPanelController {
         contentHost.containsScreenPoint(screenPoint)
     }
 
-    func update(
-        context: UsageHeatmapHoverContext?,
-        relativeTo menuSurfaceWindow: NSWindow?,
-        contentView: NSView?
-    ) {
-        guard let context else {
-            hide()
-            return
-        }
-
-        guard let menuSurfaceWindow else {
-            hide(immediate: true)
-            return
-        }
-
-        show(context: context, relativeTo: menuSurfaceWindow, contentView: contentView)
-    }
-
     func hide(immediate: Bool = false) {
         cancelHideTask()
         visibilityGeneration += 1
@@ -113,10 +95,10 @@ final class HeatmapDetailPanelController {
 
     // MARK: - 悬停详情与入场动画
 
-    private func show(
+    func show(
         context: UsageHeatmapHoverContext,
         relativeTo menuSurfaceWindow: NSWindow,
-        contentView: NSView?
+        contentView: NSView
     ) {
         cancelHideTask()
 
@@ -329,7 +311,7 @@ final class HeatmapDetailPanelController {
     private func panelPosition(
         for panelSize: CGSize,
         relativeTo menuSurfaceWindow: NSWindow,
-        contentView: NSView?,
+        contentView: NSView,
         alignmentScreenFrame: CGRect?,
         preferredSide: SidePanelSide
     ) -> SidePanelPosition {

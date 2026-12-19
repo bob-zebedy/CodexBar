@@ -1,15 +1,17 @@
 import Foundation
 import os
 
-/// App 启动和连接恢复共用的准备流程, 有时间上限, 只启动明确缺失的 Codex 后台服务
+/// 启动和连接恢复只补启缺失的服务, 重启必须由设置页单独确认
 actor AppServerStartup {
     private let environment: [String: String]
     private let installations: CodexInstallations?
     private let probeConnection: @Sendable () throws -> Void
     private let commandTimeout: TimeInterval
+    private let restartTimeout: TimeInterval
     private let readinessAttempts: Int
     private var onFirstReady: (@MainActor @Sendable () -> Void)?
-    enum Trigger { case automatic, manual }
+    enum Trigger { case automatic, manual, confirmedRestart }
+    private enum Command: String { case start, restart }
 
     private let now: @Sendable () -> ContinuousClock.Instant
     private var lastFailure: (any Error)?
@@ -24,6 +26,7 @@ actor AppServerStartup {
         environment: [String: String] = CodexPaths.environment,
         installations: CodexInstallations? = nil,
         commandTimeout: TimeInterval = 15,
+        restartTimeout: TimeInterval = 720,
         readinessAttempts: Int = 10,
         probeConnection: (@Sendable () throws -> Void)? = nil,
         now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
@@ -34,6 +37,7 @@ actor AppServerStartup {
         self.environment = environment
         self.installations = installations
         self.commandTimeout = commandTimeout
+        self.restartTimeout = restartTimeout
         self.readinessAttempts = max(1, readinessAttempts)
         self.probeConnection = probeConnection ?? {
             let connection = try AppServerSession(socketURL: socketURL, logStorage: nil, connectionName: "startup")
@@ -64,9 +68,17 @@ actor AppServerStartup {
         try Task.checkCancellation()
         let operation: (id: UUID, task: Task<Void, any Error>)
         if let inFlight {
+            // 启动成功不能当作重启成功, 也不排队重复执行重启
+            guard trigger != .confirmedRestart else { throw StartupError.busy }
             operation = inFlight
         } else {
-            operation = (UUID(), Task { try await self.startIfAbsent(trigger: trigger) })
+            operation = (UUID(), Task {
+                if trigger == .confirmedRestart {
+                    try await self.restart()
+                } else {
+                    try await self.startIfAbsent(trigger: trigger)
+                }
+            })
             inFlight = operation
         }
         let waiter = UUID()
@@ -130,7 +142,7 @@ actor AppServerStartup {
             automaticAttempts += 1
         }
         retryAfter = now().advanced(by: .seconds(60))
-        let executable = try await supportedExecutable()
+        let executable = try await supportedExecutable(for: .start)
         try Task.checkCancellation()
         // 能力检测期间其他客户端可能已经启动服务
         do {
@@ -164,7 +176,23 @@ actor AppServerStartup {
         }
     }
 
-    private func supportedExecutable() async throws -> URL {
+    private func restart() async throws {
+        guard unfinishedProcess?.isRunning != true else { throw StartupError.busy }
+        let executable = try await supportedExecutable(for: .restart)
+        try Task.checkCancellation()
+        // CLI 可能先等待管理锁, 再等待旧服务退出, 不能套用启动命令的短超时
+        let result = await BoundedProcess.runAsync(
+            executable: executable, arguments: ["app-server", "daemon", "restart"],
+            timeout: restartTimeout, environment: environment
+        )
+        unfinishedProcess = result.runningProcess
+        try Task.checkCancellation()
+        guard !result.timedOut else { throw StartupError.restartTimeout }
+        guard result.exitCode == 0 else { throw StartupError.restartFailed(result.exitCode) }
+        try verifyConnectionReadiness()
+    }
+
+    private func supportedExecutable(for command: Command) async throws -> URL {
         let installations = installations ?? CodexPaths.resolveInstallations(environment: environment)
         let paths = [installations.standalonePath, installations.bundledPath].compactMap(\.self)
         guard !paths.isEmpty else { throw StartupError.notInstalled }
@@ -184,24 +212,28 @@ actor AppServerStartup {
             hasSupportedVersion = true
             let result = await BoundedProcess.runAsync(
                 executable: executable,
-                arguments: ["app-server", "daemon", "start", "--help"],
+                arguments: ["app-server", "daemon", command.rawValue, "--help"],
                 timeout: 2.5,
                 environment: environment
             )
             unfinishedProcess = result.runningProcess
             try Task.checkCancellation()
             guard result.runningProcess == nil else { throw StartupError.notReady }
-            if result.exitCode == 0, result.output.contains("daemon start") {
+            if result.exitCode == 0, result.output.contains("daemon \(command.rawValue)") {
                 return executable
             }
         }
         guard hasSupportedVersion else { throw AppServerError.unsupportedVersion(minimum: CodexVersionReader.minimumAppServerVersion) }
-        throw StartupError.unsupportedCommand
+        throw command == .start ? StartupError.unsupportedCommand : StartupError.unsupportedRestart
     }
 
     nonisolated enum StartupError: LocalizedError {
         case notInstalled
         case unsupportedCommand
+        case unsupportedRestart
+        case busy
+        case restartTimeout
+        case restartFailed(Int32)
         case timeout
         case commandFailed(Int32)
         case notReady
@@ -223,6 +255,14 @@ actor AppServerStartup {
                 String(localized: "codex.daemon.not-installed")
             case .unsupportedCommand:
                 String(localized: "codex.daemon.unsupported-command")
+            case .unsupportedRestart:
+                String(localized: "codex.daemon.unsupported-restart")
+            case .busy:
+                String(localized: "codex.daemon.busy")
+            case .restartTimeout:
+                String(localized: "codex.daemon.restart-timeout")
+            case let .restartFailed(code):
+                String(localized: "codex.daemon.restart-failed", defaultValue: "\(code)")
             case .timeout:
                 String(localized: "codex.daemon.timeout")
             case let .commandFailed(code):

@@ -56,7 +56,8 @@ final class CodexStatusViewModel: ObservableObject {
     /// 额度刷新完成后触发统计维护, 沿用本次刷新的触发来源
     private(set) var lastRefreshTrigger: LogTrigger = .launch
 
-    @Published private(set) var isReconnecting = false
+    enum ConnectionAction { case reconnect, restart }
+    @Published private(set) var connectionAction: ConnectionAction?
 
     var autoRefreshIntervalSeconds: TimeInterval {
         refreshIntervalOption.seconds
@@ -152,7 +153,7 @@ final class CodexStatusViewModel: ObservableObject {
     }
 
     func refresh(trigger: LogTrigger) {
-        guard !isRefreshing, !isReconnecting else {
+        guard !isRefreshing, connectionAction == nil else {
             return
         }
 
@@ -243,7 +244,7 @@ final class CodexStatusViewModel: ObservableObject {
     private func scheduleNotificationRefresh() {
         notificationRefreshTask?.cancel()
         notificationRefreshTask = nil
-        guard !isRefreshing, !isReconnecting, let deadline = notificationSchedule.readyAt else { return }
+        guard !isRefreshing, connectionAction == nil, let deadline = notificationSchedule.readyAt else { return }
         notificationRefreshTask = Task { @MainActor [weak self] in
             do { try await ContinuousClock().sleep(until: deadline) } catch { return }
             guard let self, !Task.isCancelled else { return }
@@ -254,7 +255,7 @@ final class CodexStatusViewModel: ObservableObject {
 
     /// 自动兑换后必须再核对一次额度, 已有刷新或重连时先记下这次请求
     func refreshAfterCurrent(trigger: LogTrigger) {
-        guard isRefreshing || isReconnecting else {
+        guard isRefreshing || connectionAction != nil else {
             refresh(trigger: trigger)
             return
         }
@@ -336,16 +337,16 @@ final class CodexStatusViewModel: ObservableObject {
         }
     }
 
-    // MARK: - 连接信息与手动重连
+    // MARK: - 连接信息与手动操作
 
     func refreshCodexConnectionInfo() {
-        guard !isReconnecting else {
+        guard connectionAction == nil else {
             return
         }
         let generation = connectionInfoGeneration
         Task {
             let info = await service.currentConnectionInfo()
-            guard generation == connectionInfoGeneration, !isReconnecting else {
+            guard generation == connectionInfoGeneration, connectionAction == nil else {
                 return
             }
             codexConnectionInfo = info
@@ -353,33 +354,14 @@ final class CodexStatusViewModel: ObservableObject {
     }
 
     func reconnectCodex() async {
-        guard !isRefreshing, !isReconnecting else {
-            return
-        }
+        guard !isRefreshing, connectionAction == nil else { return }
 
-        isReconnecting = true
-        notificationRefreshTask?.cancel()
-        notificationRefreshTask = nil
-        notificationSchedule = AccountNotificationSchedule()
-        codexConnectionInfo = nil
-        snapshot = nil
-        loadState = .loading
-        connectionInfoGeneration &+= 1
-        var didReconnect = false
-        defer {
-            isReconnecting = false
-            let trigger = pendingForcedRefreshTrigger
-            pendingForcedRefreshTrigger = nil
-            if didReconnect || trigger != nil {
-                refresh(trigger: trigger ?? .manual)
-            } else {
-                scheduleNotificationRefresh()
-            }
-        }
+        connectionAction = .reconnect
+        clearConnectionState()
 
         do {
             codexConnectionInfo = try await service.reconnect()
-            didReconnect = true
+            finishConnectionAction(refreshAccount: true)
         } catch {
             loadState = switch error {
             case let error as AppServerStartup.StartupError where error.isMissingInstallation: .notInstalled
@@ -387,6 +369,43 @@ final class CodexStatusViewModel: ObservableObject {
             case let AppServerError.unsupportedVersion(minimum): .unsupportedVersion(minimum: minimum)
             default: .initializationFailed
             }
+            finishConnectionAction(refreshAccount: false)
+        }
+    }
+
+    func restartDaemon() async throws {
+        // 确认弹窗打开期间可能已经开始了另一轮刷新
+        guard !isRefreshing, connectionAction == nil else { throw AppServerStartup.StartupError.busy }
+        connectionAction = .restart
+        do {
+            try await service.restartDaemon()
+        } catch {
+            finishConnectionAction(refreshAccount: false)
+            throw error
+        }
+
+        clearConnectionState()
+        finishConnectionAction(refreshAccount: true)
+    }
+
+    private func clearConnectionState() {
+        notificationRefreshTask?.cancel()
+        notificationRefreshTask = nil
+        notificationSchedule = AccountNotificationSchedule()
+        codexConnectionInfo = nil
+        snapshot = nil
+        loadState = .loading
+        connectionInfoGeneration &+= 1
+    }
+
+    private func finishConnectionAction(refreshAccount: Bool) {
+        connectionAction = nil
+        let trigger = pendingForcedRefreshTrigger
+        pendingForcedRefreshTrigger = nil
+        if refreshAccount || trigger != nil {
+            refresh(trigger: trigger ?? .manual)
+        } else {
+            scheduleNotificationRefresh()
         }
     }
 
