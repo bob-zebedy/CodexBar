@@ -47,8 +47,8 @@ struct ActivityLiveLabelTests {
         #expect(item.liveCompletionLabel == ActivityLiveLabel("action-completed", detail: ActivityLiveLabel("actions-read").text, symbolName: "terminal"))
     }
 
-    @Test(arguments: ["git", "git, ls"])
-    func parsedCommandLabelsAreLocalized(names: String) {
+    @Test func parsedCommandLabelsAreLocalized() {
+        let names = "git, ls"
         #expect(ActivityLiveLabel("executing-tool", detail: names).text == String(localized: "activity.live.executing-named-tool", defaultValue: "\(names)"))
         #expect(ActivityLiveLabel("command-completed", detail: names).text == String(localized: "activity.live.named-command-completed", defaultValue: "\(names)"))
         #expect(ActivityLiveLabel("command-failed", detail: names).text == String(localized: "activity.live.named-command-failed", defaultValue: "\(names)"))
@@ -136,18 +136,18 @@ struct ActivityLiveLabelTests {
     }
 
     @Test(arguments: [
-        (#""type":"webSearch","action":{"type":"search"}"#, "web-search"),
-        (#""type":"webSearch","action":{"type":"openPage"}"#, "web-open"),
-        (#""type":"webSearch","action":{"type":"findInPage"}"#, "web-find"),
-        (#""type":"webSearch""#, "web-browse"),
-        (#""type":"webSearch","action":{"type":"future"}"#, "web-browse"),
-        (#""type":"imageView""#, "image-view")
-    ], ["completed", "failed", "declined"])
-    func namedOperationsPreserveResultText(example: (fields: String, actionKey: String), status: String) throws {
+        (#""type":"webSearch","action":{"type":"search"}"#, "completed", "web-search"),
+        (#""type":"webSearch","action":{"type":"openPage"}"#, "failed", "web-open"),
+        (#""type":"webSearch","action":{"type":"findInPage"}"#, "declined", "web-find"),
+        (#""type":"webSearch""#, "completed", "web-browse"),
+        (#""type":"webSearch","action":{"type":"future"}"#, "declined", "web-browse"),
+        (#""type":"imageView""#, "failed", "image-view")
+    ])
+    func namedOperationsPreserveResultText(fields: String, status: String, actionKey: String) throws {
         let item = try TestFixtures.decode(ActivityItem.self, """
-        {"id":"operation",\(example.fields),"status":"\(status)"}
+        {"id":"operation",\(fields),"status":"\(status)"}
         """)
-        let expected = ActivityLiveLabel("action-" + status, detail: ActivityLiveLabel(example.actionKey).text)
+        let expected = ActivityLiveLabel("action-" + status, detail: ActivityLiveLabel(actionKey).text)
         #expect(item.liveCompletionLabel?.detail == expected.detail)
         #expect(item.liveCompletionLabel?.text == expected.text)
     }

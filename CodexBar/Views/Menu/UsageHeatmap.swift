@@ -246,19 +246,20 @@ struct UsageHeatmapGrid: View {
         let isHovered = displayedMode == mode && selection?.highlights(column: column, row: row, in: days, mode: mode) == true
         if displayedMode == .weekly, weeks.indices.contains(column), let week = weeks[column] {
             let filledRows = week.filledRowCount(peakTokens: peakWeeklyTokens)
-            let isFilled = row >= Metrics.rowCount - filledRows
+            let fill: UsageHeatmapSquare.Fill = row >= Metrics.rowCount - filledRows ? .weekly : .unfilled(week.tokenState)
+            let hoverColor: Color = switch fill {
+            case .weekly: (colorScheme == .dark ? Color.white : Color.black).opacity(0.25)
+            case .pending: colorScheme.heatmapPendingTint.opacity(0.10)
+            default: CodexDarkPalette.heatmap.opacity(0.20)
+            }
             UsageHeatmapSquare(
-                fill: isFilled ? .weekly : .unfilled(week.tokenState),
+                fill: fill,
                 isHovered: false,
                 cornerRadius: cornerRadius
             )
             .overlay {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(
-                        isFilled
-                            ? (colorScheme == .dark ? Color.white.opacity(0.25) : Color.black.opacity(0.25))
-                            : CodexDarkPalette.heatmap.opacity(0.20)
-                    )
+                    .fill(hoverColor)
                     .opacity(isHovered ? 1 : 0)
                     .animation(.snappy(duration: 0.14), value: isHovered)
                     .allowsHitTesting(false)
@@ -539,12 +540,17 @@ private struct HeatmapJellySquare<Content: View>: View {
 private struct UsageHeatmapSquare: View {
     enum Fill: Equatable {
         case missing
+        case pending
         case empty
         case daily(Double)
         case weekly
 
         static func unfilled(_ state: UsageHeatmapTokenState) -> Self {
-            state.count == nil ? .missing : .empty
+            switch state {
+            case .unavailable: .missing
+            case .pending: .pending
+            case .available: .empty
+            }
         }
     }
 
@@ -572,6 +578,9 @@ private struct UsageHeatmapSquare: View {
         switch fill {
         case .missing:
             return Color.secondary.opacity(isHovered ? 0.12 : 0.05)
+        case .pending:
+            let opacity = colorScheme == .dark ? 0.38 : 0.12
+            return colorScheme.heatmapPendingTint.opacity(isHovered ? opacity + 0.08 : opacity)
         case .empty:
             return colorScheme == .dark
                 ? CodexDarkPalette.raisedSurface.opacity(isHovered ? 1 : 0.70)
@@ -587,6 +596,10 @@ private struct UsageHeatmapSquare: View {
 
     private var borderColor: Color {
         if fill == .weekly { return .clear }
+        if fill == .pending {
+            if isHovered { return colorScheme.heatmapPendingTint.opacity(0.55) }
+            return colorScheme == .dark ? .clear : colorScheme.heatmapPendingTint.opacity(0.24)
+        }
         if colorScheme == .dark {
             return isHovered ? CodexDarkPalette.heatmap.opacity(0.55) : Color.clear
         }
@@ -601,6 +614,12 @@ private struct UsageHeatmapSquare: View {
     }
 
     private var shadowColor: Color {
-        colorScheme == .dark || fill == .missing || fill == .weekly ? Color.clear : Color.blue.opacity(0.22)
+        colorScheme == .dark || fill == .missing || fill == .pending || fill == .weekly ? Color.clear : Color.blue.opacity(0.22)
+    }
+}
+
+private extension ColorScheme {
+    var heatmapPendingTint: Color {
+        self == .dark ? CodexDarkPalette.heatmapPending : .purple
     }
 }

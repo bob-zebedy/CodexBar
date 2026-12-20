@@ -505,14 +505,18 @@ struct ActivityTaskTests {
         #expect(unmatched.snapshot.activeSubagentCount == nil)
     }
 
-    @Test func approvalRequestImmediatelyWaitsWithoutReviewerContext() {
-        var task = makeTask(TestFixtures.event())
+    @Test func approvalWaitSurvivesRepeatedRequestsAndExecutionProgress() {
+        var task = makeTask()
         let request = TestFixtures.event(.approvalRequested)
         let enteredWaiting = task.recordApprovalRequest(from: request)
         #expect(enteredWaiting)
         #expect(task.state == .waitingForApproval)
         let repeated = task.recordApprovalRequest(from: request)
         #expect(!repeated)
+        #expect(task.state == .waitingForApproval)
+        task.resumeExecution(from: TestFixtures.event(.toolCompleted))
+        #expect(task.state == .waitingForApproval)
+        task.resumeExecution(from: TestFixtures.event(.toolCompleted, at: TestFixtures.now.addingTimeInterval(0.001)))
         #expect(task.state == .waitingForApproval)
     }
 
@@ -552,15 +556,6 @@ struct ActivityTaskTests {
         #expect(task.state == .waitingForApproval)
         task.finishExecution(ActivityExecutionKey(agentThreadID: nil, turnID: "turn-a"), at: progress)
         #expect(!task.acceptsExecutionEvent(TestFixtures.event(.toolStarted, at: progress.addingTimeInterval(1))))
-    }
-
-    @Test func executionProgressDoesNotDismissApproval() {
-        var task = makeTask()
-        _ = task.recordApprovalRequest(from: TestFixtures.event(.approvalRequested))
-        task.resumeExecution(from: TestFixtures.event(.toolCompleted))
-        #expect(task.state == .waitingForApproval)
-        task.resumeExecution(from: TestFixtures.event(.toolCompleted, at: TestFixtures.now.addingTimeInterval(0.001)))
-        #expect(task.state == .waitingForApproval)
     }
 
     private func makeTask(_ event: ActivityDataRecord = TestFixtures.event()) -> ActivityTask {

@@ -29,12 +29,6 @@ struct AppServerRPCTests {
         #expect(missing.isThreadUnavailable(for: "thread-a"))
         #expect(!missing.isThreadUnavailable(for: "thread-b"))
         #expect(missing.isProtocolOrParameterFailure)
-        for code in [-32700, -32602, -32603] {
-            let error = AppServerError.serverError(AppServerRPCError(
-                code: code, message: "no rollout found for thread id thread-a", data: nil
-            ))
-            #expect(!error.isThreadUnavailable(for: "thread-a"))
-        }
         let invalid = AppServerError.serverError(AppServerRPCError(code: -32600, message: "invalid request", data: nil))
         #expect(!invalid.isThreadUnavailable(for: "thread-a"))
         #expect(invalid.isProtocolOrParameterFailure)
@@ -74,7 +68,12 @@ struct AppServerRPCTests {
     }
 
     @Test(arguments: [nil, -32700, -32602, -32601, -32603, 0] as [Int?])
-    func providerErrorTypeRequiresMatchingRPCCode(code: Int?) {
+    func threadUnavailableErrorsRequireMatchingRPCCode(code: Int?) {
+        let missing = AppServerError.serverError(AppServerRPCError(
+            code: code, message: "no rollout found for thread id thread-a", data: nil
+        ))
+        #expect(!missing.isThreadUnavailable(for: "thread-a"))
+
         let error = AppServerError.serverError(AppServerRPCError(
             code: code, message: "本地化业务错误", data: Data(#"{"type":"modelProviderMismatch"}"#.utf8)
         ))

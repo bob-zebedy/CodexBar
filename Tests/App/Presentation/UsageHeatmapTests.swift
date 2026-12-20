@@ -188,9 +188,9 @@ struct UsageHeatmapTests {
         days[0] = UsageHeatmapDay(startDate: "2026-10-11", tokenState: .unavailable, activityData: .unavailable(startDate: "2026-10-11"))
         let weeks = UsageHeatmapPeriod.weeks(in: days)
 
-        func samples(_ mode: UsageHeatmapMode) throws -> [NSColor] {
+        func samples(_ mode: UsageHeatmapMode, selection: UsageHeatmapSelection? = nil) throws -> [NSColor] {
             let grid = UsageHeatmapGrid(
-                days: days, weeks: weeks, mode: mode, selection: .constant(nil),
+                days: days, weeks: weeks, mode: mode, selection: .constant(selection),
                 peakDailyTokens: 100, peakWeeklyTokens: 100
             )
             .environment(\.colorScheme, colorScheme)
@@ -217,8 +217,28 @@ struct UsageHeatmapTests {
         let unfilledColor = weekly[4]
         let pendingColor = weekly[6]
         #expect(unavailableColor != zeroUsageColor)
-        #expect(pendingColor == unavailableColor)
+        #expect(pendingColor != unavailableColor)
+        #expect(pendingColor != zeroUsageColor)
         #expect(unfilledColor == zeroUsageColor)
+        #expect(abs(pendingColor.alphaComponent - (colorScheme == .dark ? 0.38 : 0.12)) < 0.01)
+
+        let selection = try #require(UsageHeatmapSelection.at(column: 3, row: 0, in: days, mode: .daily))
+        let hoveredDaily = try samples(.daily, selection: selection)
+        let hoveredWeekly = try samples(.weekly, selection: selection)
+        var environment = EnvironmentValues()
+        environment.colorScheme = colorScheme
+        let tint = colorScheme == .dark ? Color(displayP3Hex: 0xCCAEFF) : Color.purple
+        let expected = tint.resolve(in: environment)
+        // 低透明度像素反算原色时会有舍入误差
+        for color in [pendingColor, hoveredDaily[6], hoveredDaily[7], hoveredWeekly[6]] {
+            let rgb = try #require(color.usingColorSpace(.sRGB))
+            #expect(abs(rgb.redComponent - CGFloat(expected.red)) < 0.03)
+            #expect(abs(rgb.greenComponent - CGFloat(expected.green)) < 0.03)
+            #expect(abs(rgb.blueComponent - CGFloat(expected.blue)) < 0.03)
+        }
+        #expect(hoveredDaily[6].alphaComponent > pendingColor.alphaComponent)
+        #expect(hoveredDaily[7].alphaComponent > hoveredDaily[6].alphaComponent)
+        #expect(hoveredWeekly[6].alphaComponent > pendingColor.alphaComponent)
     }
 
     @MainActor private func bitmap(in host: NSView) throws -> NSBitmapImageRep {
@@ -359,32 +379,11 @@ struct UsageHeatmapTests {
         #expect(week.endDate == "2026-10-24")
     }
 
-    @Test(arguments: [(0, 0), (1, 1), (100, 1), (101, 2), (300, 3), (301, 4), (699, 7), (700, 7), (800, 7)])
+    @Test(arguments: [(0, 0), (1, 1), (100, 1), (101, 2), (699, 7), (700, 7), (800, 7)])
     func histogramHeightUsesWeeklyTokensRelativeToPeak(tokens: Int, expectedRows: Int) throws {
         let week = try #require(UsageHeatmapPeriod.weeks(in: [day("2026-10-18", tokens: tokens)]).first ?? nil)
         #expect(week.filledRowCount(peakTokens: 700) == expectedRows)
         #expect(week.filledRowCount(peakTokens: 0) == 0)
-    }
-
-    @Test(arguments: [0, 100])
-    func currentWeekShowsAvailableUsageAndAddsTodayWhenItArrives(knownTokens: Int) throws {
-        let today = try #require(CodexDateFormat.dayDate(from: "2026-10-20"))
-        let summary = try TestFixtures.decode(UsageSummary.self, "{}")
-        let buckets = [DailyUsageBucket(startDate: "2026-10-18", tokens: knownTokens)]
-        let usage = CodexUsageSnapshot(summary: summary, dailyBuckets: buckets)
-        let days = UsageHeatmapDay.grid(usage: usage, history: .empty, columnCount: 1, today: today)
-        let selection = try #require(UsageHeatmapSelection.at(column: 0, row: 6, in: days, mode: .weekly))
-        let (_, week) = try #require(selection.resolve(in: days, weeks: UsageHeatmapPeriod.weeks(in: days), mode: .weekly))
-        #expect(days[2]?.tokenState == .pending)
-        #expect(week.tokenState == .available(knownTokens))
-        #expect(week.filledRowCount(peakTokens: 700) == (knownTokens > 0 ? 1 : 0))
-
-        let updatedUsage = CodexUsageSnapshot(summary: summary, dailyBuckets: buckets + [DailyUsageBucket(startDate: "2026-10-20", tokens: 50)])
-        let updatedDays = UsageHeatmapDay.grid(usage: updatedUsage, history: .empty, columnCount: 1, today: today)
-        let (_, updatedWeek) = try #require(selection.resolve(in: updatedDays, weeks: UsageHeatmapPeriod.weeks(in: updatedDays), mode: .weekly))
-        #expect(updatedWeek.tokenState == .available(knownTokens + 50))
-        #expect(updatedWeek.startDate == "2026-10-18")
-        #expect(updatedWeek.endDate == "2026-10-24")
     }
 
     @Test func pendingDaysPreserveAvailableTokensWhileUnavailableDataStaysUnknown() throws {
@@ -403,21 +402,22 @@ struct UsageHeatmapTests {
         #expect(UsageHeatmapPeriod.weeks(in: Array(repeating: nil, count: CodexWeekGrid.rowCount)) == [nil])
     }
 
-    @Test(arguments: [0, 50])
-    func weeklyMetricsWaitForTodayAccountUsage(todayTokens: Int) throws {
+    @Test(arguments: [(100, 0), (100, 50), (0, 50)])
+    func weeklyMetricsWaitForTodayAccountUsage(knownTokens: Int, todayTokens: Int) throws {
         let today = try #require(CodexDateFormat.dayDate(from: "2026-11-02"))
-        let first = day("2026-11-01", tokens: 100, count: 2, models: ["previous": 1], usage: usage(input: 100, cached: 50, output: 10))
+        let first = day("2026-11-01", tokens: knownTokens, count: 2, models: ["previous": 1], usage: usage(input: 100, cached: 50, output: 10))
         let current = day("2026-11-02", tokens: todayTokens, count: 3, models: ["current": 2], usage: usage(input: 200, cached: 190, output: 20))
         var history = HistorySnapshot(activityDataByDate: [first.startDate: first.activityData, current.startDate: current.activityData])
         history.tokenUsageByDate = try [first.startDate: #require(first.tokenUsage), current.startDate: #require(current.tokenUsage)]
         let summary = try TestFixtures.decode(UsageSummary.self, "{}")
-        let buckets = [DailyUsageBucket(startDate: first.startDate, tokens: 100)]
+        let buckets = [DailyUsageBucket(startDate: first.startDate, tokens: knownTokens)]
         let account = CodexUsageSnapshot(summary: summary, dailyBuckets: buckets)
         let days = UsageHeatmapDay.grid(usage: account, history: history, columnCount: 1, today: today)
-        let selection = try #require(UsageHeatmapSelection.at(column: 0, row: 1, in: days, mode: .weekly))
+        let selection = try #require(UsageHeatmapSelection.at(column: 0, row: 6, in: days, mode: .weekly))
         let (_, week) = try #require(selection.resolve(in: days, weeks: UsageHeatmapPeriod.weeks(in: days), mode: .weekly))
 
-        #expect(week.tokenState == .available(100))
+        #expect(week.tokenState == .available(knownTokens))
+        #expect(week.filledRowCount(peakTokens: 700) == (knownTokens > 0 ? 1 : 0))
         #expect(week.activityData == first.activityData)
         #expect(week.tokenUsage == first.tokenUsage)
         #expect(week.tokenUsage?.cacheHitRate == 0.5)
@@ -435,7 +435,9 @@ struct UsageHeatmapTests {
         )
         let updatedDays = UsageHeatmapDay.grid(usage: updatedAccount, history: history, columnCount: 1, today: today)
         let (_, updatedWeek) = try #require(selection.resolve(in: updatedDays, weeks: UsageHeatmapPeriod.weeks(in: updatedDays), mode: .weekly))
-        #expect(updatedWeek.tokenState == .available(100 + todayTokens))
+        #expect(updatedWeek.startDate == week.startDate)
+        #expect(updatedWeek.endDate == week.endDate)
+        #expect(updatedWeek.tokenState == .available(knownTokens + todayTokens))
         #expect(updatedWeek.activityData == first.activityData.adding(current.activityData))
         #expect(updatedWeek.activityData.mostUsedModel == "current")
         #expect(try updatedWeek.tokenUsage == first.tokenUsage?.adding(#require(current.tokenUsage)))

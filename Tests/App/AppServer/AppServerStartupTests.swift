@@ -446,16 +446,57 @@ struct AppServerStartupTests {
         #expect(try await waitForCondition(timeout: .seconds(2), pollInterval: .milliseconds(5)) { !model.isRefreshing })
         #expect(model.loadState == .notInstalled)
         #expect(model.snapshot == nil)
-        await model.reconnectCodex()
+        await model.performConnectionAction(.reconnect)
         #expect(model.loadState == .notInstalled)
+        let failure = CodexConnectionFailure.reconnect(AppServerStartup.StartupError.notInstalled.localizedDescription)
+        #expect(model.connectionFailure == failure)
         ready.withLock { $0 = true }
         model.refresh(trigger: .manual)
         #expect(try await waitForCondition(timeout: .seconds(2), pollInterval: .milliseconds(5)) { !model.isRefreshing })
         #expect(model.loadState == .notLoggedIn)
+        #expect(model.connectionFailure == failure)
+        model.clearConnectionFailure()
+        #expect(model.connectionFailure == nil)
         try server.finish()
     }
 
-    // MARK: - 设置页确认重启
+    // MARK: - 设置页重连与重启
+
+    @Test func reconnectReplacesPreviousFailureAndClearsOnSuccess() async throws {
+        let directory = try TestDirectory()
+        defer { try? directory.remove() }
+        let preferences = try TestPreferences()
+        defer { preferences.remove() }
+        let denied = OSAllocatedUnfairLock(initialState: true)
+        let server = try AppServerWebSocketFixture { peer in
+            try peer.completeInitialization()
+            for _ in 0 ..< 2 {
+                let account = try peer.readMessage()
+                try peer.reply(to: account, result: ["account": NSNull()])
+            }
+        }
+        defer { server.close() }
+        let startup = AppServerStartup(
+            environment: ["HOME": directory.url.path], installations: .init(standalonePath: nil, bundledPath: nil),
+            probeConnection: {
+                if denied.withLock({ $0 }) { throw AppServerConnectionError(code: EACCES) }
+            }
+        )
+        let service = CodexStatusService(socketURL: server.url, logStorage: nil, startup: startup)
+        let model = CodexStatusViewModel(service: service, defaults: preferences.defaults)
+        await model.performConnectionAction(.restart)
+        #expect(model.connectionFailure == .restart(AppServerStartup.StartupError.notInstalled.localizedDescription))
+        await model.performConnectionAction(.reconnect)
+        #expect(model.connectionFailure == .reconnect(String(localized: "settings.codex.connection.error.permission")))
+        #expect(model.loadState == .initializationFailed)
+        denied.withLock { $0 = false }
+        await model.performConnectionAction(.reconnect)
+        try #require(try await waitForCondition(timeout: .seconds(3), pollInterval: .milliseconds(5)) { !model.isRefreshing })
+        #expect(model.connectionFailure == nil)
+        #expect(model.codexConnectionInfo != nil)
+        #expect(model.loadState == .notLoggedIn)
+        try server.finish()
+    }
 
     @Test func confirmedRestartRunsOnceAndRefreshesFromNewConnection() async throws {
         let directory = try TestDirectory()
@@ -486,28 +527,34 @@ struct AppServerStartupTests {
             }
         }
         defer { server.close() }
+        var phases: [AppServerStartup.RestartPhase] = []
         let startup = AppServerStartup(
             environment: ["HOME": directory.url.path], installations: .init(standalonePath: command.path, bundledPath: nil),
-            restartTimeout: 5, probeConnection: {}
+            restartTimeout: 5, probeConnection: {}, onDaemonRestart: { phases.append($0) }
         )
         let service = CodexStatusService(socketURL: server.url, logStorage: nil, startup: startup)
         let model = CodexStatusViewModel(service: service, defaults: preferences.defaults)
         model.refresh(trigger: .manual)
         try #require(try await waitForCondition(timeout: .seconds(3), pollInterval: .milliseconds(5)) { !model.isRefreshing })
         #expect(model.codexConnectionInfo?.version == "0.165.0")
-        let restart = Task { try await model.restartDaemon() }
+        #expect(phases.isEmpty)
+        let restart = Task { await model.performConnectionAction(.restart) }
         defer { restart.cancel() }
         try await directory.waitForFile("entered")
         #expect(model.connectionAction == .restart)
-        await #expect(throws: AppServerStartup.StartupError.self) { try await model.restartDaemon() }
+        await model.performConnectionAction(.restart)
         await #expect(throws: AppServerStartup.StartupError.self) { try await startup.ensureStarted(trigger: .confirmedRestart) }
-        await model.reconnectCodex()
+        await model.performConnectionAction(.reconnect)
+        #expect(model.connectionAction == .restart)
         model.refresh(trigger: .auto)
         #expect(!model.isRefreshing)
+        #expect(phases == [.started])
         _ = try directory.write("ready", to: "release")
-        try await restart.value
+        await restart.value
+        #expect(phases == [.started, .succeeded])
         try #require(try await waitForCondition(timeout: .seconds(3), pollInterval: .milliseconds(5)) { !model.isRefreshing })
         #expect(model.connectionAction == nil)
+        #expect(model.connectionFailure == nil)
         #expect(model.codexConnectionInfo?.version == "0.179.0")
         #expect(model.loadState == .notLoggedIn)
         #expect(try String(contentsOf: directory.url.appendingPathComponent("calls"), encoding: .utf8) == """
@@ -518,7 +565,48 @@ struct AppServerStartupTests {
         try server.finish()
     }
 
-    @Test(arguments: ["unsupported", "failure", "timeout", "unavailable"])
+    @Test(arguments: [true, false])
+    func restartAndConnectionFailuresShareOneBadge(restarted: Bool) async throws {
+        let directory = try TestDirectory()
+        defer { try? directory.remove() }
+        let preferences = try TestPreferences()
+        defer { preferences.remove() }
+        let command = try Self.executable(in: directory, """
+        if [ "$4" = '--help' ]; then printf 'daemon restart'; exit 0; fi
+        exit \(restarted ? 0 : 7)
+        """)
+        let server = try AppServerWebSocketFixture { peer in
+            let request = try peer.readMessage()
+            try peer.reply(to: request, result: ["userAgent": "codex/0.164.0"])
+        }
+        defer { server.close() }
+        let startup = AppServerStartup(
+            environment: ["HOME": directory.url.path], installations: .init(standalonePath: command.path, bundledPath: nil),
+            probeConnection: {}
+        )
+        let service = CodexStatusService(socketURL: server.url, logStorage: nil, startup: startup)
+        let model = CodexStatusViewModel(service: service, defaults: preferences.defaults)
+        let restartReason = AppServerStartup.StartupError.restartFailed(7).localizedDescription
+        let connectionReason = AppServerError.unsupportedVersion(minimum: CodexVersionReader.minimumAppServerVersion).localizedDescription
+        await model.performConnectionAction(.restart)
+        if !restarted {
+            #expect(!model.isRefreshing)
+            #expect(model.connectionFailure == .restart(restartReason))
+            model.refresh(trigger: .accountNotification)
+        }
+        try #require(try await waitForCondition(timeout: .seconds(3), pollInterval: .milliseconds(5)) { !model.isRefreshing })
+        #expect(model.codexConnectionInfo == nil)
+        #expect(model.loadState == .unsupportedVersion(minimum: CodexVersionReader.minimumAppServerVersion))
+        if restarted {
+            #expect(model.connectionFailure == .reconnect(connectionReason, afterRestart: true))
+        } else {
+            #expect(model.connectionFailure == .restart(restartReason, reconnect: connectionReason))
+            #expect(model.connectionFailure?.message == restartReason + "\n" + connectionReason)
+        }
+        try server.finish()
+    }
+
+    @Test(arguments: ["unsupported", "failure", "timeout", "unavailable", "cancelled"])
     func restartFailureDoesNotRetryOrFallBackToStart(_ scenario: String) async throws {
         let directory = try TestDirectory()
         defer { try? directory.remove() }
@@ -528,20 +616,30 @@ struct AppServerStartupTests {
             exit 0
         fi
         printf '%s\\n' "$*" >> "$HOME/calls"
-        if [ "$SCENARIO" = timeout ]; then exec /bin/sleep 5; fi
+        if [ "$SCENARIO" = timeout ] || [ "$SCENARIO" = cancelled ]; then exec /bin/sleep 5; fi
         if [ "$SCENARIO" = failure ]; then exit 7; fi
         """)
+        var phases: [AppServerStartup.RestartPhase] = []
         let startup = AppServerStartup(
             environment: ["HOME": directory.url.path, "SCENARIO": scenario],
             installations: .init(standalonePath: command.path, bundledPath: nil),
-            restartTimeout: 0.5,
+            restartTimeout: scenario == "cancelled" ? 5 : 0.5,
             probeConnection: {
                 if scenario == "unavailable" { throw AppServerConnectionError(code: ECONNREFUSED) }
-            }
+            },
+            onDaemonRestart: { phases.append($0) }
         )
+        let restart = Task { try await startup.ensureStarted(trigger: .confirmedRestart) }
+        defer { restart.cancel() }
+        if scenario == "cancelled" {
+            try await directory.waitForFile("calls")
+            restart.cancel()
+        }
         do {
-            try await startup.ensureStarted(trigger: .confirmedRestart)
+            try await restart.value
             Issue.record("Expected restart failure")
+        } catch is CancellationError {
+            #expect(scenario == "cancelled")
         } catch AppServerStartup.StartupError.unsupportedRestart {
             #expect(scenario == "unsupported")
         } catch AppServerStartup.StartupError.restartFailed(7) {
@@ -553,8 +651,10 @@ struct AppServerStartupTests {
         }
         let calls = directory.url.appendingPathComponent("calls")
         if scenario == "unsupported" {
+            #expect(phases.isEmpty)
             #expect(!FileManager.default.fileExists(atPath: calls.path))
         } else {
+            #expect(phases == [.started, .failed])
             #expect(try String(contentsOf: calls, encoding: .utf8) == "app-server daemon restart\n")
         }
     }

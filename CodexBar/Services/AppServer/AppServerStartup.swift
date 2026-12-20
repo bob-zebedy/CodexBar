@@ -9,8 +9,10 @@ actor AppServerStartup {
     private let commandTimeout: TimeInterval
     private let restartTimeout: TimeInterval
     private let readinessAttempts: Int
+    private let onDaemonRestart: @MainActor @Sendable (RestartPhase) -> Void
     private var onFirstReady: (@MainActor @Sendable () -> Void)?
     enum Trigger { case automatic, manual, confirmedRestart }
+    enum RestartPhase: Sendable { case started, succeeded, failed }
     private enum Command: String { case start, restart }
 
     private let now: @Sendable () -> ContinuousClock.Instant
@@ -30,9 +32,11 @@ actor AppServerStartup {
         readinessAttempts: Int = 10,
         probeConnection: (@Sendable () throws -> Void)? = nil,
         now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
+        onDaemonRestart: @escaping @MainActor @Sendable (RestartPhase) -> Void = { _ in },
         onFirstReady: (@MainActor @Sendable () -> Void)? = nil
     ) {
         self.now = now
+        self.onDaemonRestart = onDaemonRestart
         self.onFirstReady = onFirstReady
         self.environment = environment
         self.installations = installations
@@ -179,6 +183,18 @@ actor AppServerStartup {
     private func restart() async throws {
         guard unfinishedProcess?.isRunning != true else { throw StartupError.busy }
         let executable = try await supportedExecutable(for: .restart)
+        try Task.checkCancellation()
+        await onDaemonRestart(.started)
+        do {
+            try await runRestart(executable: executable)
+            await onDaemonRestart(.succeeded)
+        } catch {
+            await onDaemonRestart(.failed)
+            throw error
+        }
+    }
+
+    private func runRestart(executable: URL) async throws {
         try Task.checkCancellation()
         // CLI 可能先等待管理锁, 再等待旧服务退出, 不能套用启动命令的短超时
         let result = await BoundedProcess.runAsync(

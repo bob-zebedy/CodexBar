@@ -228,24 +228,22 @@ struct HistoryAggregationTests {
 }
 
 struct HistoryMergeTests {
-    @Test func localDailyCountsReplaceCachedCountsEvenWhenLower() throws {
-        let local = TestFixtures.aggregate(events: 2, turns: 1)
-        let remote = try record(TestFixtures.aggregate(events: 4, turns: 2))
-        #expect(snapshot(local, [remote]).activityDataByDate[local.date]?.turnCount == 1)
-        #expect(snapshot(TestFixtures.aggregate(events: 6, turns: 3), [remote]).activityDataByDate[local.date]?.turnCount == 3)
-    }
-
-    @Test func localAndCachedDeviceCountOnceWhileOtherDevicesAdd() throws {
-        let local = TestFixtures.aggregate()
-        let remote = try record(TestFixtures.aggregate())
-        let otherDevice = try record(TestFixtures.aggregate(turns: 4), device: "other")
-        #expect(snapshot(local, [remote, otherDevice]).activityDataByDate[local.date]?.turnCount == 5)
-    }
-
-    @Test func remoteOnlyDaysRemainVisible() throws {
-        let remote = try record(TestFixtures.aggregate(turns: 4))
-        let result = HistorySnapshot(localActivityDataAggregates: [], syncedActivityDataRecords: [remote.id: remote], currentDeviceID: "device")
-        #expect(result.activityDataByDate[remote.date]?.turnCount == 4)
+    @Test(arguments: [
+        (nil as Int?, 0, 2), (1, 0, 1), (3, 0, 3), (1, 4, 5)
+    ])
+    func localCountsOverrideSameDeviceCacheAndAddOtherDevices(localTurns: Int?, otherTurns: Int, expected: Int) throws {
+        let cached = try record(TestFixtures.aggregate(events: 4, turns: 2))
+        var records = [cached.id: cached]
+        if otherTurns > 0 {
+            let other = try record(TestFixtures.aggregate(turns: otherTurns), device: "other")
+            records[other.id] = other
+        }
+        let snapshot = HistorySnapshot(
+            localActivityDataAggregates: localTurns.map { [TestFixtures.aggregate(events: $0 * 2, turns: $0)] } ?? [],
+            syncedActivityDataRecords: records,
+            currentDeviceID: "device"
+        )
+        #expect(snapshot.activityDataByDate[cached.date]?.turnCount == expected)
     }
 
     @Test func duplicateLocalDateOnlyInvalidatesThatDay() {
@@ -254,14 +252,6 @@ struct HistoryMergeTests {
         let result = HistorySnapshot(localActivityDataAggregates: [local, other, local], syncedActivityDataRecords: [:], currentDeviceID: "device")
         #expect(result.unavailableActivityDataDates == [local.date])
         #expect(result.activityDataByDate[other.date] == other.metrics)
-    }
-
-    private func snapshot(_ local: ActivityDataAggregate, _ remote: [ActivityDataSyncRecord]) -> HistorySnapshot {
-        HistorySnapshot(
-            localActivityDataAggregates: [local],
-            syncedActivityDataRecords: Dictionary(uniqueKeysWithValues: remote.map { ($0.id, $0) }),
-            currentDeviceID: "device"
-        )
     }
 }
 

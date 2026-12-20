@@ -76,20 +76,31 @@ struct AutoResetControllerTests {
         #expect(fixture.state.releasedAssertions == [1, 2])
     }
 
-    @Test func confirmedSuccessAfterDisableDoesNotRecreateSchedule() async throws {
+    @Test(arguments: [false, true])
+    func lateSuccessCannotRecreateScheduleOrConsumeCreditTwice(signedOut: Bool) async throws {
         let fixture = try ResetFixture()
         defer { fixture.stop() }
         let consume = ResetGate<ResetCreditConsumeResult>()
         fixture.state.consumeOverride = { await consume.wait() }
         fixture.controller.start()
         try #require(try await waitForCondition(timeout: .seconds(3), pollInterval: .milliseconds(1)) { fixture.state.consumeCount == 1 })
-        fixture.settings.setEnabled(false)
+        if signedOut {
+            fixture.outcomes.send(.notLoggedIn)
+        } else {
+            fixture.settings.setEnabled(false)
+        }
         consume.release(ResetCreditConsumeResult(outcome: .reset, refreshedRead: fixture.state.read))
         try #require(try await waitForCondition(timeout: .seconds(3), pollInterval: .milliseconds(1)) { fixture.state.activeAssertions.isEmpty })
         #expect(fixture.state.successes == 1)
         #expect(fixture.controller.scheduledDate == nil)
         #expect(fixture.controller.wakeDate == nil)
-        fixture.settings.setEnabled(true)
+        fixture.state.consumeOverride = nil
+        if signedOut {
+            try fixture.outcomes.send(.data(fixture.snapshot()))
+            fixture.controller.handleWake()
+        } else {
+            fixture.settings.setEnabled(true)
+        }
         try #require(try await waitForCondition(timeout: .seconds(3), pollInterval: .milliseconds(1)) { fixture.state.readCount >= 2 && fixture.state.activeAssertions.isEmpty })
         #expect(fixture.state.consumeCount == 1)
     }
@@ -247,25 +258,6 @@ struct AutoResetControllerTests {
         await settle()
         #expect(fixture.controller.wakeDate == wake)
         #expect(fixture.controller.scheduledDate == scheduled)
-    }
-
-    @Test func confirmedConsumptionAfterSignOutCannotRecreatePlanOrBeConsumedAgain() async throws {
-        let fixture = try ResetFixture()
-        defer { fixture.stop() }
-        let consume = ResetGate<ResetCreditConsumeResult>()
-        fixture.state.consumeOverride = { await consume.wait() }
-        fixture.controller.start()
-        try #require(try await waitForCondition(timeout: .seconds(3), pollInterval: .milliseconds(1)) { fixture.state.consumeCount == 1 })
-        fixture.outcomes.send(.notLoggedIn)
-        consume.release(ResetCreditConsumeResult(outcome: .reset, refreshedRead: fixture.state.read))
-        try #require(try await waitForCondition(timeout: .seconds(3), pollInterval: .milliseconds(1)) { fixture.state.activeAssertions.isEmpty })
-        #expect(fixture.state.successes == 1)
-        #expect(fixture.controller.wakeDate == nil)
-        fixture.state.consumeOverride = nil
-        try fixture.outcomes.send(.data(fixture.snapshot()))
-        fixture.controller.handleWake()
-        try #require(try await waitForCondition(timeout: .seconds(3), pollInterval: .milliseconds(1)) { fixture.state.readCount >= 2 && fixture.state.activeAssertions.isEmpty })
-        #expect(fixture.state.consumeCount == 1)
     }
 }
 

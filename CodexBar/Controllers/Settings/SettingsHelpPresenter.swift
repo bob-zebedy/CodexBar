@@ -73,6 +73,11 @@ final class SettingsHelpPresenter {
         observeDismissal(in: window)
     }
 
+    func updateIfVisible(_ help: Text) {
+        guard panel?.isVisible == true else { return }
+        show(help)
+    }
+
     func hide() {
         dismissObservers.removeAll()
         presentedAnchorFrame = nil

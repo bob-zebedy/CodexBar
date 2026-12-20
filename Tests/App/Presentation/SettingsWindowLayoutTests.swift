@@ -4,9 +4,19 @@ import Testing
 
 @MainActor
 struct SettingsWindowLayoutTests {
+    @Test func connectionHelpUsesOneLinePerDistinctCause() {
+        let timeout = String(localized: "settings.codex.connection.error.timeout")
+        let denied = String(localized: "settings.codex.connection.error.permission")
+        #expect(CodexConnectionFailure.reason(for: AppServerError.serverTimeout) == timeout)
+        #expect(CodexConnectionFailure.reason(for: AppServerConnectionError(code: EACCES)) == denied)
+        #expect(CodexConnectionFailure.restart(timeout, reconnect: timeout).message == timeout)
+        #expect(CodexConnectionFailure.restart(timeout, reconnect: denied).message == timeout + "\n" + denied)
+        #expect(CodexConnectionFailure.reconnect(denied).message == denied)
+    }
+
     @Test(arguments: [false, true])
     func versionRowPreservesTitlePositionAndCollapsedHeight(connected: Bool) {
-        func row(expanded: Bool = false, failure: String? = nil) -> NSHostingView<some View> {
+        func row(expanded: Bool = false, failure: CodexConnectionFailure? = nil) -> NSHostingView<some View> {
             let host = NSHostingView(rootView: versionSection(connected: connected, expanded: expanded, failure: failure))
             host.frame.size = host.fittingSize
             host.layoutSubtreeIfNeeded()
@@ -15,7 +25,6 @@ struct SettingsWindowLayoutTests {
 
         let collapsed = row()
         let expanded = row(expanded: true)
-        let failed = row(failure: String(repeating: "Restart failed ", count: 20))
         let adjacentRow = NSHostingView(
             rootView: PowerHelperInstallationStatusRow(status: .notInstalled)
                 .font(SettingsRowMetrics.bodyFont)
@@ -25,7 +34,11 @@ struct SettingsWindowLayoutTests {
         #expect(collapsed.firstBaselineOffsetFromTop > 0)
         #expect(expanded.frame.height > collapsed.frame.height)
         #expect(expanded.firstBaselineOffsetFromTop == collapsed.firstBaselineOffsetFromTop)
-        #expect(failed.frame.height == collapsed.frame.height)
+        let reason = String(repeating: "Connection failed ", count: 20)
+        for failure in [CodexConnectionFailure.reconnect(reason), .restart("Restart failed", reconnect: reason)] {
+            #expect(row(failure: failure).frame.height == collapsed.frame.height)
+            #expect(row(expanded: true, failure: failure).frame.height == expanded.frame.height)
+        }
     }
 
     @Test(arguments: [false, true])
@@ -59,11 +72,11 @@ struct SettingsWindowLayoutTests {
         }
     }
 
-    private func versionSection(connected: Bool, expanded: Bool, failure: String? = nil) -> some View {
+    private func versionSection(connected: Bool, expanded: Bool, failure: CodexConnectionFailure? = nil) -> some View {
         CodexVersionSection(
             snapshot: .empty,
             connectionInfo: connected ? CodexServerConnectionInfo(socketPath: "/tmp/demo.sock", version: "0.179.0") : nil,
-            connectionAction: nil, isRefreshing: false, restartFailure: failure,
+            connectionAction: nil, isRefreshing: false, connectionFailure: failure,
             onReconnect: {}, onRestart: {}, isExpanded: expanded
         )
         // 测试宿主可能显示本地化键, 用自然宽度避免长键换行掩盖标题位移

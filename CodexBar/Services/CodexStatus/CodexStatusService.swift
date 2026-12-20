@@ -39,6 +39,7 @@ nonisolated struct CodexFetchTrace {
     var usage: StepResult?
     var resetCredits: StepResult?
     var failureStage: FailureStage?
+    var connectionError: (any Error)?
 }
 
 nonisolated struct CodexFetchResult {
@@ -98,6 +99,7 @@ actor CodexStatusService {
             try await startup?.ensureStarted()
         } catch {
             trace.failureStage = .connect
+            trace.connectionError = error
             let outcome: CodexFetchOutcome = if (error as? AppServerStartup.StartupError)?.isMissingInstallation == true {
                 .notInstalled
             } else if case let AppServerError.unsupportedVersion(minimum) = error {
@@ -224,14 +226,16 @@ actor CodexStatusService {
         let initialAccountResponse: AccountReadResponse?
         do {
             (connection, initialAccountResponse) = try ensureConnection()
-        } catch AppServerError.authenticationRequired {
-            trace.failureStage = .account
-            return .authenticationRequired
-        } catch let AppServerError.unsupportedVersion(minimum) {
-            trace.failureStage = .connect
-            return .unsupportedVersion(minimum: minimum)
         } catch {
+            trace.connectionError = error
+            if case AppServerError.authenticationRequired = error {
+                trace.failureStage = .account
+                return .authenticationRequired
+            }
             trace.failureStage = .connect
+            if case let AppServerError.unsupportedVersion(minimum) = error {
+                return .unsupportedVersion(minimum: minimum)
+            }
             return .initializationFailed
         }
 
@@ -255,6 +259,7 @@ actor CodexStatusService {
                 AppLog.app.notice("codex 连接已失效: reason=transportError")
                 return resolveOutcome(allowRebuild: false, trace: &trace)
             }
+            trace.connectionError = error
             return .initializationFailed
         } catch {
             return .initializationFailed
@@ -524,6 +529,7 @@ actor CodexStatusService {
             session = try AccountSession(socketURL: socketURL, logStorage: logStorage)
         } catch {
             logStorage?.recordFailure(message: error.localizedDescription)
+            if case AppServerError.serverTimeout = error { throw error }
             throw AppServerError.serverConnectionClosed
         }
 
@@ -547,6 +553,7 @@ actor CodexStatusService {
                     defaultValue: "\(error.localizedDescription)"
                 )
             )
+            if case AppServerError.serverTimeout = error { throw error }
             throw AppServerError.serverConnectionClosed
         }
     }

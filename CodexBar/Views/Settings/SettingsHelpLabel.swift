@@ -35,6 +35,9 @@ struct SettingsHoverHelp: ViewModifier {
                     helpPresenter.hide()
                 }
             }
+            .onChange(of: text) { _, newText in
+                helpPresenter.updateIfVisible(newText)
+            }
             .onDisappear {
                 helpPresenter.hide()
             }

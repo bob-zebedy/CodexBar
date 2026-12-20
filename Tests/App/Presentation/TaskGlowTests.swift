@@ -3,9 +3,13 @@ import SwiftUI
 import Testing
 
 struct TaskGlowTests {
-    @Test(arguments: ["#", " ", "\t\n", "中文", "😀", "éß１２", "!@#$%^&*()"])
-    func nonAlphanumericInputPreservesSelectedColor(_ input: String) {
-        let selection = NSRange(location: 2, length: 2)
+    @Test(arguments: [
+        ("# \t\n中文😀éß１２!@$", NSRange(location: 2, length: 2)),
+        ("a", NSRange(location: 0, length: 0)),
+        ("a", NSRange(location: 2, length: 0)),
+        ("a", NSRange(location: 6, length: 0))
+    ])
+    func rejectedColorEditPreservesTextAndSelection(input: String, selection: NSRange) {
         let edit = correctedEdit(in: "123456", selection: selection, inserting: input)
         #expect(edit.text == "123456")
         #expect(edit.selection == selection)
@@ -15,14 +19,6 @@ struct TaskGlowTests {
         let edit = correctedEdit(in: "", selection: NSRange(location: 0, length: 0), inserting: " #a b-1😀2\t中e_f!78 ")
         #expect(edit.text == "AB12EF")
         #expect(edit.selection == NSRange(location: 6, length: 0))
-    }
-
-    @Test(arguments: [0, 2, 6])
-    func overflowPreservesColorAndSelection(_ cursor: Int) {
-        let selection = NSRange(location: cursor, length: 0)
-        let edit = correctedEdit(in: "123456", selection: selection, inserting: "a")
-        #expect(edit.text == "123456")
-        #expect(edit.selection == selection)
     }
 
     @Test func colorFormatterLimitsReplacementWithoutChangingSurroundingText() {
@@ -188,28 +184,19 @@ struct TaskGlowTests {
         }
     }
 
-    @Test(arguments: TaskGlowSettings.terminalDurationOptions)
-    func terminalDurationControlsGlowExpiration(_ duration: TimeInterval) {
-        let snapshot = completedSnapshot()
-        var presentation = TaskGlowPresentationState()
-        presentation.update(snapshot: snapshot, terminalEvents: [], isEnabled: true, acceptsBriefEvents: true, now: TestFixtures.now)
-        presentation.refresh(now: TestFixtures.now, terminalDuration: duration)
-        #expect(presentation.state == .completed)
-        #expect(presentation.terminal?.expiresAt == TestFixtures.now.addingTimeInterval(duration))
-        presentation.refresh(now: TestFixtures.now.addingTimeInterval(duration), terminalDuration: duration)
-        #expect(presentation.state == .hidden)
-        #expect(presentation.terminal == nil)
-    }
-
-    @Test func changingDurationPreservesEntranceAndWakeDoesNotReplayExpiredGlow() {
+    @Test(arguments: [15.0, 16.0])
+    func changingDurationPreservesEntranceAndExpiresOnTime(refreshAfter: TimeInterval) {
         var presentation = TaskGlowPresentationState()
         presentation.update(snapshot: completedSnapshot(), terminalEvents: [], isEnabled: true, acceptsBriefEvents: true, now: TestFixtures.now)
         presentation.refresh(now: TestFixtures.now, terminalDuration: 10)
+        #expect(presentation.state == .completed)
+        #expect(presentation.terminal?.expiresAt == TestFixtures.now.addingTimeInterval(10))
         presentation.refresh(now: TestFixtures.now.addingTimeInterval(2), terminalDuration: 15)
         #expect(presentation.terminal?.startedAt == TestFixtures.now)
         #expect(presentation.terminal?.expiresAt == TestFixtures.now.addingTimeInterval(15))
-        presentation.refresh(now: TestFixtures.now.addingTimeInterval(16), terminalDuration: 15)
+        presentation.refresh(now: TestFixtures.now.addingTimeInterval(refreshAfter), terminalDuration: 15)
         #expect(presentation.state == .hidden)
+        #expect(presentation.terminal == nil)
     }
 
     @Test func repeatedTerminalRefreshPreservesPresentationAndNewEventRestartsEntrance() throws {

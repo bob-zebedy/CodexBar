@@ -9,7 +9,7 @@ struct CodexVersionSection: View {
     let connectionInfo: CodexServerConnectionInfo?
     let connectionAction: CodexStatusViewModel.ConnectionAction?
     let isRefreshing: Bool
-    let restartFailure: String?
+    let connectionFailure: CodexConnectionFailure?
     let onReconnect: () -> Void
     let onRestart: () -> Void
     @State private(set) var isExpanded = false
@@ -53,8 +53,8 @@ struct CodexVersionSection: View {
                             if isConnected {
                                 Text("settings.codex.daemon.title")
                             }
-                            if let restartFailure {
-                                restartFailureBadge(restartFailure, verticalPadding: 1.5)
+                            if let connectionFailure {
+                                failureBadge(connectionFailure, verticalPadding: 1.5)
                             } else if let connectionInfo {
                                 Text(connectionInfo.version)
                                     .monospacedDigit()
@@ -141,8 +141,8 @@ struct CodexVersionSection: View {
                 Spacer(minLength: 28)
 
                 HStack(spacing: 12) {
-                    if let restartFailure {
-                        restartFailureBadge(restartFailure, verticalPadding: 2)
+                    if let connectionFailure {
+                        failureBadge(connectionFailure, verticalPadding: 2)
                     } else if isConnected {
                         daemonBadge("settings.codex.daemon.in-use", tint: .green, verticalPadding: 2)
                     }
@@ -168,11 +168,15 @@ struct CodexVersionSection: View {
         }
     }
 
-    private func restartFailureBadge(_ message: String, verticalPadding: CGFloat) -> some View {
+    private func failureBadge(_ failure: CodexConnectionFailure, verticalPadding: CGFloat) -> some View {
+        let title: LocalizedStringKey = switch failure {
+        case .restart: "settings.codex.connection.status.restart-failed"
+        case .reconnect: "settings.codex.connection.status.reconnect-failed"
+        }
         let tint = colorScheme == .dark ? Color.orange : Color.red.mix(with: .black, by: 0.25)
-        return daemonBadge("settings.codex.connection.status.restart-failed", tint: tint, verticalPadding: verticalPadding)
+        return daemonBadge(title, tint: tint, verticalPadding: verticalPadding)
             .contentShape(Rectangle())
-            .modifier(SettingsHoverHelp(text: Text(verbatim: message)))
+            .modifier(SettingsHoverHelp(text: Text(verbatim: failure.message)))
     }
 
     private func daemonBadge(_ title: LocalizedStringKey, tint: Color, verticalPadding: CGFloat) -> some View {

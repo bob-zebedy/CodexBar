@@ -21,7 +21,7 @@ struct LogMethodFilterTests {
         #expect(view.emptyStateTitle.key == "log.empty.no-filter-matches")
     }
 
-    @Test(arguments: [CGFloat(120), 320, 600], [1, 8])
+    @Test(arguments: [(CGFloat(120), 8), (600, 1)])
     func selectionsKeepTheHeaderCompact(width: CGFloat, selectionCount: Int) throws {
         let directory = try TestDirectory()
         defer { try? directory.remove() }

@@ -36,6 +36,7 @@ actor AppServerActivityReader {
     private var revision: UInt64 = 0
     private var latestUpdate: ActivityUpdate?
     private var isReconciliationComplete = false
+    private let onConnectionFailure: @MainActor @Sendable (any Error) -> Void
     private let onAccountChange: @MainActor @Sendable (AccountChange) -> Void
     private var pendingAccountChange: AccountChange?
     private let onBatch: @MainActor @Sendable (ActivityUpdate) -> Void
@@ -148,6 +149,7 @@ actor AppServerActivityReader {
         discoveryInterval: TimeInterval = 2,
         reconciliationClock: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
         waitBeforeReconnect: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        onConnectionFailure: @escaping @MainActor @Sendable (any Error) -> Void = { _ in },
         onAccountChange: @escaping @MainActor @Sendable (AccountChange) -> Void = { _ in },
         onBatch: @escaping @MainActor @Sendable (ActivityUpdate) -> Void
     ) {
@@ -163,6 +165,7 @@ actor AppServerActivityReader {
         self.discoveryInterval = discoveryInterval
         self.reconciliationClock = reconciliationClock
         self.waitBeforeReconnect = waitBeforeReconnect
+        self.onConnectionFailure = onConnectionFailure
         self.onAccountChange = onAccountChange
         self.onBatch = onBatch
     }
@@ -339,18 +342,6 @@ actor AppServerActivityReader {
         // 后续协议错误不能丢掉前面已取得的有效结果, 存储失败时保留队列供下一轮重试
         try? await publishPendingUpdates(generation: current)
         guard generation == current, isRunning else { return }
-        await disconnected()
-    }
-
-    private func completeDrains(_ result: ActivityEventDrainResult) {
-        let pending = drainWaiters
-        drainWaiters.removeAll()
-        for waiter in pending {
-            waiter.continuation.resume(returning: result)
-        }
-    }
-
-    private func disconnected() async {
         completeDrains(.sourceUnavailable)
         session?.closeImmediately()
         session = nil
@@ -358,6 +349,17 @@ actor AppServerActivityReader {
         clearConnectionTracking()
         if latestUpdate?.phase != .sourceUnavailable {
             await publish(.sourceUnavailable)
+        }
+        // 连续重试失败只发布一次不可用快照, 日志仍需区分断开和后续重连失败
+        guard generation == current, isRunning else { return }
+        await onConnectionFailure(error)
+    }
+
+    private func completeDrains(_ result: ActivityEventDrainResult) {
+        let pending = drainWaiters
+        drainWaiters.removeAll()
+        for waiter in pending {
+            waiter.continuation.resume(returning: result)
         }
     }
 

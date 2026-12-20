@@ -24,15 +24,18 @@ struct TaskGlowPreviewTests {
         #expect(preferences.defaults.dictionaryRepresentation() as NSDictionary == saved)
     }
 
-    @Test func completionDuringPreviewGetsFullDurationAfterReturnTransition() {
+    @Test func latestCompletionDuringPreviewGetsFullDurationAfterReturnTransition() {
         var state = enabledState()
         state.suspend(now: now)
         update(&state, snapshot: completed(at: 2), at: 2)
+        let latest = completed(at: 5)
+        update(&state, snapshot: latest, at: 5)
         state.refresh(now: time(60), terminalDuration: 15)
         #expect(state.state == .completed)
         #expect(state.isSuspended)
         state.resume(now: time(60.4))
         state.refresh(now: time(60), terminalDuration: 15)
+        #expect(state.terminal?.eventID == latest.latestTerminalEvent?.id)
         #expect(state.terminal?.startedAt == time(60.4))
         #expect(state.terminal?.expiresAt == time(75.4))
         state.refresh(now: time(75.4), terminalDuration: 15)
@@ -94,20 +97,6 @@ struct TaskGlowPreviewTests {
         state.refresh(now: time(20), terminalDuration: 15)
         #expect(state.state == .terminated)
         #expect(state.terminal?.eventID == termination.id)
-        #expect(state.terminal?.expiresAt == time(35))
-        state.refresh(now: time(35), terminalDuration: 15)
-        #expect(state.state == .hidden)
-    }
-
-    @Test func onlyLatestTerminalStateSurvivesPreview() {
-        var state = enabledState()
-        state.suspend(now: now)
-        update(&state, snapshot: completed(at: 2), at: 2)
-        let latest = completed(at: 5)
-        update(&state, snapshot: latest, at: 5)
-        state.resume(now: time(20))
-        state.refresh(now: time(20), terminalDuration: 15)
-        #expect(state.terminal?.eventID == latest.latestTerminalEvent?.id)
         #expect(state.terminal?.expiresAt == time(35))
         state.refresh(now: time(35), terminalDuration: 15)
         #expect(state.state == .hidden)

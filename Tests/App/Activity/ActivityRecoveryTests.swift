@@ -11,6 +11,7 @@ struct ActivityRecoveryTests {
         defer { await #expect(throws: Never.self) { try await storage.close() } }
         let delays = Mutex<[Duration]>([])
         var phases: [ActivityUpdate.Phase] = []
+        var failureCount = 0
         let reader = AppServerActivityReader(
             socketURL: URL(fileURLWithPath: "/tmp/\(UUID().uuidString).sock"), logStorage: storage,
             tokenUsageHistory: TokenUsageHistoryStore(directoryURL: directory.url),
@@ -21,12 +22,17 @@ struct ActivityRecoveryTests {
                 }
                 try await Task.sleep(for: count < 6 ? .milliseconds(10) : .seconds(60))
             },
+            onConnectionFailure: { _ in
+                #expect(phases == [.sourceUnavailable])
+                failureCount += 1
+            },
             onBatch: { phases.append($0.phase) }
         )
         defer { await reader.stop() }
         await reader.start()
         #expect(try await waitForCondition(timeout: .seconds(3), pollInterval: .milliseconds(5)) { delays.withLock { $0.count == 6 } })
         #expect(phases == [.sourceUnavailable])
+        #expect(failureCount == 6)
         #expect(delays.withLock { $0 } == [.seconds(3), .seconds(6), .seconds(12), .seconds(24), .seconds(60), .seconds(60)])
         let entries = try await storage.page().entries
         #expect(entries.filter { $0.status == .failure }.count == 1)
@@ -52,6 +58,8 @@ struct ActivityRecoveryTests {
         defer { server.close() }
         let delays = Mutex<[Duration]>([])
         var phases: [ActivityUpdate.Phase] = []
+        var log = ActivityConnectionLog()
+        var reasons: [ActivityConnectionLog.Reason] = []
         let reader = AppServerActivityReader(
             socketURL: socketURL, logStorage: nil,
             tokenUsageHistory: TokenUsageHistoryStore(directoryURL: directory.url),
@@ -65,17 +73,25 @@ struct ActivityRecoveryTests {
                 }
                 try await Task.sleep(for: count <= 3 ? .milliseconds(10) : .seconds(60))
             },
+            onConnectionFailure: { error in
+                if let reason = log.failed(error, hasConnected: phases.contains(.bootstrapEnd)) {
+                    reasons.append(reason)
+                }
+            },
             onBatch: { phases.append($0.phase) }
         )
         defer { await reader.stop() }
         await reader.start()
         #expect(try await waitForCondition(timeout: .seconds(3), pollInterval: .milliseconds(5)) { phases.contains(.bootstrapEnd) })
         #expect(phases == [.sourceUnavailable, .bootstrapStart, .bootstrapEnd])
+        #expect(log.connected() != nil)
+        #expect(log.restartChanged(.started, isConnected: true) == nil)
         try await Task.sleep(for: .milliseconds(150))
         release.signal()
         #expect(try await waitForCondition(timeout: .seconds(3), pollInterval: .milliseconds(5)) { delays.withLock { $0.count == 4 } })
         #expect(delays.withLock { $0 } == [.seconds(3), .seconds(6), .seconds(12), .seconds(3)])
         #expect(phases.last == .sourceUnavailable)
+        #expect(reasons == [.initialConnectionFailed, .daemonRestart])
         #expect(await reader.stop())
         try server.finish()
     }

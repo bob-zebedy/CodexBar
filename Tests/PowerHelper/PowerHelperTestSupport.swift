@@ -99,7 +99,6 @@ final class FakeSleepSystem: Sendable {
     struct State: Sendable {
         var disabled: Bool
         var writeExitCode: Int32
-        var readExitCode: Int32 = 0
         var scriptedReads: [(exitCode: Int32, value: Bool?)] = []
         var ignoresWrites = false
         var afterWrite: (@Sendable (Bool) -> Void)?
@@ -124,7 +123,7 @@ final class FakeSleepSystem: Sendable {
                     let read = $0.scriptedReads.removeFirst()
                     return (PmsetResult(exitCode: read.exitCode, output: ""), read.value)
                 }
-                return (PmsetResult(exitCode: $0.readExitCode, output: ""), $0.readExitCode == 0 ? $0.disabled : nil)
+                return (PmsetResult(exitCode: 0, output: ""), $0.disabled)
             }
         }, write: { [self] disabled in
             let ownership = store.record()?.state

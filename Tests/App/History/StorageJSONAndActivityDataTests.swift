@@ -2,20 +2,18 @@ import Foundation
 import Testing
 
 struct StorageJSONAndActivityDataTests {
-    @Test func millisecondTimestampsRemainStableAcrossRepeatedEncoding() throws {
+    @Test func millisecondTimestampsRoundTripWithoutDrift() throws {
         let base = Int64(TestFixtures.now.timeIntervalSince1970 * 1000)
-        for offset in 0 ..< 1000 {
-            let expected = base + Int64(offset)
-            let data = Data("{\"time\":\(expected)}".utf8)
-            let dates = try StorageJSON.decoder.decode([String: Date].self, from: data)
-            #expect(try StorageJSON.stableEncoder.encode(dates) == data)
-        }
+        let data = try JSONEncoder().encode(Array(base ..< base + 1000))
+        let dates = try StorageJSON.decoder.decode([Date].self, from: data)
+        #expect(try StorageJSON.stableEncoder.encode(dates) == data)
     }
 
-    @Test(arguments: ["PermissionRequest", "permission_request", "permission-request", "approval.requested", "future_event"])
-    func aliasesAndUnknownEventNamesAreNotAccepted(_ name: String) {
-        #expect(ActivityDataEventKind(eventName: name) == nil)
+    @Test func eventNamesRequireExactSpelling() {
         #expect(ActivityDataEventKind(eventName: "approvalRequested") == .approvalRequested)
+        for name in ["PermissionRequest", "permission_request", "permission-request", "approval.requested", "future_event"] {
+            #expect(ActivityDataEventKind(eventName: name) == nil)
+        }
     }
 
     @Test func eventDecodingToleratesMissingMetadataAndUnknownOrigins() throws {

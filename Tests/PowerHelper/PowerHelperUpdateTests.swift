@@ -36,26 +36,22 @@ struct PowerHelperUpdateTests {
         #expect(fixture.store.record()?.identifier == fixture.updateID)
     }
 
-    @Test func failedPersistenceDoesNotConsumeUpdateIdentifier() async throws {
+    @Test(arguments: [false, true])
+    func failedUpdateCanRetryWithoutConsumingIdentifier(readFails: Bool) async throws {
         let fixture = try PowerHelperFixture(disabled: true)
-        fixture.store.values.withLock { $0.failWrite = true }
+        if readFails {
+            fixture.system.values.withLock { $0.scriptedReads = [(-1, nil)] }
+        } else {
+            fixture.store.values.withLock { $0.failWrite = true }
+        }
         #expect(await fixture.update() != 0)
         #expect(fixture.store.record()?.identifier == nil)
         fixture.store.values.withLock { $0.failWrite = false }
         #expect(await fixture.update() == 0)
+        #expect(fixture.store.record()?.identifier == fixture.updateID)
         let writes = fixture.store.values.withLock { $0.writes }
         #expect(await fixture.update() == 0)
         #expect(fixture.store.values.withLock { $0.writes } == writes)
-        #expect(fixture.system.values.withLock { $0.writes }.isEmpty)
-    }
-
-    @Test func failedReadCannotCompleteUpdate() async throws {
-        let fixture = try PowerHelperFixture(disabled: true)
-        fixture.system.values.withLock { $0.readExitCode = -1 }
-        #expect(await fixture.update() != 0)
-        #expect(fixture.store.record()?.identifier == nil)
-        fixture.system.values.withLock { $0.readExitCode = 0 }
-        #expect(await fixture.update() == 0)
         #expect(fixture.system.values.withLock { $0.writes }.isEmpty)
     }
 }

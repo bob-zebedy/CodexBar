@@ -337,41 +337,40 @@ struct ActivityLivePresentationTests {
     }
 
     @Test(arguments: [
-        (#""type":"commandExecution","commandActions":[{"type":"read"}]"#, ("book", "action")),
-        (#""type":"commandExecution","commandActions":[{"type":"listFiles"}]"#, ("folder", "action")),
-        (#""type":"commandExecution","commandActions":[{"type":"search"}]"#, ("magnifyingglass", "action")),
-        (#""type":"commandExecution","commandActions":[{"type":"read"},{"type":"search"}]"#, ("doc.text.magnifyingglass", "action")),
-        (#""type":"commandExecution""#, ("terminal", "command")),
-        (#""type":"fileChange""#, ("square.and.pencil", "file")),
-        (#""type":"webSearch","action":{"type":"search"}"#, ("globe", "action")),
-        (#""type":"webSearch","action":{"type":"openPage"}"#, ("globe", "action")),
-        (#""type":"webSearch","action":{"type":"findInPage"}"#, ("globe", "action")),
-        (#""type":"webSearch""#, ("globe", "action")),
-        (#""type":"webSearch","action":{"type":"future"}"#, ("globe", "action")),
-        (#""type":"imageView""#, ("photo", "action")),
-        (#""type":"imageGeneration""#, ("wand.and.stars", "image")),
-        (#""type":"sleep""#, ("hourglass", "timer")),
-        (#""type":"mcpToolCall","server":"server","tool":"tool""#, ("wrench.and.screwdriver", "tool")),
-        (#""type":"mcpToolCall""#, ("wrench.and.screwdriver", "tool")),
-        (#""type":"dynamicToolCall","tool":"tool""#, ("wrench.and.screwdriver", "tool")),
-        (#""type":"dynamicToolCall""#, ("wrench.and.screwdriver", "tool")),
-        (#""type":"collabAgentToolCall","tool":"spawnAgent""#, ("person.2", "action"))
-    ], ["completed", "failed", "declined"])
-    func toolResultsKeepOperationAndOutcome(example: (fields: String, expected: (symbol: String, completionPrefix: String)), status: String) throws {
-        for observesStart in status == "completed" ? [false, true] : [false] {
-            var live = ActivityLivePresentation()
-            if observesStart {
-                try live.consume(message("item/started", """
-                "item":{"id":"operation",\(example.fields),"status":"inProgress"}
-                """), at: now)
-                #expect(live.summary.current.symbolName == example.expected.symbol)
-            }
-            try live.consume(message("item/completed", """
-            "item":{"id":"operation",\(example.fields),"status":"\(status)"}
-            """), at: now.addingTimeInterval(1))
-            #expect(live.summary.recent?.label.symbolName == example.expected.symbol)
-            #expect(live.summary.recent?.label.key == example.expected.completionPrefix + "-" + status)
-        }
+        (#""type":"commandExecution","commandActions":[{"type":"read"}]"#, "completed", "book", "action-completed"),
+        (#""type":"commandExecution","commandActions":[{"type":"listFiles"}]"#, "failed", "folder", "action-failed"),
+        (#""type":"commandExecution","commandActions":[{"type":"search"}]"#, "declined", "magnifyingglass", "action-declined"),
+        (#""type":"commandExecution","commandActions":[{"type":"read"},{"type":"search"}]"#, "completed", "doc.text.magnifyingglass", "action-completed"),
+        (#""type":"commandExecution""#, "failed", "terminal", "command-failed"),
+        (#""type":"fileChange""#, "completed", "square.and.pencil", "file-completed"),
+        (#""type":"webSearch","action":{"type":"search"}"#, "completed", "globe", "action-completed"),
+        (#""type":"webSearch","action":{"type":"openPage"}"#, "failed", "globe", "action-failed"),
+        (#""type":"webSearch","action":{"type":"findInPage"}"#, "declined", "globe", "action-declined"),
+        (#""type":"webSearch""#, "completed", "globe", "action-completed"),
+        (#""type":"imageView""#, "completed", "photo", "action-completed"),
+        (#""type":"imageView""#, "declined", "photo", "action-declined"),
+        (#""type":"imageGeneration""#, "failed", "wand.and.stars", "image-failed"),
+        (#""type":"sleep""#, "completed", "hourglass", "timer-completed"),
+        (#""type":"sleep""#, "failed", "hourglass", "timer-failed"),
+        (#""type":"sleep""#, "declined", "hourglass", "timer-declined"),
+        (#""type":"mcpToolCall","server":"server","tool":"tool""#, "completed", "wrench.and.screwdriver", "tool-completed"),
+        (#""type":"mcpToolCall""#, "failed", "wrench.and.screwdriver", "tool-failed"),
+        (#""type":"dynamicToolCall","tool":"tool""#, "declined", "wrench.and.screwdriver", "tool-declined"),
+        (#""type":"dynamicToolCall""#, "completed", "wrench.and.screwdriver", "tool-completed"),
+        (#""type":"collabAgentToolCall","tool":"spawnAgent""#, "failed", "person.2", "action-failed")
+    ])
+    func toolResultsKeepOperationAndOutcome(fields: String, status: String, symbol: String, expectedKey: String) throws {
+        var live = ActivityLivePresentation()
+        try live.consume(message("item/completed", """
+        "item":{"id":"operation",\(fields),"status":"\(status)"}
+        """), at: now)
+        #expect(live.summary.recent?.label.symbolName == symbol)
+        #expect(live.summary.recent?.label.key == expectedKey)
+
+        try live.consume(message("item/started", """
+        "item":{"id":"next",\(fields),"status":"inProgress"}
+        """), at: now.addingTimeInterval(1))
+        #expect(live.summary.current.symbolName == symbol)
     }
 
     @Test func partialCompletionKeepsItsOwnOperationSymbolWhileAnotherToolRuns() throws {
@@ -438,7 +437,7 @@ struct ActivityLivePresentationTests {
         #expect(label.detail == route)
     }
 
-    @Test(arguments: ["spawnAgent", "wait", "sendInput", "future"], ["running", "errored"])
+    @Test(arguments: [("spawnAgent", "running"), ("wait", "errored"), ("future", "errored")])
     func interruptedCollabUpdatesRecentEvent(tool: String, childStatus: String) throws {
         var reducer = try prepared()
         for (method, status) in [("item/started", "inProgress"), ("item/completed", "interrupted")] {

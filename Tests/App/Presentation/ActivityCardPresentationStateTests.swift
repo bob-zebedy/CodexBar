@@ -2,11 +2,14 @@ import Foundation
 import Testing
 
 struct ActivityCardPresentationStateTests {
-    @Test(arguments: [CodexLoadState.notInstalled, .initializationFailed, .notLoggedIn, .loaded], [false, true])
-    func unavailableTaskSectionReflectsInstallationState(loadState: CodexLoadState, hasTasks: Bool) {
+    @Test(arguments: [
+        (CodexLoadState.notInstalled, true, false), (.initializationFailed, false, true),
+        (.notLoggedIn, true, true), (.loaded, false, true)
+    ])
+    func unavailableTaskSectionReflectsInstallationState(loadState: CodexLoadState, hasTasks: Bool, showsUnavailable: Bool) {
         #expect(CodexStatusMenuView.showsActivitySection(
             loadState: loadState, hasActivityCenterContent: hasTasks, isSourceHealthy: false
-        ) == (loadState != .notInstalled))
+        ) == showsUnavailable)
         #expect(CodexStatusMenuView.showsActivitySection(
             loadState: loadState, hasActivityCenterContent: hasTasks, isSourceHealthy: true
         ) == hasTasks)

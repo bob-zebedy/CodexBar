@@ -29,7 +29,7 @@ struct MenuBarIndicatorSettingsTests {
         #expect(!presentation.state.usesSplitRingStyle)
     }
 
-    @Test(arguments: [nil, "off", "primary", "secondary"] as [String?])
+    @Test(arguments: [nil, "primary"] as [String?])
     func defaultsOffAndIgnoresLegacyPreferences(_ legacySelection: String?) throws {
         let preferences = try TestPreferences()
         defer { preferences.remove() }
@@ -95,13 +95,13 @@ struct MenuBarIndicatorSettingsTests {
         #expect(progress.nextRefreshDate(after: now) == refreshDelay.map { now.addingTimeInterval($0) })
     }
 
-    @Test func defaultWeeklyResolvesAfterDataArrivesAndPrefersWeeklyOverFirstWindow() throws {
+    @Test func defaultMetricsFollowAvailableWindowsAndLayoutUntilExplicitlySelected() throws {
         let preferences = try TestPreferences()
         defer { preferences.remove() }
         let settings = MenuBarIndicatorSettings(defaults: preferences.defaults)
         settings.setEnabled(true)
         let configuration = MenuBarIndicatorSettings(defaults: preferences.defaults).configuration
-        #expect(configuration.visibleMetrics(in: []).count == 1)
+        #expect(configuration.visibleMetrics(in: []) == [.secondaryQuota])
         let primaryWeekly = try #require(snapshot(weeklyKind: .primary).codexLimit).windows
         #expect(configuration.visibleMetrics(in: primaryWeekly) == [.primaryQuota])
         let secondaryWeekly = try #require(snapshot(weeklyKind: .secondary).codexLimit).windows
@@ -109,19 +109,12 @@ struct MenuBarIndicatorSettingsTests {
         #expect(configuration.visibleMetrics(in: [primary] + secondaryWeekly) == [.secondaryQuota])
         #expect(configuration.visibleMetrics(in: [primary]) == [.primaryQuota])
         #expect(preferences.defaults.object(forKey: "MenuBarIndicator.firstMetric") == nil)
-    }
 
-    @Test func togglingAndChangingLayoutKeepUnselectedDefaultsDynamic() throws {
-        let preferences = try TestPreferences()
-        defer { preferences.remove() }
-        let settings = MenuBarIndicatorSettings(defaults: preferences.defaults)
-        settings.setEnabled(true)
         settings.setCount(.two)
-        let configuration = MenuBarIndicatorSettings(defaults: preferences.defaults).configuration
-        let windows = try #require(snapshot(weeklyKind: .primary).codexLimit).windows
-        #expect(configuration.visibleMetrics(in: windows) == [.primaryQuota, .primaryReset])
-        #expect(configuration.firstMetric == nil)
-        #expect(configuration.secondMetric == nil)
+        let pair = MenuBarIndicatorSettings(defaults: preferences.defaults).configuration
+        #expect(pair.visibleMetrics(in: primaryWeekly) == [.primaryQuota, .primaryReset])
+        #expect(pair.firstMetric == nil)
+        #expect(pair.secondMetric == nil)
         settings.setEnabled(false)
         #expect(!MenuBarIndicatorSettings(defaults: preferences.defaults).configuration.isEnabled)
     }

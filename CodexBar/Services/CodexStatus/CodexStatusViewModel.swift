@@ -43,6 +43,43 @@ nonisolated enum CodexLoadState: Equatable {
     }
 }
 
+enum CodexConnectionFailure: Equatable {
+    case restart(String, reconnect: String? = nil)
+    case reconnect(String, afterRestart: Bool = false)
+
+    var message: String {
+        switch self {
+        case let .restart(reason, reconnect):
+            guard let reconnect, reconnect != reason else { return reason }
+            return reason + "\n" + reconnect
+        case let .reconnect(reason, afterRestart):
+            return afterRestart ? String(localized: "settings.codex.connection.error.after-restart", defaultValue: "\(reason)") : reason
+        }
+    }
+
+    static func reason(for error: any Error) -> String {
+        if let connection = error as? AppServerConnectionError {
+            switch connection.code {
+            case EACCES, EPERM: return String(localized: "settings.codex.connection.error.permission")
+            case ETIMEDOUT: return String(localized: "settings.codex.connection.error.timeout")
+            default: return String(localized: "codex.daemon.not-ready")
+            }
+        }
+        return switch error {
+        case AppServerError.serverTimeout:
+            String(localized: "settings.codex.connection.error.timeout")
+        case AppServerError.authenticationRequired:
+            String(localized: "settings.codex.connection.error.authentication")
+        case let AppServerStartup.StartupError.retryDeferred(cause), let AppServerStartup.StartupError.retryExhausted(cause):
+            cause.map(reason(for:)) ?? String(localized: "codex.daemon.not-ready")
+        case is AppServerStartup.StartupError, AppServerError.unsupportedVersion, AppServerError.invalidServerResponse:
+            error.localizedDescription
+        default:
+            String(localized: "codex.daemon.not-ready")
+        }
+    }
+}
+
 /// 菜单面板主状态模型, 将服务层结果转换为状态并发布给 SwiftUI
 @MainActor
 final class CodexStatusViewModel: ObservableObject {
@@ -58,6 +95,8 @@ final class CodexStatusViewModel: ObservableObject {
 
     enum ConnectionAction { case reconnect, restart }
     @Published private(set) var connectionAction: ConnectionAction?
+    @Published private(set) var connectionFailure: CodexConnectionFailure?
+    private var actionAwaitingRefresh: ConnectionAction?
 
     var autoRefreshIntervalSeconds: TimeInterval {
         refreshIntervalOption.seconds
@@ -211,6 +250,7 @@ final class CodexStatusViewModel: ObservableObject {
                     elapsed: duration.elapsed
                 )
                 codexConnectionInfo = result.connectionInfo
+                finishConnectionRefresh(error: result.fetch.trace.connectionError)
                 // 账户推送不重置倒计时, 避免连续推送推迟历史维护和同步
                 if trigger != .accountNotification {
                     autoRefreshCountdownStartedAt = Date()
@@ -353,39 +393,63 @@ final class CodexStatusViewModel: ObservableObject {
         }
     }
 
-    func reconnectCodex() async {
-        guard !isRefreshing, connectionAction == nil else { return }
+    func clearConnectionFailure() {
+        connectionFailure = nil
+        actionAwaitingRefresh = nil
+    }
 
-        connectionAction = .reconnect
-        clearConnectionState()
-
-        do {
-            codexConnectionInfo = try await service.reconnect()
-            finishConnectionAction(refreshAccount: true)
-        } catch {
-            loadState = switch error {
-            case let error as AppServerStartup.StartupError where error.isMissingInstallation: .notInstalled
-            case AppServerError.notLoggedIn: .notLoggedIn
-            case let AppServerError.unsupportedVersion(minimum): .unsupportedVersion(minimum: minimum)
-            default: .initializationFailed
-            }
-            finishConnectionAction(refreshAccount: false)
+    private func finishConnectionRefresh(error: (any Error)?) {
+        guard let action = actionAwaitingRefresh else { return }
+        actionAwaitingRefresh = nil
+        guard codexConnectionInfo == nil, let error else { return }
+        let reason = CodexConnectionFailure.reason(for: error)
+        if case let .restart(original, _) = connectionFailure {
+            connectionFailure = .restart(original, reconnect: reason)
+        } else {
+            connectionFailure = .reconnect(reason, afterRestart: action == .restart)
         }
     }
 
-    func restartDaemon() async throws {
+    func performConnectionAction(_ action: ConnectionAction) async {
+        guard connectionAction == nil else { return }
         // 确认弹窗打开期间可能已经开始了另一轮刷新
-        guard !isRefreshing, connectionAction == nil else { throw AppServerStartup.StartupError.busy }
-        connectionAction = .restart
-        do {
-            try await service.restartDaemon()
-        } catch {
-            finishConnectionAction(refreshAccount: false)
-            throw error
+        guard !isRefreshing else {
+            if action == .restart {
+                clearConnectionFailure()
+                connectionFailure = .restart(AppServerStartup.StartupError.busy.localizedDescription)
+            }
+            return
         }
-
-        clearConnectionState()
-        finishConnectionAction(refreshAccount: true)
+        clearConnectionFailure()
+        connectionAction = action
+        do {
+            switch action {
+            case .reconnect:
+                clearConnectionState()
+                codexConnectionInfo = try await service.reconnect()
+            case .restart:
+                try await service.restartDaemon()
+                clearConnectionState()
+            }
+            actionAwaitingRefresh = action
+            finishConnectionAction(refreshAccount: true)
+        } catch {
+            let reason = CodexConnectionFailure.reason(for: error)
+            switch action {
+            case .reconnect:
+                connectionFailure = .reconnect(reason)
+                loadState = switch error {
+                case let error as AppServerStartup.StartupError where error.isMissingInstallation: .notInstalled
+                case let AppServerError.unsupportedVersion(minimum): .unsupportedVersion(minimum: minimum)
+                default: .initializationFailed
+                }
+            case .restart:
+                connectionFailure = .restart(reason)
+                // 旧服务可能仍然正常, 只接收下一次实际刷新结果, 不额外发起重连
+                actionAwaitingRefresh = .restart
+            }
+            finishConnectionAction(refreshAccount: false)
+        }
     }
 
     private func clearConnectionState() {

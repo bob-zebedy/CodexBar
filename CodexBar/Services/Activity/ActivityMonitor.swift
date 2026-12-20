@@ -76,7 +76,7 @@ final class ActivityMonitor: ObservableObject {
     @Published var isActivitySourceHealthy = false
     @Published private(set) var sourcePresentation: ActivityLiveLabel? = ActivityLiveLabel("unavailable")
     private var hasConnectedActivitySource = false
-    private var sourceInterruption: LogDuration?
+    private var connectionLog = ActivityConnectionLog()
     var wakeRecoveryDuration: LogDuration?
     var activeRecoveryID: UUID?
     var isProtectionRecoveryInProgress: Bool {
@@ -250,6 +250,10 @@ final class ActivityMonitor: ObservableObject {
             logStorage: logStorage,
             tokenUsageHistory: TokenUsageHistoryStore(directoryURL: activityDataDirectoryURL),
             activityDataRecorder: ActivityDataRecorder(directoryURL: activityDataDirectoryURL),
+            onConnectionFailure: { [weak self] error in
+                guard let self, activityReaderGeneration == generation, !isPreparingForTermination else { return }
+                connectionLog.failed(error, hasConnected: hasConnectedActivitySource)?.record()
+            },
             onAccountChange: { [weak self] change in
                 guard let self, activityReaderGeneration == generation else { return }
                 onAccountChange?(change)
@@ -281,7 +285,7 @@ final class ActivityMonitor: ObservableObject {
         recoveryRetryTask = nil
         activityReaderControlTask?.cancel()
         activityReaderControlTask = nil
-        sourceInterruption = nil
+        connectionLog = ActivityConnectionLog()
     }
 
     private func stopReaderAndClearState() {
@@ -306,6 +310,10 @@ final class ActivityMonitor: ObservableObject {
     }
 
     // MARK: - 连接恢复与轮次变化
+
+    func daemonRestartChanged(_ phase: AppServerStartup.RestartPhase) {
+        connectionLog.restartChanged(phase, isConnected: isActivitySourceHealthy)?.record()
+    }
 
     private func startRecoveryRetrying(generation: UInt64) {
         guard recoveryRetryTask == nil else {
@@ -398,8 +406,7 @@ final class ActivityMonitor: ObservableObject {
                 sourcePresentation = ActivityLiveLabel("recovering-state")
             }
         case .bootstrapEnd:
-            if let interruption = sourceInterruption {
-                sourceInterruption = nil
+            if let interruption = connectionLog.connected() {
                 AppLog.activity.notice("活动数据源已恢复: elapsed=\(interruption.elapsed, privacy: .public)")
             }
             hasConnectedActivitySource = true
@@ -414,11 +421,6 @@ final class ActivityMonitor: ObservableObject {
             applyPersistedProtection(now: Date())
             reconcileProtection(now: Date(), sendsNotification: false)
         case .sourceUnavailable:
-            if sourceInterruption == nil {
-                sourceInterruption = LogDuration()
-                let reason = hasConnectedActivitySource ? "disconnected" : "initialConnectionFailed"
-                AppLog.activity.error("活动数据源不可用: reason=\(reason, privacy: .public)")
-            }
             isActivitySourceHealthy = false
             sourcePresentation = ActivityLiveLabel("unavailable")
             resetTerminalPresentationCutoff()

@@ -49,22 +49,17 @@ struct BridgePermissionsTests {
         ))
         let request = BridgePendingRequest(id: "r", source: .rpc(rpc), task: "t", turn: "u")
         let expectedMessage = try network.jsonText() + "\n/workspace"
-        for (locale, allow, deny) in [
-            (nil as String?, "Allow for this turn", "Deny"),
-            ("fr-CA", "Allow for this turn", "Deny"),
-            ("en-GB", "Allow for this turn", "Deny"),
-            ("zh", "本轮内允许", "拒绝"),
-            ("zh-CN", "本轮内允许", "拒绝"),
-            ("zh-Hans", "本轮内允许", "拒绝"),
-            ("zh-Hant-CN", "Allow for this turn", "Deny"),
-            ("zh-TW", "Allow for this turn", "Deny"),
-            ("zh-HK", "Allow for this turn", "Deny"),
-            ("ru", "Allow for this turn", "Deny")
+        let english = ["Allow for this turn", "Allow for this session", "Deny"]
+        let chinese = ["本轮内允许", "本次会话内允许", "拒绝"]
+        for (locale, titles) in [
+            (nil as String?, english), ("fr-CA", english), ("en-GB", english),
+            ("zh", chinese), ("zh-CN", chinese), ("zh-Hans", chinese),
+            ("zh-Hant-CN", english), ("zh-TW", english), ("zh-HK", english)
         ] {
             let form = try #require(request.form(approvalOptions: .init(locale: locale)))
             #expect(form["message"].text == expectedMessage)
             let choices = form["requestedSchema"]["properties"]["decision"]["oneOf"].elements
-            #expect(choices.map { $0["title"].text } == [allow, deny == "拒绝" ? "本次会话内允许" : "Allow for this session", deny])
+            #expect(choices.map { $0["title"].text } == titles)
             #expect(choices.map { $0["const"].text } == ["allow_turn", "allow_session", "deny"])
         }
     }

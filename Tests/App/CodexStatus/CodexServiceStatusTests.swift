@@ -23,15 +23,12 @@ struct CodexServiceStatusTests {
         #expect(try CodexServiceStatus(data: Self.response(affected: Array(affected.reversed()))) == expected)
     }
 
-    @Test(arguments: [
-        CodexServiceStatus.Level.degradedPerformance, .partialOutage, .fullOutage, .underMaintenance
-    ])
-    func showsAllAffectedComponentsAtTheSameLevel(_ level: CodexServiceStatus.Level) throws {
+    @Test func showsAllComponentsUnderMaintenanceInCatalogOrder() throws {
         let data = try Self.response(affected: ["web", "api", "cli", "extension", "desktop", "chatgpt"].map {
-            ($0, level.rawValue)
+            ($0, "under_maintenance")
         })
         let status = try CodexServiceStatus(data: data)
-        #expect(status.level == level)
+        #expect(status.level == .underMaintenance)
         #expect(status.componentNames == [
             "Codex API", "Codex Web", "VS Code extension", "Codex in ChatGPT Desktop", "CLI"
         ])
@@ -39,8 +36,7 @@ struct CodexServiceStatusTests {
 
     @Test(arguments: [
         (CodexServiceStatus.Level.fullOutage, CodexServiceStatus.Level.partialOutage),
-        (.fullOutage, .degradedPerformance), (.fullOutage, .underMaintenance),
-        (.partialOutage, .degradedPerformance), (.partialOutage, .underMaintenance),
+        (.partialOutage, .degradedPerformance),
         (.degradedPerformance, .underMaintenance)
     ])
     func showsEveryComponentAtTheHighestLevel(

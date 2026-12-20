@@ -30,6 +30,7 @@ enum CodexDarkPalette {
     static let raisedSurface = Color(displayP3Hex: 0x2D333F)
     static let track = Color(displayP3Hex: 0x3B434F)
     static let heatmap = Color(displayP3Hex: 0x7D9CDB)
+    static let heatmapPending = Color(displayP3Hex: 0xCCAEFF)
     static let separator = Color.white.opacity(0.06)
     static let outline = Color.white.opacity(0.08)
 }

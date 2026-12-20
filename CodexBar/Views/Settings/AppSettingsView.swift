@@ -38,7 +38,6 @@ struct AppSettingsView: View {
     @State private var selectedRebuildRange: RebuildDateRange?
     @State private var isRebuildingHistoryData = false
     @State private var rebuildResult: RebuildResult?
-    @State private var restartFailure: String?
     @State private var confirmation = DestructiveConfirmationPresenter()
 
     var body: some View {
@@ -103,7 +102,7 @@ struct AppSettingsView: View {
             selectedRebuildRange = nil
             confirmation.dismiss()
             rebuildResult = nil
-            restartFailure = nil
+            statusViewModel.clearConnectionFailure()
         }
         .onChange(of: selectedTab) { _, _ in
             onOptionsAction(.closeAll)
@@ -958,8 +957,8 @@ private extension AppSettingsView {
             connectionInfo: statusViewModel.codexConnectionInfo,
             connectionAction: statusViewModel.connectionAction,
             isRefreshing: statusViewModel.isRefreshing || codexVersions.isRefreshing,
-            restartFailure: restartFailure,
-            onReconnect: { performConnectionAction(statusViewModel.reconnectCodex) },
+            connectionFailure: statusViewModel.connectionFailure,
+            onReconnect: { performConnectionAction(.reconnect) },
             onRestart: requestDaemonRestart
         )
     }
@@ -970,18 +969,13 @@ private extension AppSettingsView {
             message: String(localized: "settings.codex.restart.confirmation.message"),
             actionTitle: String(localized: "settings.codex.restart.action")
         ) {
-            performConnectionAction(statusViewModel.restartDaemon)
+            performConnectionAction(.restart)
         }
     }
 
-    func performConnectionAction(_ action: @escaping @MainActor () async throws -> Void) {
-        restartFailure = nil
+    func performConnectionAction(_ action: CodexStatusViewModel.ConnectionAction) {
         Task {
-            do {
-                try await action()
-            } catch {
-                restartFailure = error.localizedDescription
-            }
+            await statusViewModel.performConnectionAction(action)
             codexVersions.refresh(force: true)
         }
     }

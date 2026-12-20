@@ -3,9 +3,10 @@ import Testing
 import UserNotifications
 
 struct NotificationSettingsTests {
-    @Test(arguments: [UNAuthorizationStatus.authorized, .provisional])
-    func temporaryFailurePreservesPreferencesAndRecovers(status: UNAuthorizationStatus) async throws {
-        let fixture = try AuthorizationFixture(status: status)
+    @Test(arguments: [UNAuthorizationStatus.authorized, .provisional, .denied])
+    func temporaryFailurePreservesPreferencesUntilAuthorizationIsConfirmed(status: UNAuthorizationStatus) async throws {
+        let denied = status == .denied
+        let fixture = try AuthorizationFixture(status: denied ? .authorized : status)
         defer { fixture.cleanUp() }
         try await fixture.confirmAuthorization()
         fixture.settings.setTaskCompletionEnabled(false)
@@ -24,8 +25,13 @@ struct NotificationSettingsTests {
 
         fixture.client.status = status
         fixture.client.resumeSleep()
-        try await fixture.wait { fixture.settings.canDeliver }
-        #expect(fixture.settings.authorizationMessage == nil)
+        try await fixture.wait { fixture.settings.authorizationState == (denied ? .denied : .authorized) }
+        #expect(fixture.settings.authorizationMessage == (denied ? String(localized: "settings.notifications.system.permission-disabled") : nil))
+        #expect(fixture.settings.needsAuthorization == denied)
+        #expect(fixture.settings.canShowOptions == !denied)
+        #expect(fixture.settings.canDeliver == !denied)
+        #expect(fixture.settings.isEnabled)
+        #expect(fixture.preferences.defaults.bool(forKey: "Notification.isEnabled"))
         #expect(fixture.client.delays == [.seconds(1)])
         #expect(fixture.client.requestCount == 0)
         #expect(!fixture.settings.isTaskCompletionEnabled)
@@ -110,28 +116,6 @@ struct NotificationSettingsTests {
         #expect(fixture.client.readCount == 6)
     }
 
-    @Test func denialAfterFailureReplacesUnconfirmedMessage() async throws {
-        let fixture = try AuthorizationFixture()
-        defer { fixture.cleanUp() }
-        try await fixture.confirmAuthorization()
-        fixture.client.status = .notDetermined
-        fixture.settings.refreshAuthorizationStatus()
-        try await fixture.wait { fixture.client.pendingSleep != nil }
-        #expect(fixture.settings.authorizationMessage == String(localized: "settings.notifications.system.permission-unavailable"))
-        #expect(!fixture.settings.needsAuthorization)
-
-        fixture.client.status = .denied
-        fixture.client.resumeSleep()
-        try await fixture.wait { fixture.settings.authorizationState == .denied }
-        #expect(fixture.settings.authorizationMessage == String(localized: "settings.notifications.system.permission-disabled"))
-        #expect(fixture.settings.needsAuthorization)
-        #expect(!fixture.settings.canShowOptions)
-        #expect(!fixture.settings.canDeliver)
-        #expect(fixture.settings.isEnabled)
-        #expect(fixture.preferences.defaults.bool(forKey: "Notification.isEnabled"))
-        #expect(fixture.client.requestCount == 0)
-    }
-
     @Test func togglingAfterFailureDoesNotRequestPermissionAgain() async throws {
         let fixture = try AuthorizationFixture()
         defer { fixture.cleanUp() }
@@ -177,11 +161,16 @@ struct NotificationSettingsTests {
 
     // MARK: - 请求期间的设置变更
 
-    @Test func staleQueryCannotOverwriteNewerDecision() async throws {
-        let fixture = try AuthorizationFixture()
+    @Test(arguments: [false, true])
+    func refreshPreservesRequestIntentAndIgnoresStaleDenial(enabling: Bool) async throws {
+        let fixture = try AuthorizationFixture(status: enabling ? .notDetermined : .authorized, enabled: !enabling)
         defer { fixture.cleanUp() }
         fixture.client.suspendsRead = true
-        fixture.settings.refreshAuthorizationStatus()
+        if enabling {
+            fixture.settings.setEnabled(true)
+        } else {
+            fixture.settings.refreshAuthorizationStatus()
+        }
         try await fixture.wait { fixture.client.pendingRead != nil }
 
         fixture.client.suspendsRead = false
@@ -191,6 +180,7 @@ struct NotificationSettingsTests {
         try await Task.sleep(for: .milliseconds(20))
         #expect(fixture.settings.canDeliver)
         #expect(!fixture.settings.needsAuthorization)
+        #expect(fixture.client.requestCount == (enabling ? 1 : 0))
     }
 
     @Test func disablingCancelsRecoveryAndLaterReadsDoNotEnablePreference() async throws {
@@ -213,21 +203,6 @@ struct NotificationSettingsTests {
         #expect(!fixture.preferences.defaults.bool(forKey: "Notification.isEnabled"))
         #expect(!fixture.settings.canDeliver)
         #expect(!fixture.settings.canShowOptions)
-    }
-
-    @Test func refreshDuringEnableQueryPreservesRequestIntent() async throws {
-        let fixture = try AuthorizationFixture(status: .notDetermined, enabled: false)
-        defer { fixture.cleanUp() }
-        fixture.client.suspendsRead = true
-        fixture.settings.setEnabled(true)
-        try await fixture.wait { fixture.client.pendingRead != nil }
-        fixture.client.suspendsRead = false
-        fixture.settings.refreshAuthorizationStatus()
-        try await fixture.wait { fixture.settings.canDeliver }
-        fixture.client.resumeRead(.denied)
-        try await Task.sleep(for: .milliseconds(20))
-        #expect(fixture.client.requestCount == 1)
-        #expect(fixture.settings.canDeliver)
     }
 
     @Test func pendingSystemPromptSurvivesRefreshWithoutOverwritingManualDisable() async throws {

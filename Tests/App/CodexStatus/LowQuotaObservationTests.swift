@@ -2,18 +2,19 @@ import Foundation
 import Testing
 
 struct LowQuotaObservationTests {
-    @Test func newCycleCanNotifyWithoutAnObservedRecoveryAboveThreshold() {
+    @Test(arguments: [(5, true), (80, false)])
+    func newCycleNotifiesOnceAtFirstLowReading(initialPercent: Int, immediately: Bool) {
         var observation = NotificationService.LowQuotaObservation()
         let reset = TestFixtures.now
-        let firstLow = observation.observe(remainingPercent: 5, resetsAt: reset, thresholdPercent: 10)
-        #expect(firstLow)
-        let sameCycleLow = observation.observe(remainingPercent: 4, resetsAt: reset, thresholdPercent: 10)
-        #expect(!sameCycleLow)
         let nextReset = reset.addingTimeInterval(18000)
-        let nextCycleLow = observation.observe(remainingPercent: 5, resetsAt: nextReset, thresholdPercent: 10)
-        #expect(nextCycleLow)
-        let repeatedNextCycleLow = observation.observe(remainingPercent: 3, resetsAt: nextReset, thresholdPercent: 10)
-        #expect(!repeatedNextCycleLow)
+        let results = [
+            observation.observe(remainingPercent: 5, resetsAt: reset, thresholdPercent: 10),
+            observation.observe(remainingPercent: 4, resetsAt: reset, thresholdPercent: 10),
+            observation.observe(remainingPercent: initialPercent, resetsAt: nextReset, thresholdPercent: 10),
+            observation.observe(remainingPercent: 10, resetsAt: nextReset, thresholdPercent: 10),
+            observation.observe(remainingPercent: 9, resetsAt: nextReset, thresholdPercent: 10)
+        ]
+        #expect(results == [true, false, immediately, !immediately, false])
     }
 
     @Test(arguments: [(-61.0, true), (-60.0, false), (60.0, false), (61.0, true)])
@@ -37,17 +38,5 @@ struct LowQuotaObservationTests {
         #expect(!missingReset)
         let restoredReset = observation.observe(remainingPercent: 5, resetsAt: TestFixtures.now, thresholdPercent: 10)
         #expect(restoredReset)
-    }
-
-    @Test func newCycleAboveThresholdArmsALaterCrossing() {
-        var observation = NotificationService.LowQuotaObservation()
-        let nextReset = TestFixtures.now.addingTimeInterval(18000)
-        let results = [
-            observation.observe(remainingPercent: 5, resetsAt: TestFixtures.now, thresholdPercent: 10),
-            observation.observe(remainingPercent: 80, resetsAt: nextReset, thresholdPercent: 10),
-            observation.observe(remainingPercent: 10, resetsAt: nextReset, thresholdPercent: 10),
-            observation.observe(remainingPercent: 9, resetsAt: nextReset, thresholdPercent: 10)
-        ]
-        #expect(results == [true, false, true, false])
     }
 }

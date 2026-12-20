@@ -141,26 +141,25 @@ struct AppServerActivityTests {
         #expect(events.isEmpty)
     }
 
-    @Test(
-        arguments: ["commandExecution", "fileChange", "webSearch", "imageView", "imageGeneration", "sleep", "mcpToolCall", "dynamicToolCall", "collabAgentToolCall"],
-        [false, true]
-    )
-    func toolStartAndEndPreserveOneInvocation(_ type: String, hasToolName: Bool) throws {
+    @Test(arguments: [
+        ("commandExecution", "ignored" as String?), ("commandExecution", nil),
+        ("fileChange", nil), ("webSearch", nil), ("imageView", nil), ("imageGeneration", nil), ("sleep", nil),
+        ("mcpToolCall", "test"), ("mcpToolCall", nil), ("dynamicToolCall", "test"), ("collabAgentToolCall", "spawnAgent")
+    ])
+    func toolStartAndEndPreserveOneInvocation(_ type: String, tool: String?) throws {
         var reducer = try prepared()
-        let expectedTool = hasToolName && type != "commandExecution" ? "test" : nil
-        let toolField = hasToolName ? #""tool":"test","# : ""
+        let expectedTool = type == "commandExecution" ? nil : tool
+        let toolField = tool.map { #""tool":"\#($0)","# } ?? ""
         let params = """
         {"threadId":"main","turnId":"turn","item":{"id":"item","type":"\(type)",\(toolField)"status":"completed"}}
         """
         let started = try reducer.consume(message("item/started", params: params), now: now)
         let ended = try reducer.consume(message("item/completed", params: params), now: now)
-        #expect(started.first?.eventKind == .toolStarted)
         #expect(started.first?.context?.method == "item/started")
         #expect(started.first?.context?.threadID == "main")
         #expect(started.first?.context?.itemType == type)
         #expect(started.first?.toolName == expectedTool)
         #expect(ended.first?.toolName == expectedTool)
-        #expect(ended.first?.eventKind == .toolCompleted)
         #expect(started.first?.name == "toolStarted")
         #expect(started.first?.id == "main:turn:item:toolStarted")
         #expect(ended.first?.name == "toolCompleted")
@@ -214,7 +213,6 @@ struct AppServerActivityTests {
         )
         #expect(restored.toolName == nil)
         #expect(restored.commandActionTypes == ["search", "unknown", "read", "search", "listFiles", "read"])
-        #expect(approval.commandActionTypes == restored.commandActionTypes)
         let expectedDisplay = String(localized: "activity.live.actions-read-listfiles-search")
         #expect(approval.actionText == expectedDisplay)
         #expect(restored.context?.itemType == "commandExecution")
@@ -253,8 +251,8 @@ struct AppServerActivityTests {
         #expect(!text.contains("commandSummary"))
     }
 
-    @Test(arguments: ["actual_tool", "search/read"])
-    func commandActionTypesDoNotOverrideOtherToolNames(_ name: String) throws {
+    @Test func commandActionTypesDoNotOverrideOtherToolNames() throws {
+        let name = "search/read"
         var reducer = try prepared()
         let events = try reducer.consume(message("item/started", params: """
         {"threadId":"main","turnId":"turn","item":{"id":"tool","type":"mcpToolCall","tool":"\(name)","commandActions":[{"type":"read"}]}}

@@ -7,7 +7,10 @@ import os
 final class CodexBarLifecycle: NSObject, NSApplicationDelegate {
     private lazy var codexStatusService = CodexStatusService(logStorage: .shared, startup: appServerStartup)
     private let desktopLaunchSettings = CodexDesktopLaunchSettings()
-    private lazy var appServerStartup = AppServerStartup(onFirstReady: desktopLaunchSettings.applySavedPreference)
+    private lazy var appServerStartup = AppServerStartup(
+        onDaemonRestart: { [weak self] phase in self?.activityMonitor.daemonRestartChanged(phase) },
+        onFirstReady: desktopLaunchSettings.applySavedPreference
+    )
     lazy var viewModel = CodexStatusViewModel(service: codexStatusService, serviceStatusMonitor: serviceStatusMonitor)
     lazy var tuiNotificationSettings = TUINotificationSettings(
         codexStatusService: codexStatusService,

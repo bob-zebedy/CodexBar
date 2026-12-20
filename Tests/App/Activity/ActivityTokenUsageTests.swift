@@ -33,8 +33,8 @@ struct ActivityTokenUsageTests {
         #expect(tokenUsage.cachedInputTokens == 80)
     }
 
-    @Test(arguments: ["missing", "unavailable", "other-root", "other-root-thread", "running-child", "missing-tokenUsage"])
-    func incompleteOrUnrelatedChildPreventsPartialTotal(scenario: String) {
+    @Test(arguments: ["missing", "unavailable", "other-root", "other-root-thread", "other-thread", "running-child", "missing-tokenUsage"])
+    func childUsageRequiresVerificationAndCompletionForFinalTotals(scenario: String) {
         let root = reference("thread-a", "turn-a")
         let child = reference("child-a", "child-turn")
         let request = request(root: root, children: [child])
@@ -45,10 +45,13 @@ struct ActivityTokenUsageTests {
         case "other-root-thread": childState.rootThreadID = "other-root-thread"
         case "missing-tokenUsage": childState.tokenUsage = nil
         case "running-child": childState = state(child, terminal: nil)
+        case "other-thread": childState = state(reference("other-thread", child.turnID))
         default: break
         }
         let states = scenario == "missing" ? [state(root)] : [state(root), childState]
         #expect(request.tokenUsage(from: states) == nil)
+        let running = request.tokenUsage(from: states, requiresFinalTokenUsage: false)
+        #expect(running?.totalTokens == (scenario == "running-child" ? 220 : 110))
     }
 
     @Test func knownAgentWithoutResolvedTurnPreventsPartialTotal() {
@@ -71,23 +74,6 @@ struct ActivityTokenUsageTests {
         #expect(tokenUsage.cachedInputTokens == 60)
         #expect(request.tokenUsage(from: states) == nil)
         #expect(request.tokenUsage(from: [], requiresFinalTokenUsage: false) == nil)
-    }
-
-    @Test(arguments: ["other-root", "other-root-thread", "other-thread", "unavailable", "missing-tokenUsage"])
-    func inProgressUsageDoesNotIncludeUnverifiedChildren(scenario: String) {
-        let root = reference("thread-a", "turn-a")
-        let child = reference("child-a", "child-turn")
-        let request = request(root: root, children: [child])
-        var childState = state(child, terminal: nil)
-        switch scenario {
-        case "other-root": childState.rootTurnID = "other-root"
-        case "other-root-thread": childState.rootThreadID = "other-root-thread"
-        case "other-thread": childState = state(reference("other-thread", child.turnID), terminal: nil)
-        case "unavailable": childState.readStatus = .unavailable
-        default: childState.tokenUsage = nil
-        }
-        let states = [state(root, terminal: nil), childState]
-        #expect(request.tokenUsage(from: states, requiresFinalTokenUsage: false)?.totalTokens == 110)
     }
 
     // MARK: - 运行中的用量更新
