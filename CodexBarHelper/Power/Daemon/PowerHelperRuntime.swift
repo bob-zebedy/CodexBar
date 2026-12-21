@@ -38,6 +38,7 @@ private struct SleepOperationResult {
     let sleepDisabled: Bool
 }
 
+/// 租约按客户端会话标识查找, 重连后仍用原租约的序号识别迟到请求
 private struct ClientLease {
     let generation: UInt64
     let isRequesting: Bool
@@ -137,6 +138,7 @@ private final class PowerHelperSession: NSObject, CodexBarPowerHelperProtocol,
     }
 }
 
+/// XPC 回调可能来自不同线程, 用同一串行队列管理客户端租约和系统电源设置
 final class PowerHelperRuntime: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
     private let queue = DispatchQueue(label: CodexBarPowerHelperIPC.serviceIdentifier + ".state")
     private let ownershipStore: any OwnershipStoring
@@ -155,7 +157,11 @@ final class PowerHelperRuntime: NSObject, NSXPCListenerDelegate, @unchecked Send
     private var signalSources = [DispatchSourceSignal]()
     private var listener: NSXPCListener?
 
-    init(ownershipStore: (any OwnershipStoring)? = nil, sleepOperations: PowerHelperSleepOperations = .system, wakeScheduler: PowerHelperWakeScheduler = .system) {
+    init(
+        ownershipStore: (any OwnershipStoring)? = nil,
+        sleepOperations: PowerHelperSleepOperations = .system,
+        wakeScheduler: PowerHelperWakeScheduler = .system
+    ) {
         self.wakeScheduler = wakeScheduler
         self.ownershipStore = ownershipStore ?? OwnershipStore(url: CodexBarPowerHelperStorage.ownershipURL)
         self.sleepOperations = sleepOperations
@@ -181,6 +187,7 @@ final class PowerHelperRuntime: NSObject, NSXPCListenerDelegate, @unchecked Send
             exit(EXIT_FAILURE)
         }
 
+        // 先处理上次退出遗留的睡眠设置和唤醒计划, 再开始接收新请求
         recoverOwnershipAtStartup()
         recoverAutoResetWakeScheduleAtStartup()
         installOwnershipTimer()
@@ -301,7 +308,6 @@ final class PowerHelperRuntime: NSObject, NSXPCListenerDelegate, @unchecked Send
             let previousUpdateIdentifier = lastCompletedUpdateIdentifier
             lastCompletedUpdateIdentifier = updateIdentifier
             do {
-                // 更新完成后仍要尊重有效租约和外部睡眠设置
                 try persistOwnership(ownership)
             } catch {
                 lastCompletedUpdateIdentifier = previousUpdateIdentifier
@@ -315,6 +321,7 @@ final class PowerHelperRuntime: NSObject, NSXPCListenerDelegate, @unchecked Send
         }
     }
 
+    /// 更新后仍有活跃租约时按租约核对防睡眠, 没有租约且无需恢复时只读取系统设置
     private func reconcileSleepAfterUpdate() -> Int32 {
         if ownership.needsRestore || activeClientCount > 0 {
             return reconcileReleasedSleep(source: currentSource(), trigger: .appRequest).exitCode
@@ -507,6 +514,7 @@ final class PowerHelperRuntime: NSObject, NSXPCListenerDelegate, @unchecked Send
             )
         }
 
+        // 如果其他程序已禁用睡眠, 这里只报告实测状态, 避免最后一个客户端退出时改动外部设置
         guard !sleepDisabled else {
             if !wasOwned, logsExternalState {
                 powerHelperLog.notice("系统睡眠已由其他来源关闭")
@@ -599,6 +607,7 @@ final class PowerHelperRuntime: NSObject, NSXPCListenerDelegate, @unchecked Send
         return SleepOperationResult(exitCode: 0, source: .codexBar, sleepDisabled: false)
     }
 
+    /// pmset 返回成功后还要读回系统值, 实测值与目标不符时把实际状态一并返回
     private func setAndVerifySleepDisabled(
         _ disabled: Bool
     ) -> (exitCode: Int32, value: Bool?) {
@@ -802,6 +811,7 @@ final class PowerHelperRuntime: NSObject, NSXPCListenerDelegate, @unchecked Send
             return
         }
 
+        // 即使所有客户端都已断开, 仍要定期重试尚未清理的唤醒计划
         let interval: TimeInterval = if isAutoResetWakeCleanupPending {
             CodexBarPowerHelperIPC.ownedCheckIntervalSeconds
         } else if activeClientCount == 0 {

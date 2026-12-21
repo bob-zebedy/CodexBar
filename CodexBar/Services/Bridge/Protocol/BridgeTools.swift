@@ -9,6 +9,7 @@ nonisolated struct BridgeSubmission {
     let target: Target
     let message: String
     let operationID: String
+    /// 重试时用完整参数的摘要核对 operationId, 防止把另一条消息当作原提交重放
     let argumentsDigest: Data
     var interactive = false
 }
@@ -21,6 +22,7 @@ nonisolated enum BridgeCommand {
     case list(workspace: String?, status: String?, cursor: String?)
 }
 
+/// 工具声明和入参校验共用一份字段清单, 新增可选参数时两处都能识别
 nonisolated enum BridgeTool: String, CaseIterable {
     case start = "codex_start"
     case wait = "codex_wait"
@@ -35,7 +37,11 @@ nonisolated enum BridgeTool: String, CaseIterable {
         return [
             "name": .string(rawValue),
             "description": .string(declaration.description),
-            "inputSchema": Self.objectSchema(properties, required: declaration.required.map(\.rawValue), keywords: ["additionalProperties": .bool(false)]),
+            "inputSchema": Self.objectSchema(
+                properties,
+                required: declaration.required.map(\.rawValue),
+                keywords: ["additionalProperties": .bool(false)]
+            ),
             "outputSchema": declaration.outputSchema
         ]
     }
@@ -54,7 +60,12 @@ nonisolated enum BridgeTool: String, CaseIterable {
             try values[field.rawValue].map { _ in try text(field) }
         }
         func submit(to target: BridgeSubmission.Target, message: Field) throws -> BridgeCommand {
-            var submission = try BridgeSubmission(target: target, message: text(message), operationID: text(.operationID), argumentsDigest: BridgeStore.digest(args.data()))
+            var submission = try BridgeSubmission(
+                target: target,
+                message: text(message),
+                operationID: text(.operationID),
+                argumentsDigest: BridgeStore.digest(args.data())
+            )
             if let value = values["interactive"] {
                 guard case let .bool(interactive) = value else { throw BridgeFailure("invalid_argument", "interactive") }
                 submission.interactive = interactive
@@ -76,7 +87,12 @@ nonisolated enum BridgeTool: String, CaseIterable {
                 guard let seconds = value.int, Field.waitRange.contains(seconds) else { throw BridgeFailure("invalid_argument", Field.waitConstraint) }
                 return seconds
             }
-            return try .wait(task: text(.taskID), turn: optionalText(.turnID), after: optionalText(.after), seconds: seconds ?? Field.waitRange.upperBound)
+            return try .wait(
+                task: text(.taskID),
+                turn: optionalText(.turnID),
+                after: optionalText(.after),
+                seconds: seconds ?? Field.waitRange.upperBound
+            )
         }
     }
 }
@@ -218,6 +234,7 @@ private nonisolated extension BridgeTool {
 
     // MARK: - JSON Schema 构造
 
+    /// 成功时各工具有自己的必填字段, 失败时只要求 error 和 message
     static func resultSchema(_ successProperties: [String: BridgeJSON], required: [String]) -> BridgeJSON {
         var properties = successProperties
         properties["error"] = fieldSchema("Bridge error code when the tool call fails.")
@@ -241,7 +258,11 @@ private nonisolated extension BridgeTool {
         fieldSchema(description, keywords: ["enum": .array(values.map(BridgeJSON.string))])
     }
 
-    static func objectSchema(_ properties: [String: BridgeJSON], required: [String]? = nil, keywords: [String: BridgeJSON] = [:]) -> BridgeJSON {
+    static func objectSchema(
+        _ properties: [String: BridgeJSON],
+        required: [String]? = nil,
+        keywords: [String: BridgeJSON] = [:]
+    ) -> BridgeJSON {
         var schema = keywords
         schema["type"] = "object"
         schema["properties"] = .object(properties)
@@ -308,6 +329,7 @@ private nonisolated extension BridgeTool {
                     "default": .integer(Self.waitRange.upperBound)
                 ])
             }
+            // maxLength 按字符计数, 这里的上限按 UTF-8 字节计算, 由解析入口检查
             return BridgeTool.fieldSchema("\(description) Use 1 to \(maxBytes) UTF-8 bytes.", keywords: ["minLength": .integer(1)])
         }
     }

@@ -36,7 +36,7 @@ nonisolated enum AppServerError: LocalizedError {
         }
     }
 
-    /// codex app-server 未登录
+    /// 未登录或服务端要求认证时返回 true, 调用方可单独处理 notLoggedIn
     var isAuthenticationRequired: Bool {
         switch self {
         case .notLoggedIn, .authenticationRequired:

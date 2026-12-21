@@ -21,6 +21,7 @@ final class AppearanceSettings: ObservableObject {
         self.theme = theme
     }
 
+    /// 动画起点只属于这次主题选择, 读过后清除, 以免下次刷新从旧的点击位置展开
     func takeTransitionOrigin() -> TransitionOrigin? {
         defer { transitionOrigin = nil }
         return transitionOrigin

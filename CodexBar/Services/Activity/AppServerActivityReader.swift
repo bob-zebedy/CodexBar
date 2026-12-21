@@ -850,6 +850,7 @@ actor AppServerActivityReader {
             let events = reducer.historicalEvents(page.items, reference: reference, now: Date())
                 + reducer.historicalTurnEvents(reference)
             try await activityDataRecorder.record(events: events)
+            // 写盘时 actor 可以处理重连或取消, 返回后先确认仍是原来的扫描, 再推进游标
             guard isRunning, generation == current, backfillEpoch == epoch, !Task.isCancelled, backfillScans[reference]?.id == scanID else { return }
             for entry in page.items where entry.item.type == .subAgentActivity && entry.item.kind == "started" {
                 if let child = entry.item.agentThreadID, lifecycleChanges[child]?.kind != .threadDeleted, backfillThreads.count < 10000 {
@@ -903,6 +904,8 @@ actor AppServerActivityReader {
         }
     }
 
+    /// RPC 响应与推送共用连接, 等待期间也要处理推送
+    /// 每次让出 actor 后都要核对连接是否已更换
     private func request<Response>(_ request: AppServerRequest<Response>, generation current: Int) async throws -> Response {
         try checkGeneration(current)
         guard let connection = session else { throw AppServerError.serverConnectionClosed }
@@ -1004,7 +1007,7 @@ actor AppServerActivityReader {
             }
         }
         applyLifecycleChange(id)
-        // 回退仍需核对, 上一步只暂停了轮次, 这里还要处理随后收到的关闭或归档通知
+        // 线程回退后仍需核对, 期间收到关闭或归档通知时先停止实时跟踪
         if effectiveKind == .threadReverted, kind == .threadClosed || kind == .threadArchived {
             reducer.threads[id]?.status = ActivityThreadStatus(type: .notLoaded)
             reducer.retireTurns(threadID: id, removed: false)
@@ -1146,6 +1149,7 @@ actor AppServerActivityReader {
         }
     }
 
+    /// 活动和用量分别写入, 只移除已经写成功的队首记录, 一个队列失败时另一个仍可前进
     private func persistPending() async throws {
         var failure: Error?
         do {
@@ -1282,6 +1286,7 @@ actor AppServerActivityReader {
         }
     }
 
+    /// 达到容量上限后暂停接收新的历史记录, 已排队的记录继续写盘, 实时任务仍可更新
     private func pauseHistoryRecording(reason: String) {
         guard historyRecordingPause == nil else { return }
         historyRecordingPause = LogDuration()

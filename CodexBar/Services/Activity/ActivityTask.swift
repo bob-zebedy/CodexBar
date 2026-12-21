@@ -311,6 +311,7 @@ nonisolated struct ActivityTask {
     }
 
     mutating func mergeExecutionLifecycle(_ lifecycle: TurnLifecycleState, owner: ActivityExecutionKey) {
+        // 执行项脱离跟踪后不再显示审批或进度, 仍要保留身份以便后续核对
         if lifecycle.tracking != .live {
             var execution = executions[owner] ?? ActivityExecution()
             execution.isDetached = true
@@ -330,6 +331,7 @@ nonisolated struct ActivityTask {
         } else if let waiting = lifecycle.isWaitingForApproval, let changedAt = lifecycle.approvalChangedAt {
             var execution = executions[owner] ?? ActivityExecution()
             if waiting {
+                // 优先显示等待最久的请求, 缺少请求明细时用审批状态变化的时间作为起点
                 let approval = lifecycle.pendingApprovals.min {
                     if $0.value.requestedAt != $1.value.requestedAt {
                         return $0.value.requestedAt < $1.value.requestedAt

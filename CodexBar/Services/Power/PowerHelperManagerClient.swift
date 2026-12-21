@@ -27,7 +27,7 @@ actor PowerHelperManagerClient {
         let requestGeneration = generation
         let task = Task {
             _ = try? await previous?.value
-            // 只重试只读查询, 避免重复注册或注销改变系统状态
+            // 只重试状态查询, 以免重复注册或注销改变系统状态
             var retriesRemaining = command == .status ? 2 : 0
             while true {
                 try Task.checkCancellation()

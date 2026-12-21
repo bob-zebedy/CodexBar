@@ -225,7 +225,11 @@ final class AutoResetController {
             }
             let previousKey = target?.key
             let previousExpiration = target?.candidate.expirationDate
-            reconcile(AutoResetRead(accountIdentity: identity, availableCount: snapshot.resetCreditsAvailableCount, candidates: snapshot.autoResetCandidates))
+            reconcile(AutoResetRead(
+                accountIdentity: identity,
+                availableCount: snapshot.resetCreditsAvailableCount,
+                candidates: snapshot.autoResetCandidates
+            ))
             if let previousKey, previousKey != target?.key || previousExpiration != target?.candidate.expirationDate {
                 invalidateEvaluation()
             }
@@ -281,6 +285,7 @@ final class AutoResetController {
         guard isCurrent(generation) else { return nil }
         let now = dependencies.now()
         var evaluation = beginDueEvaluation(now: now)
+        // 复查额度会占用本次尝试的时间, 兑换请求的截止时间只能提前
         let readDeadline = evaluation?.attempt.deadline ?? now.addingTimeInterval(60)
         let timeout = readDeadline.timeIntervalSince(now)
         guard timeout > 0 else { return nil }
@@ -307,6 +312,7 @@ final class AutoResetController {
             guard isCurrent(generation) else { return nil }
             reconcile(read)
             guard let currentTarget = target else { return nil }
+            // 复查时若已换成另一张凭证, 不能按原凭证的计划兑换
             if let evaluation, evaluation.target.key != currentTarget.key {
                 return nil
             }
@@ -353,12 +359,27 @@ final class AutoResetController {
         return evaluation
     }
 
+    /// 凭证已经兑换或有效期已变时丢弃旧尝试的回调, 避免覆盖最新计划
     private func finishAttempt(_ evaluation: Evaluation, transientFailure: Bool, coversFinal: Bool) {
-        guard var record = records[evaluation.target.key], record.state != .consumed, record.expirationDate == evaluation.target.candidate.expirationDate else { return }
+        guard var record = records[evaluation.target.key],
+              record.state != .consumed,
+              record.expirationDate == evaluation.target.candidate.expirationDate else {
+            return
+        }
         record.schedule = evaluation.schedule
-        record.schedule.finish(evaluation.attempt, transientFailure: transientFailure, leadTime: settings.leadTime.duration, now: dependencies.now())
+        record.schedule.finish(
+            evaluation.attempt,
+            transientFailure: transientFailure,
+            leadTime: settings.leadTime.duration,
+            now: dependencies.now()
+        )
         if coversFinal {
-            record.schedule.coverFinalIfNeeded(evaluation.attempt, expirationDate: record.expirationDate, transientFailure: transientFailure, now: dependencies.now())
+            record.schedule.coverFinalIfNeeded(
+                evaluation.attempt,
+                expirationDate: record.expirationDate,
+                transientFailure: transientFailure,
+                now: dependencies.now()
+            )
         }
         records[evaluation.target.key] = record
     }
@@ -494,7 +515,11 @@ final class AutoResetController {
             setWakeDate(finalDate > dependencies.now() ? finalDate : nil)
             return
         }
-        let plan = record.schedule.plan(expirationDate: target.candidate.expirationDate, leadTime: settings.leadTime.duration, now: dependencies.now())
+        let plan = record.schedule.plan(
+            expirationDate: target.candidate.expirationDate,
+            leadTime: settings.leadTime.duration,
+            now: dependencies.now()
+        )
         records[target.key] = record
         setWakeDate(plan?.wakeDate)
         guard let plan, !isSleeping else { return }

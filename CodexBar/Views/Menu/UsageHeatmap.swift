@@ -19,7 +19,11 @@ nonisolated struct UsageHeatmapSelection: Equatable {
         days.firstIndex { $0?.id == dateID }
     }
 
-    func resolve(in days: [UsageHeatmapDay?], weeks: [UsageHeatmapPeriod?], mode: UsageHeatmapMode) -> (column: Int, period: UsageHeatmapPeriod)? {
+    func resolve(
+        in days: [UsageHeatmapDay?],
+        weeks: [UsageHeatmapPeriod?],
+        mode: UsageHeatmapMode
+    ) -> (column: Int, period: UsageHeatmapPeriod)? {
         guard let index = index(in: days), let day = days[index] else { return nil }
         let column = index / CodexWeekGrid.rowCount
         switch mode {

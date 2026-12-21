@@ -73,6 +73,7 @@ final class MemoryOwnership: OwnershipStoring, Sendable {
             if $0.failWrite || $0.failedWriteStates.contains(record.state) {
                 throw CocoaError(.fileWriteUnknown)
             }
+            // 模拟写入返回成功但读回的仍是旧记录, 与直接抛出写入错误分开测试
             if !$0.discardsWrites {
                 $0.data = data
             }

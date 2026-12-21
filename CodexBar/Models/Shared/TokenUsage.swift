@@ -37,7 +37,8 @@ nonisolated struct TokenUsage: Codable, Equatable {
         return subtractingCounters(other)
     }
 
-    /// 上下文上限可能给累计 totalTokens 留下偏移, 只接受各计数器差值一致的真实增量
+    /// 上下文上限可能使累计 totalTokens 带有偏移, 所以按增量校验各项计数
+    /// 例如总增量必须等于输入增量与输出增量之和
     func subtractingCounters(_ other: Self) -> Self? {
         guard values.allSatisfy({ $0 >= 0 }), other.values.allSatisfy({ $0 >= 0 }) else { return nil }
         let differences = zip(values, other.values).map { $0.subtractingReportingOverflow($1) }

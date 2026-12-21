@@ -37,6 +37,7 @@ actor BridgePeer {
         pendingFormReplies.removeAll()
     }
 
+    /// 首条消息用本地凭据确定配置, 重连时还要恢复 MCP 握手进度和客户端支持的表单类型
     func accept(_ data: Data) async throws {
         guard !closed else { throw CancellationError() }
         let message = try JSONDecoder().decode(BridgeJSON.self, from: data)
@@ -103,12 +104,15 @@ actor BridgePeer {
         }
     }
 
+    // MARK: - 工具调用
+
     private func acceptToolCall(_ params: BridgeJSON, configurationID: UUID, id: BridgeJSON) async throws {
         guard let name = params["name"].text, let tool = BridgeTool(rawValue: name) else {
             try await rpcError(id, -32602, "Unknown tool")
             return
         }
         guard operations.count < 16, operations[id] == nil else {
+            // 只启动一个计数任务, 等待写入期间收到的拒绝计入下一批
             rejectedUses += 1
             if rejectedUses == 1 {
                 Task {
@@ -122,6 +126,7 @@ actor BridgePeer {
             try await rpcError(id, -32600, "Busy or duplicate request")
             return
         }
+        // 读取循环还要接收表单答复和取消通知, 在这里等待工具返回会卡住交互
         operations[id] = Task { await invoke(tool, params: params, configurationID: configurationID, id: id) }
     }
 
@@ -167,6 +172,7 @@ actor BridgePeer {
         } catch { close() }
     }
 
+    /// 答复和超时可能同时到达, 只有先按表单 ID 取出 continuation 的一方能结束等待
     private func presentForm(_ form: BridgeJSON) async throws -> BridgeJSON {
         guard !closed else { throw CancellationError() }
         try Task.checkCancellation()

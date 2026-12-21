@@ -148,6 +148,7 @@ final class TaskGlowController {
         return TaskGlowPlayback(startsAt: now.addingTimeInterval(delay), mediaStart: CACurrentMediaTime() + delay)
     }
 
+    /// 预览期间仍会收到任务更新, 恢复时从当前任务状态重新播放
     private func finishPreview() {
         guard preview != nil else { return }
         preview = nil

@@ -34,7 +34,13 @@ nonisolated extension BridgeStore {
         try db.rows("SELECT id FROM tasks") { visit(BridgeSQLite.text($0, 0)) }
     }
 
-    func list(configurationID: UUID, workspace: String?, status: String?, after: BridgeListCursor?, blocking: Set<BridgeTurnKey>) throws -> [BridgeTaskRecord] {
+    func list(
+        configurationID: UUID,
+        workspace: String?,
+        status: String?,
+        after: BridgeListCursor?,
+        blocking: Set<BridgeTurnKey>
+    ) throws -> [BridgeTaskRecord] {
         var values: [BridgeSQLite.Value] = []
         var statusExpression = "status"
         if !blocking.isEmpty {

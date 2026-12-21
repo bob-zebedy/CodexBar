@@ -19,6 +19,7 @@ nonisolated struct MainPanelLayout: Equatable, Sendable {
     let orderedSections: [MainPanelSection]
     let hiddenSections: Set<MainPanelSection>
 
+    /// 读取旧布局时保留已有顺序, 新增区域排在末尾, 全部隐藏时重新显示第一项
     init(
         orderedSections: [MainPanelSection],
         hiddenSections: Set<MainPanelSection>
@@ -154,6 +155,7 @@ final class MainPanelSettings: ObservableObject {
 
         let previousLayout = layout
         saveAndPublish(updatedLayout)
+        // 撤销时沿用同一入口, 让 UndoManager 同时记下可以重做的布局
         undoManager.registerUndo(withTarget: self) { [weak undoManager] settings in
             guard let undoManager else {
                 return

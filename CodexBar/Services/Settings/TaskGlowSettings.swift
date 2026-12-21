@@ -76,6 +76,7 @@ struct TaskGlowAppearance: Equatable {
         return hex.uppercased()
     }
 
+    /// 设置里保存的是 Display P3 分量, 读写都按同一色彩空间换算, 避免反复编辑后偏色
     static func decodeColor(_ hex: String) -> NSColor? {
         guard hex.count == 6, hex.allSatisfy(\.isHexDigit), let rgb = UInt32(hex, radix: 16) else { return nil }
         return NSColor(
@@ -154,6 +155,7 @@ final class TaskGlowSettings: ObservableObject {
         previewSubject.send(.endColorPreview)
     }
 
+    /// 清空输入会恢复默认颜色, 只输入了部分色值或格式有误时沿用上次选择
     func setColorHex(_ input: String, for role: TaskGlowColorRole) {
         if input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             defaults.removeObject(forKey: Self.colorKey(role))
@@ -191,6 +193,7 @@ final class TaskGlowSettings: ObservableObject {
         appearance.brightness = value
     }
 
+    /// 各项单独校验, 旧配置中失效的选项只回退到该项默认值
     private static func loadAppearance(from defaults: UserDefaults) -> TaskGlowAppearance {
         var appearance = TaskGlowAppearance()
         for role in TaskGlowColorRole.allCases {

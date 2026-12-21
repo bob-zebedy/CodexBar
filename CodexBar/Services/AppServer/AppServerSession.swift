@@ -156,14 +156,25 @@ final nonisolated class AppServerSession {
         notifications.removeAll()
         notificationBytes = 0
         if recordsEvent {
-            logStorage?.recordConnection(method: "connection/closed", detail: detail.map { LogFields.joined(socketPath, $0) } ?? socketPath, connection: logConnection, status: .information)
+            logStorage?.recordConnection(
+                method: "connection/closed",
+                detail: detail.map { LogFields.joined(socketPath, $0) } ?? socketPath,
+                connection: logConnection,
+                status: .information
+            )
         }
     }
 
-    /// 最低版本以握手返回的 userAgent 为准, 本机安装的 CLI 可能是另一个版本
-    /// 服务端未提供可解析的版本号时, 握手失败
+    /// 本机 CLI 和运行中的 app-server 版本可能不同
+    /// 从握手返回的 userAgent 读取服务端版本, 无法解析或低于 minimumVersion 时握手失败
     @discardableResult
-    func initialize(clientName: String, minimumVersion: String, timeout: TimeInterval = 10, title: String? = nil, extensions: [String: Any] = [:]) throws -> String {
+    func initialize(
+        clientName: String,
+        minimumVersion: String,
+        timeout: TimeInterval = 10,
+        title: String? = nil,
+        extensions: [String: Any] = [:]
+    ) throws -> String {
         var clientInfo = ["name": clientName, "version": Bundle.main.shortVersionString.flatMap { $0.isEmpty ? nil : $0 } ?? "1.0.0"]
         clientInfo["title"] = title
         var capabilities: [String: Any] = ["experimentalApi": false]
@@ -252,6 +263,7 @@ final nonisolated class AppServerSession {
     func poll(_ request: PendingRequest) throws -> RequestPoll {
         try Task.checkCancellation()
         guard ContinuousClock.now < request.deadline else { throw AppServerError.serverTimeout }
+        // 单次轮询用完时间片只返回 waiting, 整个请求仍按原定时间超时
         let deadline = min(request.deadline, .now + .milliseconds(20))
         let message = try receive(before: deadline, matchingResponseID: request.id)
         guard ContinuousClock.now < request.deadline else { throw AppServerError.serverTimeout }
@@ -331,7 +343,12 @@ final nonisolated class AppServerSession {
         do {
             return try receive(before: waitIfEmpty ? .now + .milliseconds(50) : nil)?.data
         } catch {
-            logStorage?.recordFailure(method: "connection/receive", message: error.localizedDescription, connection: logConnection, source: .connection)
+            logStorage?.recordFailure(
+                method: "connection/receive",
+                message: error.localizedDescription,
+                connection: logConnection,
+                source: .connection
+            )
             throw error
         }
     }
@@ -445,7 +462,12 @@ final nonisolated class AppServerSession {
             return true
         } catch {
             pendingPong = nil
-            logStorage?.recordSent(method: "websocket/pong", payload: AppServerLogPolicy.rawPayload(pong.payload), connection: logConnection, error: error.localizedDescription)
+            logStorage?.recordSent(
+                method: "websocket/pong",
+                payload: AppServerLogPolicy.rawPayload(pong.payload),
+                connection: logConnection,
+                error: error.localizedDescription
+            )
             throw error
         }
     }

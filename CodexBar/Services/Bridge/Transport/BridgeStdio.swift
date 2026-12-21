@@ -117,6 +117,7 @@ final nonisolated class BridgeStdioRelay {
             }
             pending.insert(id)
         } else if let id = message.id?.rpcID {
+            // 断线时已清空待答表单, 重连后收到的旧答复应当丢弃
             guard forms.remove(id) != nil else { return }
         }
         guard socket >= 0 else { return }
@@ -215,6 +216,7 @@ final nonisolated class BridgeStdioRelay {
         socket = -1
     }
 
+    /// 主 App 可能已执行请求, 这里通知客户端核对任务, 不自动重发
     private func disconnected() throws {
         closeSocket()
         hostReader = BridgeLineReader(limit: hostReader.limit)

@@ -193,7 +193,6 @@ struct LoadingDataPanel: View {
     }
 }
 
-/// 额度和用量均无数据时的统一占位面板
 struct EmptyDataPanel: View {
     var body: some View {
         Text("common.empty.no-data")

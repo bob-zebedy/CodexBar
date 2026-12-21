@@ -622,6 +622,7 @@ private func cleanupRepositoryURL() -> URL {
         let errorMessage = waitResult == .timedOut
             ? "Request timed out"
             : state.completedErrorMessage()
+        // The reply can be lost after the daemon cancels the event, so check the system schedule before unregistering
         guard !hasScheduledWakeEvent(owner: owner) else {
             reportWakeScheduleCancellationFailure(
                 owner: owner,

@@ -134,6 +134,7 @@ final class NotificationService: NSObject {
 
     @discardableResult
     func handleActivityTransition(_ transition: ActivityTransition) -> Task<Bool, Never>? {
+        // 触觉反馈只受应用内偏好控制, 先处理它, 再检查系统是否允许发送通知
         performTaskHapticFeedbackIfEnabled()
 
         guard settings.canDeliver else {

@@ -67,7 +67,11 @@ struct TaskGlowOptionsView: View {
         .sidePanelChrome(cornerRadius: SettingsOptionsPanelMetrics.cornerRadius)
     }
 
-    private func optionRow(_ title: LocalizedStringResource, help: LocalizedStringResource, @ViewBuilder content: () -> some View) -> some View {
+    private func optionRow(
+        _ title: LocalizedStringResource,
+        help: LocalizedStringResource,
+        @ViewBuilder content: () -> some View
+    ) -> some View {
         HStack(spacing: SettingsOptionsPanelMetrics.controlSpacing) {
             SettingsHelpLabel(title: title, help: help)
                 .foregroundStyle(.secondary)
@@ -351,12 +355,22 @@ final nonisolated class TaskGlowHexFormatter: Formatter {
         obj as? String
     }
 
-    override func getObjectValue(_ obj: AutoreleasingUnsafeMutablePointer<AnyObject?>?, for string: String, errorDescription _: AutoreleasingUnsafeMutablePointer<NSString?>?) -> Bool {
+    override func getObjectValue(
+        _ obj: AutoreleasingUnsafeMutablePointer<AnyObject?>?,
+        for string: String,
+        errorDescription _: AutoreleasingUnsafeMutablePointer<NSString?>?
+    ) -> Bool {
         obj?.pointee = string as NSString
         return true
     }
 
-    override func isPartialStringValid(_ partialStringPtr: AutoreleasingUnsafeMutablePointer<NSString>, proposedSelectedRange proposedSelRangePtr: NSRangePointer?, originalString origString: String, originalSelectedRange origSelRange: NSRange, errorDescription _: AutoreleasingUnsafeMutablePointer<NSString?>?) -> Bool {
+    override func isPartialStringValid(
+        _ partialStringPtr: AutoreleasingUnsafeMutablePointer<NSString>,
+        proposedSelectedRange proposedSelRangePtr: NSRangePointer?,
+        originalString origString: String,
+        originalSelectedRange origSelRange: NSRange,
+        errorDescription _: AutoreleasingUnsafeMutablePointer<NSString?>?
+    ) -> Bool {
         let original = origString as NSString
         let proposed = partialStringPtr.pointee
         let prefix = original.substring(to: origSelRange.location)

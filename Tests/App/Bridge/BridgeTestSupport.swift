@@ -96,6 +96,7 @@ final nonisolated class BridgeFixture: BridgeUpstream, @unchecked Sendable {
                 let id = "turn-\(thread)-\(turns[thread, default: []].count)"
                 turns[thread, default: []].append(id)
                 captured = ["method": .string(method), "params": params]
+                // 先保存轮次再模拟断线, 复现服务端已接收消息但客户端没拿到回执的情况
                 if turns[thread]?.count == lostTurnResponseNumber {
                     throw AppServerError.serverConnectionClosed
                 }
@@ -179,7 +180,12 @@ extension BridgeRuntime {
         return try #require(config["mcpServers"]["codex"]["env"]["CODEXBAR_BRIDGE_TOKEN"].text)
     }
 
-    func execute(_ tool: BridgeTool, args: BridgeJSON, configurationID: UUID, modes: Set<BridgeElicitationMode> = [.form]) async throws -> BridgeJSON {
+    func execute(
+        _ tool: BridgeTool,
+        args: BridgeJSON,
+        configurationID: UUID,
+        modes: Set<BridgeElicitationMode> = [.form]
+    ) async throws -> BridgeJSON {
         try await execute(tool.parse(args), configurationID: configurationID, modes: modes) { _ in throw BridgeFailure("unexpected_form") }
     }
 

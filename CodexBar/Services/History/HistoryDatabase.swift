@@ -48,7 +48,8 @@ final nonisolated class HistoryDatabase {
     }
 
     struct Entry {
-        /// 数据库分配的写入序号, 用于增量读取, 不表示业务事件发生顺序
+        /// 按写入序号增量读取, 事件时间可能更早
+        /// INSERT OR IGNORE 跳过重复事件时也可能占用序号, 只比较大小, 不要求连续
         let position: Int64
         let record: HistoryEventRecord
     }
@@ -201,7 +202,7 @@ final nonisolated class HistoryDatabase {
                 latest = try HistoryEventRecord.decode(from: Self.data($0, at: 0)).tokenUsage
             }
             guard latest?.current.total != sample.current.total || latest?.turnID != sample.turnID else { return }
-            // 累计值回退或各项增量不一致时只更新基线, 避免把上下文估算算成消耗
+            // 累计值回退或增量校验失败时只更新基线, 避免把上下文估算值计入用量
             var previous = latest?.current.total ?? sample.current.total
             if sample.current.total.subtractingCounters(previous) == nil {
                 previous = sample.current.total

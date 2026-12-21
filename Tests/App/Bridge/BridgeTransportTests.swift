@@ -117,7 +117,12 @@ struct BridgeTransportTests {
     }
 
     @concurrent
-    private nonisolated static func verifyStdio(in directory: URL, host: BridgeHost, restored: BridgeRuntime, upstream: BridgeFixture) async throws {
+    private nonisolated static func verifyStdio(
+        in directory: URL,
+        host: BridgeHost,
+        restored: BridgeRuntime,
+        upstream: BridgeFixture
+    ) async throws {
         let runtime = host.runtime
         let token = try await runtime.createConfigurationToken(name: "reader", writable: true)
         let endpoint = try BridgeEndpoint(in: directory)

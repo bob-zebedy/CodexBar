@@ -24,7 +24,11 @@ nonisolated struct SyncChanges: Sendable {
 }
 
 extension CKDatabase: SyncDatabase {
-    nonisolated func fetchChanges(inZoneWith zone: CKRecordZone.ID, since token: CKServerChangeToken?, resultsLimit: Int) async throws -> SyncChanges {
+    nonisolated func fetchChanges(
+        inZoneWith zone: CKRecordZone.ID,
+        since token: CKServerChangeToken?,
+        resultsLimit: Int
+    ) async throws -> SyncChanges {
         let changes = try await recordZoneChanges(inZoneWith: zone, since: token, desiredKeys: nil, resultsLimit: resultsLimit)
         return SyncChanges(
             records: changes.modificationResultsByID.mapValues { $0.map(\.record) },

@@ -18,7 +18,7 @@ nonisolated enum BatteryReading: Equatable {
         return status
     }
 
-    /// 暂时读不到电量时仍显示设置项, 只有确认没有内置电池才隐藏
+    /// 只有确认没有内置电池时才返回 false
     var hasBattery: Bool {
         self != .unavailable
     }
@@ -50,7 +50,6 @@ final class PowerSourceMonitor {
     private var pollTask: Task<Void, Never>?
     /// 独立记录启动状态, 注册失败时 runLoopSource 为 nil, 但唤醒观察者已安装
     private var isMonitoring = false
-    /// 曾检测到内置电池后, 空列表按读取失败处理, 避免暂时枚举不到电池时解除保护
     private var hasSeenBattery = false
 
     /// IOKit 回调持有未保留的指针, 对象释放前必须调用 stop 移除监听
@@ -70,7 +69,7 @@ final class PowerSourceMonitor {
         onChange = nil
     }
 
-    /// onChange 只在读数真的变化时回调
+    /// 首次读取只保存初值, 之后读数变化时才调用 onChange
     func start(onChange: @escaping () -> Void) {
         guard !isMonitoring else {
             return
@@ -138,7 +137,7 @@ final class PowerSourceMonitor {
         onChange?()
     }
 
-    /// 注册失败后改用轮询, 防睡眠生效期间无法靠唤醒事件补读电量
+    /// 电源通知注册失败后定期检查电量, 避免防睡眠期间一直等不到唤醒通知
     private func startPolling() {
         pollTask?.cancel()
         pollTask = Task { @MainActor [weak self] in
@@ -188,7 +187,7 @@ final class PowerSourceMonitor {
             )
         }
 
-        // 已检测到内置电池后, 空列表可能只是 IOKit 正在重新枚举, 此时沿用上次的保护判定
+        // 检测过内置电池后, 空列表可能是 IOKit 正在重新枚举, 按读取失败处理以保留上次判定
         return hasSeenBattery ? .unreadable : .unavailable
     }
 

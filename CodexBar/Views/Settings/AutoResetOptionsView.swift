@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// 自动重置子选项面板, 顶边对齐设置页的自动重置主开关行
 struct AutoResetOptionsView: View {
     @ObservedObject var settings: AutoResetSettings
 

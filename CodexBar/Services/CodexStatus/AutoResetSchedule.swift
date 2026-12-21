@@ -45,7 +45,8 @@ nonisolated struct AutoResetSchedule {
         let threshold = expirationDate.addingTimeInterval(-leadTime)
         let finalDate = expirationDate.addingTimeInterval(-Self.finalLeadTime)
         if finalExpirationDate != expirationDate {
-            // 到期时间变化只调整最终复查时间, 已用完的初始尝试次数不再恢复
+            // 到期时间延后时清零最终复查次数并重新安排复查, 提前时保留已有复查进度
+            // 两种情况都不恢复已用掉的初始尝试次数
             if let finalExpirationDate, expirationDate < finalExpirationDate {
                 self.finalExpirationDate = expirationDate
             } else {

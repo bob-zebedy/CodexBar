@@ -72,6 +72,7 @@ struct HistoryDatabaseTests {
         try database.append(event("one", at: now))
         let before = try database.aggregateActivityData(date: date)
         try database.append(event("two", at: now))
+        // 原始事件已经提交, 只让汇总写入失败, 恢复后应从上一次成功的位置继续
         try database.execute("CREATE TRIGGER reject_aggregate BEFORE UPDATE ON aggregates BEGIN SELECT RAISE(ABORT, 'injected failure'); END")
         #expect(throws: (any Error).self) { try database.aggregateActivityData(date: date) }
         #expect(try database.activityDataAggregates() == [before])

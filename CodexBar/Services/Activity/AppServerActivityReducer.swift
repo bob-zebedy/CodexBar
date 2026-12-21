@@ -96,6 +96,7 @@ nonisolated struct AppServerActivityReducer {
         thread: ActivityThread, turns: [ActivityTurn], now: Date, bootstrap: Bool = false,
         preservingThreadState: Bool = false, preservingTurns: Set<String> = []
     ) -> [ActivityDataRecord] {
+        // 读快照期间可能先收到实时通知, 已更新的线程和轮次只用快照补齐缺失信息
         if preservingThreadState, var current = threads[thread.id] {
             current.cwd = current.cwd ?? thread.cwd
             current.model = current.model ?? thread.model
@@ -353,7 +354,13 @@ nonisolated struct AppServerActivityReducer {
 
     // MARK: - 执行项与历史事件
 
-    private mutating func itemEvents(_ item: ActivityItem, method: ActivityInput.Kind, threadID: String, turnID: String, at date: Date) -> [ActivityDataRecord] {
+    private mutating func itemEvents(
+        _ item: ActivityItem,
+        method: ActivityInput.Kind,
+        threadID: String,
+        turnID: String,
+        at date: Date
+    ) -> [ActivityDataRecord] {
         recordSubagentContext(item, threadID: threadID, turnID: turnID)
         progress(threadID, turnID, at: date)
         return itemFacts(item, starting: method == .itemStarted, threadID: threadID, turnID: turnID, at: date)
@@ -499,6 +506,7 @@ nonisolated struct AppServerActivityReducer {
         states[reference] = state
     }
 
+    /// 只根据明确的活跃或空闲状态更新审批, 暂时读不到线程状态时保留原请求和等待起点
     private mutating func updateApprovalWaitingState(threadID: String, status: ActivityThreadStatus?, now: Date) {
         guard let status, status.type == .active || status.type == .idle else { return }
         if status.isWaitingForApproval, approvalWaitingSinceByThreadID[threadID] == nil {

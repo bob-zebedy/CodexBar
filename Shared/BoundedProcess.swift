@@ -271,6 +271,7 @@ nonisolated enum BoundedProcess {
             for _ in 0 ..< 8 {
                 let count = Darwin.read(pipe.fileHandleForReading.fileDescriptor, &buffer, buffer.count)
                 if count > 0 {
+                    // 只限制保留的字节数, 达到上限后仍要继续读, 否则管道写满会阻塞子进程
                     let kept = min(count, limit - output.data.count)
                     output.data.append(contentsOf: buffer.prefix(kept))
                     if kept < count {

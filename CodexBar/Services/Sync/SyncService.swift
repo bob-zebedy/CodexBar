@@ -476,6 +476,7 @@ private extension SyncService {
         }
     }
 
+    /// 同一批记录可能只有部分写入成功, 已与云端一致的日期也算确认, 但不计为本轮上传
     func processUploadBatch(
         _ aggregates: [SyncedActivityData],
         deviceID: String
@@ -559,6 +560,7 @@ private extension SyncService {
         }
     }
 
+    /// 读完所有分页才一起保存缓存和游标, 中途失败可从上次保存的位置重新拉取
     func applyZoneChangesToCache(
         since initialToken: CKServerChangeToken?,
         cachedRecords: [String: ActivityDataSyncRecord]

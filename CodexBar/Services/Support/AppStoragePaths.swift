@@ -1,6 +1,5 @@
 import Foundation
 
-/// App 数据根目录下的文件和锁路径在这里统一定义
 nonisolated struct AppStoragePaths {
     enum Lock: String {
         case appInstance
@@ -37,6 +36,7 @@ nonisolated struct AppStoragePaths {
         rootURL.appendingPathComponent("Sync/tokenUsage.json")
     }
 
+    /// 锁文件和受保护的数据共用根目录, 使用同一份数据的进程必须按相同的名称取锁
     func lockURL(_ lock: Lock) -> URL {
         rootURL.appendingPathComponent("Locks/\(lock.rawValue).lock")
     }

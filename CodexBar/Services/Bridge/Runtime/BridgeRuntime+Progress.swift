@@ -23,6 +23,7 @@ extension BridgeRuntime {
             return
         }
         guard let record = try taskRecord(for: taskID) else { return }
+        // 关闭通知可能缺少轮次信息, 按请求 ID 找到原轮次再发布关闭事件
         if method == "serverRequest/resolved" {
             if let request = requests.resolveRPC(task: taskID, id: params["requestId"]) {
                 append(task: taskID, turn: request.turn, event: ["type": "request_closed", "requestId": .string(request.id)])
@@ -39,7 +40,13 @@ extension BridgeRuntime {
         try receiveTurnEvent(message, method: method, record: record, turn: turn, subscription: subscription)
     }
 
-    private func receiveTurnEvent(_ message: BridgeJSON, method: String, record: BridgeTaskRecord, turn: String, subscription: ThreadSubscription) throws {
+    private func receiveTurnEvent(
+        _ message: BridgeJSON,
+        method: String,
+        record: BridgeTaskRecord,
+        turn: String,
+        subscription: ThreadSubscription
+    ) throws {
         let params = message["params"]
         let taskID = record.id
         let isDelta = method == "item/agentMessage/delta" || method == "item/commandExecution/outputDelta"
@@ -70,6 +77,7 @@ extension BridgeRuntime {
             guard let delta = params["delta"].text, !delta.isEmpty else { return }
             let previous = ensureBuffer(turn, task: taskID).delta
             let itemID = params["itemId"]
+            // 同一执行项的连续输出从首段开始计时, 避免每次追加内容都推迟发布
             if let previous, previous.kind == method, previous.item == itemID {
                 let sample = (previous.text + String(delta.prefix(512))).suffix(1024)
                 buffers[turn]?.delta = .init(kind: method, item: itemID, text: String(sample), since: previous.since)
@@ -86,6 +94,7 @@ extension BridgeRuntime {
         append(task: taskID, turn: turn, event: event)
     }
 
+    /// 旧轮次的完成通知仍可补齐答复, 但不能覆盖当前轮次的状态
     private func receiveTurnCompletion(_ details: BridgeJSON, record: BridgeTaskRecord, turn: String) throws -> BridgeJSON {
         let status = BridgeTurnStatus(upstream: details["status"])
         var completed = record
@@ -131,6 +140,8 @@ extension BridgeRuntime {
             unsubscribeRetiredTask(taskID)
         }
     }
+
+    // MARK: - 执行项与异步提问
 
     private func receiveItem(_ item: BridgeJSON, method: String, record: BridgeTaskRecord, turn: String) throws {
         if record.latestTurnID == turn, record.status.isActive, item["type"] == "fileChange", let itemID = item["id"].text {
@@ -183,7 +194,13 @@ extension BridgeRuntime {
         }
     }
 
-    func receiveQuestions(_ questions: BridgeAsyncQuestions, record: BridgeTaskRecord, turn: String, origin: String, answered: Set<Int>) throws {
+    func receiveQuestions(
+        _ questions: BridgeAsyncQuestions,
+        record: BridgeTaskRecord,
+        turn: String,
+        origin: String,
+        answered: Set<Int>
+    ) throws {
         if questions.isAnswered(by: answered) {
             try closeAnsweredQuestion(questions, record: record, turn: turn, origin: origin)
             return
@@ -208,7 +225,14 @@ extension BridgeRuntime {
         publish(task: buffer.task, turn: turn, event: ["type": .string(delta.kind), "itemId": delta.item, "summary": .string(delta.text)])
     }
 
-    private func receiveRequest(_ method: String, rpcID: BridgeJSON, params: BridgeJSON, record: BridgeTaskRecord, turn: String, subscription: ThreadSubscription) throws {
+    private func receiveRequest(
+        _ method: String,
+        rpcID: BridgeJSON,
+        params: BridgeJSON,
+        record: BridgeTaskRecord,
+        turn: String,
+        subscription: ThreadSubscription
+    ) throws {
         guard let method = BridgeRPCRequest.Method(rawValue: method) else {
             try connection(for: record.id)?.reject(method, id: rpcID)
             append(task: record.id, turn: turn, event: ["type": "request_declined", "reason": "unsupported_capability"])
@@ -255,6 +279,7 @@ extension BridgeRuntime {
         }
     }
 
+    /// 事件到达时可能恰好超时或取消, 先移除等待者可防止同一个 continuation 被恢复两次
     func wake(_ id: UUID) {
         waiters.removeValue(forKey: id)?.continuation.resume()
     }
@@ -272,6 +297,8 @@ extension BridgeRuntime {
         } onCancel: { Task { await self.wake(id) } }
         try Task.checkCancellation()
     }
+
+    // MARK: - 等待目标与历史补读
 
     private enum LatestWaitTurn {
         case current, observed(BridgeJSON), unavailable(BridgeHistoryStatus)
@@ -318,7 +345,14 @@ extension BridgeRuntime {
         return .observed(entry)
     }
 
-    func wait(task taskID: String, turn requestedTurn: String?, after: String?, seconds: Int, configurationID: UUID, modes: Set<BridgeElicitationMode>) async throws -> BridgeJSON {
+    func wait(
+        task taskID: String,
+        turn requestedTurn: String?,
+        after: String?,
+        seconds: Int,
+        configurationID: UUID,
+        modes: Set<BridgeElicitationMode>
+    ) async throws -> BridgeJSON {
         var record = try requireTask(taskID, configurationID: configurationID)
         let supplied = try after.map(BridgeCursor.decode)
         if (requestedTurn ?? supplied?.turn ?? record.latestTurnID) == record.latestTurnID, let retry = deferredTurnRetry(for: taskID), retry <= .now {
@@ -347,6 +381,7 @@ extension BridgeRuntime {
         }
         var details = try observed.map { (status: BridgeTurnStatus(upstream: $0["status"]), entry: Optional($0)) } ?? turnDetails(for: turn, in: record)
         let buffer = ensureBuffer(turn, task: taskID)
+        // 首次等待或游标失效时跳过已有事件, 状态和最终答复仍可从快照取得
         var cursor = supplied ?? BridgeCursor(epoch: buffer.epoch, task: taskID, turn: turn, sequence: buffer.sequence)
         let expired = cursor.epoch != buffer.epoch || !(buffer.sequence - buffer.events.count ... buffer.sequence).contains(cursor.sequence)
         if expired {
@@ -367,6 +402,7 @@ extension BridgeRuntime {
             return try recoverHistoryIfNeeded(record: record, turn: turn, state: details.status, knownEntry: details.entry)
         }
         var history = try currentHistory()
+        // 即使没有新事件, 只要有当前客户端能处理的请求就立即返回
         let caughtUp = supplied != nil && !expired && cursor.sequence == buffers[turn]?.sequence && !requests.forTurn(key).contains {
             $0.isReady(state: details.status, history: history) && $0.canPresent(in: modes)
         }
@@ -385,7 +421,9 @@ extension BridgeRuntime {
             details = try turnDetails(for: turn, in: record)
             history = try currentHistory()
         }
-        if requestedTurn == nil, supplied == nil, observed == nil, history == .ready, let latest = try taskRecord(for: taskID)?.latestTurnID, latest != turn {
+        // 未指定轮次的首次查询可能在补读中发现新轮次, 改读最新状态, 不再额外等待
+        if requestedTurn == nil, supplied == nil, observed == nil, history == .ready,
+           let latest = try taskRecord(for: taskID)?.latestTurnID, latest != turn {
             return try await wait(task: taskID, turn: latest, after: nil, seconds: 0, configurationID: configurationID, modes: modes)
         }
         return snapshot(for: record, turn: turn, state: details.status, cursor: cursor, expired: expired, history: history, modes: modes)
@@ -399,7 +437,17 @@ extension BridgeRuntime {
         max(1, Int(ceil(TimeInterval(ContinuousClock.now.duration(to: at)))))
     }
 
-    private func snapshot(for record: BridgeTaskRecord, turn: String, state: BridgeTurnStatus, cursor: BridgeCursor, expired: Bool, history: BridgeHistoryStatus, modes: Set<BridgeElicitationMode>) -> BridgeJSON {
+    // MARK: - 事件与答复分页
+
+    private func snapshot(
+        for record: BridgeTaskRecord,
+        turn: String,
+        state: BridgeTurnStatus,
+        cursor: BridgeCursor,
+        expired: Bool,
+        history: BridgeHistoryStatus,
+        modes: Set<BridgeElicitationMode>
+    ) -> BridgeJSON {
         let taskID = record.id
         var cursor = cursor
         let buffer = ensureBuffer(turn, task: taskID)
@@ -412,6 +460,7 @@ extension BridgeRuntime {
             cursor.sequence = buffer.sequence - buffer.events.count
             lost = true
         }
+        // 答复被替换后旧偏移已失效, 从头返回正文以免拼接两个版本
         if cursor.offset > 0, lost || cursor.resultVersion != buffer.resultVersion {
             cursor.offset = 0
             cursor.resultVersion = nil

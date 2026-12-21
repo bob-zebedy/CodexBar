@@ -375,7 +375,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         )
     }
 
-    /// 根据当前时间和额度重置时间安排下一次图标刷新
+    /// 两次额度请求之间, 图标进度和悬停提示也要随倒计时更新, 每次只安排下一次刷新
     private func scheduleStatusIconRefresh() {
         statusIconRefreshTask?.cancel()
         statusIconRefreshTask = nil
@@ -422,6 +422,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             closeMenuSurface()
             return
         case .closing:
+            // 收起动画尚未结束就再次打开时, 先完成上一次关闭的清理
             completeMenuSurfaceClose()
         case .hidden:
             break
@@ -430,7 +431,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         open()
     }
 
-    /// 判断 toggle 是否会打开面板, 条件与 toggleMenuSurface 一致
+    /// 快捷键需要提前判断这次操作是否会打开面板, 收起动画期间再次触发也算打开
     private var menuSurfaceWillOpenOnToggle: Bool {
         menuSurfaceState == .hidden || menuSurfaceState == .closing
     }
@@ -621,6 +622,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         openLog()
     }
 
+    /// 右键菜单跟踪鼠标时仍占用焦点, 等菜单关闭后再让设置或日志窗口成为 key window
     private func openAuxiliaryWindow(_ open: @escaping @MainActor () -> Void) {
         guard activeStatusItemMenu == nil else {
             pendingStatusItemMenuAction = { [weak self] in
@@ -721,6 +723,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         activeMenuSurface = .none
         scheduleAuxiliaryWindowKeyFocusRestore()
     }
+
+    // MARK: - 侧边面板与辅助窗口焦点
 
     /// 面板互斥和点击范围检查共用这份列表
     private var sideDetailPanels: [MenuSideDetailPanel] {

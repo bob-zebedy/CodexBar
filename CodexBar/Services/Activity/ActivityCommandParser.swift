@@ -27,6 +27,7 @@ nonisolated enum ActivityCommandParser {
             parser.timeout = 0.01
         }
 
+        /// 管道和复合命令按原顺序合并摘要, 任一段无法识别就放弃整条摘要, 以免只展示部分操作
         mutating func parse(_ source: String, depth: Int = 0) -> ActivityItem.CommandSummary? {
             guard depth < 4, ContinuousClock.now < deadline,
                   let tree = parser.parse(source), let root = tree.rootNode, !root.hasError else { return nil }
@@ -62,6 +63,7 @@ nonisolated enum ActivityCommandParser {
             return remainingNodes >= 0 && ContinuousClock.now < deadline
         }
 
+        /// 命令替换和进程替换还会执行嵌套命令, 扫描超出预算时也按无法确定处理
         private mutating func containsDynamicExecution(_ root: Node) -> Bool {
             var pending = [root]
             while let node = pending.popLast() {

@@ -362,13 +362,22 @@ private actor ZoneDatabase: SyncDatabase {
         return (Dictionary(uniqueKeysWithValues: records.map { ($0.recordID, .success(copy($0))) }), Dictionary(uniqueKeysWithValues: ids.map { ($0, .success(())) }))
     }
 
-    func records(matching query: CKQuery, inZoneWith zone: CKRecordZone.ID?, desiredKeys _: [CKRecord.FieldKey]?, resultsLimit _: Int) async throws -> QueryPage {
+    func records(
+        matching query: CKQuery,
+        inZoneWith zone: CKRecordZone.ID?,
+        desiredKeys _: [CKRecord.FieldKey]?,
+        resultsLimit _: Int
+    ) async throws -> QueryPage {
         queryCount += 1
         try check(.query, zone: zone ?? CKRecordZone.default().zoneID)
         return (stored.values.filter { $0.recordType == query.recordType }.map { ($0.recordID, .success(copy($0))) }, nil)
     }
 
-    func records(continuingMatchFrom _: CKQueryOperation.Cursor, desiredKeys _: [CKRecord.FieldKey]?, resultsLimit _: Int) async throws -> QueryPage {
+    func records(
+        continuingMatchFrom _: CKQueryOperation.Cursor,
+        desiredKeys _: [CKRecord.FieldKey]?,
+        resultsLimit _: Int
+    ) async throws -> QueryPage {
         ([], nil)
     }
 

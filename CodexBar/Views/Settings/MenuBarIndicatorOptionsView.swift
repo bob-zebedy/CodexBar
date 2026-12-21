@@ -123,6 +123,7 @@ struct MenuBarIndicatorOptionsView: View {
     private func indicatorControls(index: Int, metric: MenuBarIndicatorMetric) -> some View {
         let windows = statusViewModel.snapshot?.codexLimit?.windows ?? []
         var windowKinds = windows.map(\.kind)
+        // 刷新时可能暂时读不到已选的额度窗口, 仍要给 Picker 留一个匹配的选项
         if !windowKinds.contains(metric.windowKind) {
             windowKinds.append(metric.windowKind)
         }

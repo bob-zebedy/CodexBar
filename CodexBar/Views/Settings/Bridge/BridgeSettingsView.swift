@@ -162,6 +162,7 @@ struct BridgeSettingsView: View {
         errorMessage = nil
     }
 
+    /// 重试时重新订阅配置, 旧任务取消后即使收到结果也不能覆盖新列表
     private func observeConfigurations() async {
         listState = .loading
         do {

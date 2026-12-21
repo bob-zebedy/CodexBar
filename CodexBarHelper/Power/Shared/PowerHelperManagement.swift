@@ -16,6 +16,7 @@ nonisolated enum PowerHelperManagement {
         case unregister
     }
 
+    /// 管理进程把这份 JSON 写到标准输出, 主 App 按系统原始值还原服务状态和错误
     struct Reply: Codable, Sendable {
         let status: Int
         let errorDomain: String?

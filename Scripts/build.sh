@@ -358,6 +358,7 @@ validate_build_path() {
         "${PROJECT_DIR}/Build"|"${PROJECT_DIR}/Build/"*) ;;
         *) echo "error: build paths must be inside ${PROJECT_DIR}/Build: ${path}" >&2; exit 1 ;;
     esac
+    # A path can start inside Build and still escape through a parent reference or a symlink
     IFS='/' read -r -a parts <<< "${path}"
     for part in "${parts[@]}"; do
         [[ -z "${part}" ]] && continue

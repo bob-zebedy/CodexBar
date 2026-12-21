@@ -56,6 +56,7 @@ actor BridgeHost {
         self.runtime = runtime
     }
 
+    /// 监听状态和保存的开关可能暂时不同, 新订阅者先收到当前套接字的实际状态
     func listeningStateUpdates() -> AsyncStream<Bool> {
         let id = UUID()
         let (stream, continuation) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -122,6 +123,7 @@ actor BridgeHost {
         }
     }
 
+    /// 退出应用时只断开连接, 保留启用设置, 让客户端下次可以重连
     func stop() async {
         stopping = true
         restoration?.cancel()

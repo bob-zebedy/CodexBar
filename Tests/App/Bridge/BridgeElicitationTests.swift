@@ -273,7 +273,13 @@ struct BridgeElicitationTests {
         await runtime.shutdown()
     }
 
-    private func interruptFormAfterURL(_ runtime: BridgeRuntime, respond: BridgeCommand, owner: UUID, expectedURL: BridgeJSON, cancel: Bool) async throws {
+    private func interruptFormAfterURL(
+        _ runtime: BridgeRuntime,
+        respond: BridgeCommand,
+        owner: UUID,
+        expectedURL: BridgeJSON,
+        cancel: Bool
+    ) async throws {
         let (accepted, signal) = AsyncStream<Void>.makeStream()
         let operation = Task {
             defer { signal.finish() }

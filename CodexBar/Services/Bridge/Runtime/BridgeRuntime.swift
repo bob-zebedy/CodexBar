@@ -1,6 +1,7 @@
 import Foundation
 import os
 
+/// 按客户端支持的表单类型复用上游连接, 任务归属仍按配置 ID 校验
 actor BridgeRuntime {
     typealias Connector = @Sendable (BridgeConnectionPurpose) throws -> any BridgeUpstream
     let directory: URL
@@ -104,6 +105,7 @@ actor BridgeRuntime {
         case reconciling(verified: BridgePermissions?, userThread: Bool)
         case verified(BridgePermissions, userThread: Bool = false), unverified, retiring(turn: String)
 
+        /// 权限尚未核实时仍能接收进度, 放行审批前还要核对当前配置
         var isTrackingTask: Bool {
             switch self {
             case .verified, .unverified: true
@@ -294,6 +296,7 @@ actor BridgeRuntime {
         }
     }
 
+    /// 只清理断开连接上的订阅和请求, 保留轮次缓存, 重连后再补读历史
     func disconnect(_ route: BridgeFormCapabilities) {
         connections.removeValue(forKey: route)?.closeImmediately()
         connectionRetry[route] = (Date().addingTimeInterval(1), 1)
@@ -318,6 +321,7 @@ actor BridgeRuntime {
         wakeWaiters(for: tasks)
     }
 
+    /// 各连接轮流先读, 避免持续有事件的连接独占轮询
     private func nextLiveEvent() -> (route: BridgeFormCapabilities, message: BridgeJSON)? {
         let routes = connections.keys.sorted { $0.rawValue < $1.rawValue }
         for _ in routes {
@@ -400,7 +404,11 @@ actor BridgeRuntime {
         }
     }
 
-    func exportMCPConfiguration(for configurationID: UUID, format: BridgeMCPExportFormat, executable: URL? = Bundle.main.executableURL) throws -> String {
+    func exportMCPConfiguration(
+        for configurationID: UUID,
+        format: BridgeMCPExportFormat,
+        executable: URL? = Bundle.main.executableURL
+    ) throws -> String {
         guard let executable else { throw BridgeFailure("missing_executable") }
         let token = try store.token(for: configurationID)
         return try format.render(command: executable.path, token: token)
@@ -588,6 +596,7 @@ actor BridgeRuntime {
         }
     }
 
+    /// 历史暂时读不到时按线程暂存后续事件, 删除通知直接清除积压的事件
     func receive(_ event: BridgeJSON) throws {
         guard let method = event["method"].text, let task = event["params"]["threadId"].text else { return }
         if method == "thread/deleted", event["id"] == .null {
@@ -679,7 +688,11 @@ actor BridgeRuntime {
         }
     }
 
-    private static func unresolvedRPCs(_ pending: [BridgeRPCRequest], queued: [Data], including last: BridgeJSON? = nil) -> [(BridgeJSON, String)] {
+    private static func unresolvedRPCs(
+        _ pending: [BridgeRPCRequest],
+        queued: [Data],
+        including last: BridgeJSON? = nil
+    ) -> [(BridgeJSON, String)] {
         var waiting: [BridgeJSON: (order: Int, method: String)] = [:]
         for rpc in pending {
             waiting[rpc.id] = (waiting.count, rpc.method.rawValue)
@@ -719,6 +732,8 @@ actor BridgeRuntime {
         }
         return events
     }
+
+    // MARK: - 延迟事件回放与订阅恢复
 
     private func retryDeferredTurn(until deadline: ContinuousClock.Instant) throws {
         guard let (task, pending) = deferredTurns.min(by: { $0.value.retryAt < $1.value.retryAt }), pending.retryAt <= .now else { return }
@@ -834,7 +849,12 @@ actor BridgeRuntime {
 
     // MARK: - MCP 工具执行
 
-    func execute(_ command: BridgeCommand, configurationID: UUID, modes: Set<BridgeElicitationMode>, presentForm: @escaping @Sendable (BridgeJSON) async throws -> BridgeJSON) async throws -> BridgeJSON {
+    func execute(
+        _ command: BridgeCommand,
+        configurationID: UUID,
+        modes: Set<BridgeElicitationMode>,
+        presentForm: @escaping @Sendable (BridgeJSON) async throws -> BridgeJSON
+    ) async throws -> BridgeJSON {
         try Task.checkCancellation()
         let configuration = try requireConfiguration(configurationID)
         do {

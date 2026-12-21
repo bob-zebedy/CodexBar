@@ -86,6 +86,7 @@ nonisolated enum BridgeJSON: Codable, Hashable, Sendable, ExpressibleByStringLit
         }
     }
 
+    /// 下标对缺失字段和显式 null 都返回空值, 要判断字段是否存在可直接查 fields
     subscript(_ key: String) -> Self {
         fields?[key] ?? .null
     }
@@ -103,6 +104,7 @@ nonisolated enum BridgeJSON: Codable, Hashable, Sendable, ExpressibleByStringLit
         try StorageJSON.stableEncoder.encodeString(self)
     }
 
+    /// 保留 ID 类型, 让数字 4 和字符串 "4" 对应的请求可以分别取消
     var rpcID: Self? {
         switch self {
         case .string, .integer: self

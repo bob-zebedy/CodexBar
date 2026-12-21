@@ -23,6 +23,7 @@ enum PowerHelperManagerMain {
         } catch {
             failure = error as NSError
         }
+        // 首次注册可能同时返回错误和待批准状态, 主 App 需要两者才能判断是否已登记
         let reply = PowerHelperManagement.Reply(
             status: service.status.rawValue,
             errorDomain: failure?.domain,

@@ -120,6 +120,7 @@ struct BridgeConfigurationForm: View {
         .padding(.vertical, 10)
     }
 
+    /// 完全访问时显示实际生效的网络权限, 切回沙盒后仍沿用用户原来的选择
     private var networkSelection: Binding<BridgePermissions.Network> {
         Binding(get: { permissions.effectiveNetwork }, set: { permissions.network = $0 })
     }

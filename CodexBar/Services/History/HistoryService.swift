@@ -25,7 +25,11 @@ actor HistoryService {
     private var idleMaintenanceRounds = 0
     private var lastRetentionCutoff: Date?
 
-    init(directoryURL: URL = AppStoragePaths.directoryURL(), syncService: SyncService? = nil, tokenUsageHistory: TokenUsageHistoryStore? = nil) {
+    init(
+        directoryURL: URL = AppStoragePaths.directoryURL(),
+        syncService: SyncService? = nil,
+        tokenUsageHistory: TokenUsageHistoryStore? = nil
+    ) {
         database = HistoryDatabaseStore.shared(in: directoryURL)
         self.syncService = syncService ?? SyncService(directoryURL: directoryURL)
         self.tokenUsageHistory = tokenUsageHistory ?? TokenUsageHistoryStore(directoryURL: directoryURL)
@@ -49,9 +53,11 @@ actor HistoryService {
         do {
             tokenUsageSnapshot = try await tokenUsageHistory.refreshSnapshot()
         } catch {
+            // 保留上次汇总供面板展示, 无法核对原始记录时暂停上传这些日期的用量
             tokenUsageSnapshot = await TokenUsageHistorySnapshot(aggregates: (try? tokenUsageHistory.persistedAggregates()) ?? [], coverage: .unavailable)
             AppLog.history.error("Token 历史读取失败: \(error.localizedDescription, privacy: .public)")
         }
+        // 待重算的日期仍可显示上次汇总, 上传时先排除, 防止旧值覆盖云端结果
         let sync: SyncSnapshot = if synchronize {
             await syncService.synchronizeIfEnabled(
                 localActivityDataAggregates: aggregates.filter { !pending.contains($0.date) }, tokenUsage: tokenUsageSnapshot, trigger: trigger
@@ -62,6 +68,7 @@ actor HistoryService {
         var snapshot = HistorySnapshot(localActivityDataAggregates: aggregates, syncedActivityDataRecords: sync.activityDataByID, currentDeviceID: sync.currentDeviceID)
         snapshot.tokenUsageByDate = sync.tokenUsageByDate ?? TokenUsageAggregate.tokenUsageByDate(tokenUsageSnapshot.aggregates)
         snapshot.isActivityDataComplete = snapshot.isActivityDataComplete && readable && sync.isActivityDataComplete
+        // 本机还没算出当天的汇总时, 只有本机的同步副本能补齐这部分数据
         let known = Set(aggregates.map(\.date)).union(sync.activityDataByID.values.lazy.filter { $0.deviceID == sync.currentDeviceID }.map(\.date))
         snapshot.unavailableActivityDataDates.formUnion(pending.subtracting(known))
         return snapshot
@@ -84,6 +91,7 @@ actor HistoryService {
                 return (dates, previous)
             }
             counts.dateRange = dates.first.map { $0 == dates.last ? $0 : $0 + ".." + (dates.last ?? $0) } ?? "-"
+            // 每天单独提交, 某天失败不影响后面的日期, 下轮再处理失败的那天
             for date in dates {
                 counts.attemptedDateCount += 1
                 do {
@@ -104,6 +112,7 @@ actor HistoryService {
         return await (refreshSnapshot(synchronize: synchronize, trigger: trigger), counts.hasWork ? counts : nil)
     }
 
+    /// 活动和 Token 各自从原始记录重建, 同一天只计一次, 任一项失败就从成功天数里扣除
     func rebuildData(for dateKeys: [String], synchronize: Bool) async throws -> HistoryDataRebuildOutcome {
         let dates = Set(dateKeys.filter(HistoryStorage.isValidDateKey))
         guard !dates.isEmpty else { throw HistoryDataRebuildError.sourceUnavailable }

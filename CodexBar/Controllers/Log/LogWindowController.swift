@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// 日志持续写入本地, 窗口打开后才开始读取
+/// 窗口打开时开始轮询日志, 关闭时停止读取, 后台仍照常写入本地
 @MainActor
 final class LogWindowController: HostingWindowController {
     private var closeObserver: (any NSObjectProtocol)?

@@ -91,7 +91,6 @@ struct MenuPanelLayout<Content: View>: View {
     }
 }
 
-/// 宿主窗口和内容共用整点高度, 取整留下的空间放在底部
 private struct MenuPanelSizingLayout: Layout {
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
         guard let subview = subviews.first else { return .zero }
@@ -101,7 +100,7 @@ private struct MenuPanelSizingLayout: Layout {
     }
 
     func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
-        // 取整留下的空间放在底部, 不由默认居中对齐分配到顶部
+        // 顶部对齐, 让取整多出的空间留在底部
         subviews.first?.place(
             at: bounds.origin,
             anchor: .topLeading,

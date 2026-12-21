@@ -58,9 +58,9 @@ xml_escape() {
         -e 's/"/\&quot;/g'
 }
 
-# Search the top level of $6 with find -type $2 -name $3 and print the sole matching path
-# Return 1 for a missing directory or no matches, using $1 to describe the missing item
-# For multiple matches, print the paths with label $4 and hint $5 to stderr and return 2
+# Print the only top-level match for find -type $2 -name $3 in $6
+# Return 1 for a missing directory or no matches. Use $1 in the no-match message
+# For multiple matches, print the paths, label $4 and hint $5 to stderr and return 2
 find_single() {
     local search_dir="$6"
     local items=()
@@ -223,6 +223,7 @@ if [[ -z "${ED_SIGNATURE}" ]]; then
     exit 1
 fi
 
+# If sign_update omits the byte count, use the size of the DMG it just signed
 if [[ -z "${ARCHIVE_LENGTH}" ]]; then
     ARCHIVE_LENGTH="$(stat -f%z "${DMG_PATH}")"
 fi

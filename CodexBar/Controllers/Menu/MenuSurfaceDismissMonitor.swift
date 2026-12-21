@@ -278,7 +278,7 @@ final class MenuSurfaceDismissMonitor {
             return
         }
 
-        // 点击位置在菜单和状态按钮之外时才关闭
+        // 侧边面板有独立窗口, 点击其中的内容也算在菜单内
         dismiss()
     }
 

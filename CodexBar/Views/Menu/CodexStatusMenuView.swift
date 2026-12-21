@@ -183,7 +183,6 @@ private extension CodexStatusMenuView {
                 onRefresh: { viewModel.refresh(trigger: .manual) }
             )
         } else {
-            // 这里只展示用户可处理的账户状态, 其他错误写入日志
             StatusAccountCard(
                 loadState: viewModel.loadState,
                 isRefreshing: viewModel.isRefreshing,

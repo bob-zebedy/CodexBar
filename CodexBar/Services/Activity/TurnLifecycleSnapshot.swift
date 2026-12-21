@@ -22,7 +22,6 @@ nonisolated struct TurnLifecycleSnapshot {
             )
             let verified = verifiedTurns[reference] ?? .distantPast
             state.verifiedAt = verifiedTurns[reference]
-            // 已确认终态是事实, 不依赖运行状态的刷新期限
             if state.tracking == .live, state.terminal == nil, now.timeIntervalSince(verified) > 15 {
                 state.readStatus = .unavailable
             }

@@ -1,5 +1,6 @@
 import Foundation
 
+/// epoch 区分轮次缓存的不同版本, sequence 记录事件进度, offset 记录答复已读的 UTF-8 字节数
 nonisolated struct BridgeCursor: Codable {
     let epoch: UUID
     let task: String
@@ -88,6 +89,8 @@ nonisolated struct BridgeTurnEvents {
         }
     }
 
+    /// 优先采用标为 final_answer 的正文, 同等条件下选最新一条
+    /// 实时通知用后到的覆盖, 倒序读历史时保留先遇到的那条
     static func preferredAnswer(from item: BridgeJSON, over answer: CapturedAnswer?, newestFirst: Bool) -> CapturedAnswer? {
         guard item["type"] == "agentMessage", item["delivery"] != "async" || item["questions"].elements.isEmpty,
               let text = item["text"].text, !text.isEmpty else { return nil }
@@ -135,6 +138,7 @@ nonisolated struct BridgeTurnEvents {
         guard cursor.offset <= bytes.count else { return (.null, false) }
         let start = bytes.index(bytes.startIndex, offsetBy: cursor.offset)
         var end = bytes.index(start, offsetBy: min(16384, bytes.distance(from: start, to: bytes.endIndex)))
+        // 分页边界落在 UTF-8 编码中间时, 把整个字符留给下一页
         while end < bytes.endIndex, bytes[end] & 0xC0 == 0x80 {
             bytes.formIndex(before: &end)
         }

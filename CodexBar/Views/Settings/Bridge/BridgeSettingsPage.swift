@@ -17,6 +17,7 @@ struct BridgeSettingsPage<Content: View, Actions: View>: View {
         self.actions = actions()
     }
 
+    /// 启用设置会跨启动保留, 监听还没恢复时要把未运行和已关闭区分开
     private var statusTitle: LocalizedStringKey {
         if isListening {
             return "bridge.status.enabled"

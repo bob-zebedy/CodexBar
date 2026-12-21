@@ -173,6 +173,7 @@ final class PowerHelperRuntimeClient {
 
     // MARK: - XPC 请求与超时
 
+    /// 每个客户端只保存一个等待中的请求, 忙时直接返回取消, 保留原请求的回调和超时任务
     private func performRequest(
         connection: NSXPCConnection,
         operation: RequestOperation,

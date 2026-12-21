@@ -9,6 +9,7 @@ struct PowerHelperWakeScheduler: Sendable {
 
     static let owner = CodexBarPowerHelperIPC.serviceIdentifier + ".auto-reset"
 
+    /// 先清除本应用的旧计划, 清理失败时停止替换, 避免同一目标留下多个唤醒事件
     private static func replaceSchedule(with date: Date?) -> IOReturn {
         let cancelResult = cancelOwnedEvents()
         guard cancelResult == kIOReturnSuccess else {
@@ -56,6 +57,7 @@ struct PowerHelperWakeScheduler: Sendable {
             }
         }
 
+        // 事件可能在查询和取消之间触发, 以最后一次读取的系统计划判断是否还要重试
         guard ownedEvents().isEmpty else {
             return firstFailure ?? kIOReturnError
         }

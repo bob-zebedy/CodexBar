@@ -38,6 +38,7 @@ struct SettingsHoverHelp: ViewModifier {
             .onChange(of: text) { _, newText in
                 helpPresenter.updateIfVisible(newText)
             }
+            // 切换设置页时鼠标可能还停在原处, 视图消失前未必会收到移出事件
             .onDisappear {
                 helpPresenter.hide()
             }

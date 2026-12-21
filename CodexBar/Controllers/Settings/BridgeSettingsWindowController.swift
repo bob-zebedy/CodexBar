@@ -14,6 +14,7 @@ final class BridgeSettingsWindowController: HostingWindowController {
         )
         window.title = String(localized: "settings.bridge.title")
         window.contentMinSize = NSSize(width: 470, height: 340)
+        // 窗口会复用, 关闭时释放 SwiftUI 页面和订阅, 重新打开时从最新配置开始
         closeObserver = NotificationCenter.default.publisher(for: NSWindow.willCloseNotification, object: window)
             .sink { [weak window] _ in window?.contentViewController = nil }
         return window

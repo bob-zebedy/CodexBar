@@ -100,7 +100,6 @@ enum SidePanelSupport {
     /// 优先放在指定一侧, 放不下时换边, 两侧空间都不足时限制在屏幕可见区域内
     /// 纵向位置从 proposedY 开始, 再按可见区域调整
     /// clampsToSurfaceBottom 为 true 时面板底边不低于宿主内容区底边, 适合锚点行随内容滚动的菜单面板
-    /// 设置子面板传 false, 固定顶边与主开关行对齐, 允许底边超出窗口
     static func position(
         panelSize: CGSize,
         menuSurfaceFrame: CGRect,

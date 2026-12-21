@@ -351,6 +351,7 @@ final class ActivityMonitor: ObservableObject {
                     recoveryTaskID = nil
                 }
             }
+            // 读取期间可能换了 reader 或再次睡眠, 只有本次恢复的结果才能重新启用判定
             guard !Task.isCancelled, generation == activityReaderGeneration,
                   recoveryGeneration == activeRecoveryID, !isSystemSleeping else { return }
             switch result {
@@ -370,6 +371,7 @@ final class ActivityMonitor: ObservableObject {
 
     func consume(_ update: ActivityUpdate, generation: UInt64) {
         guard generation == activityReaderGeneration, !isPreparingForTermination else { return }
+        // 常规推送和主动恢复可能送来同一份快照, 按版本去重也能防止迟到的结果覆盖新状态
         if let publishedRevision, update.revision <= publishedRevision {
             return
         }
@@ -436,6 +438,7 @@ final class ActivityMonitor: ObservableObject {
             }
         }
         let now = Date()
+        // 补读可以还原任务列表, 完成提示只显示本次恢复之后刚结束的任务
         let terminalEvents = canPublishActivityTransitions ? update.terminalEvents.filter {
             now.timeIntervalSince($0.endedAt) <= 10 && $0.endedAt >= terminalPresentationNotBefore
         } : []

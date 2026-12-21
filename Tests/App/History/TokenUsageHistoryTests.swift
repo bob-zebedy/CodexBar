@@ -25,7 +25,7 @@ struct TokenUsageHistoryTests {
         #expect(try second.load() == ["cursor": 2])
         try second.save(["cursor": 3])
         #expect(try first.load() == ["cursor": 3])
-        // 内存命中不能跳过另一进程修改后的保存检查点
+        // second 改写文件后, 即使待保存的值与 first 的缓存相同, first 也要重新写盘
         try second.save(["cursor": 4])
         try first.save(["cursor": 3])
         #expect(try second.load() == ["cursor": 3])

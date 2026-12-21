@@ -1,6 +1,6 @@
 // MARK: - 每日聚合指标
 
-/// 热力图详情面板直接读取的每日统计
+/// 每日统计中缺少的计数保留为 nil, 只有来源完整且当天没有对应活动时才填 0
 nonisolated struct ActivityDataMetrics: Equatable {
     let startDate: String
     let threadCount: Int?
@@ -84,6 +84,7 @@ nonisolated struct ActivityDataMetrics: Equatable {
         self.startDate = startDate
         self.threadCount = threadCount
         self.turnCount = turnCount
+        // 开始和结束可能指向同一次操作, 两侧计数齐全时取较大值, 缺一侧就保留未知
         toolCallCount = toolStartedCount.flatMap { lhs in toolCompletedCount.map { max(lhs, $0) } }
         self.approvalRequestedCount = approvalRequestedCount
         contextCompactionCount = compactionStartedCount.flatMap { lhs in compactionCompletedCount.map { max(lhs, $0) } }
@@ -92,6 +93,7 @@ nonisolated struct ActivityDataMetrics: Equatable {
         self.turnAbortedCount = turnAbortedCount
     }
 
+    /// 合并时逐项检查, 任何一方缺少某项计数, 就不能把另一方的值当成总数
     func adding(_ other: ActivityDataMetrics) -> ActivityDataMetrics {
         ActivityDataMetrics(
             startDate: startDate,
@@ -118,7 +120,6 @@ nonisolated struct ActivityDataMetrics: Equatable {
 
 // MARK: - 面板快照
 
-/// HistoryService 发布给 UI 的历史统计快照
 nonisolated struct HistorySnapshot: Equatable {
     let activityDataByDate: [String: ActivityDataMetrics]
     var tokenUsageByDate: [String: TokenUsage] = [:]
@@ -131,7 +132,7 @@ nonisolated struct HistorySnapshot: Equatable {
         self.activityDataByDate = activityDataByDate
     }
 
-    /// 本机日期使用本地汇总, 其他设备的同日数量相加
+    /// 本机同一天优先用本地汇总, 缺失时用同步副本, 再加上其他设备当天的统计
     init(
         localActivityDataAggregates: [ActivityDataAggregate],
         syncedActivityDataRecords: [String: ActivityDataSyncRecord],
@@ -140,6 +141,7 @@ nonisolated struct HistorySnapshot: Equatable {
         var localByDate = [String: ActivityDataAggregate]()
         for local in localActivityDataAggregates {
             let previous = localByDate.updateValue(local, forKey: local.date)
+            // 同一天出现多份本地汇总时无法判断是否重复计数, 详情页按数据不可用处理
             if previous != nil {
                 unavailableActivityDataDates.insert(local.date)
             }

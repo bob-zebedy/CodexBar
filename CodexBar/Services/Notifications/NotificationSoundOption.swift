@@ -164,10 +164,9 @@ struct NotificationSoundOption: Identifiable, Hashable {
         bundled(id: "materialFanfare3", title: "Fanfare 3", resource: "Fanfare-3")
     ]
 
-    /// 系统声音列表只在首次访问时加载并缓存
     private static let systemSounds: [NotificationSoundOption] = loadSystemSounds()
 
-    /// 同名时优先使用打包声音, 确保保存的 ID 能还原为用户选择的那一项
+    /// 系统声音与打包声音的 ID 冲突时保留打包声音, 以便按保存的 ID 还原选择
     private static let reservedIDs: Set<String> = Set((modernSounds + materialSounds).map(\.id))
 
     private static func bundled(
@@ -182,7 +181,6 @@ struct NotificationSoundOption: Identifiable, Hashable {
         )
     }
 
-    /// 同名声音只生成一个选项
     private static func loadSystemSounds() -> [NotificationSoundOption] {
         var seen = reservedIDs
         var sounds: [NotificationSoundOption] = []

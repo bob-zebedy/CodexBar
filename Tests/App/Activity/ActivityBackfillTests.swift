@@ -265,6 +265,7 @@ struct ActivityBackfillTests {
             if outcome == .invalidResponse {
                 body = try JSONSerialization.data(withJSONObject: ["id": #require(request["id"]), "result": ["data": "invalid", "padding": String(repeating: "a", count: 200000)]])
             }
+            // 故意停在响应正文中间, 让实时连接在回填尚未读完时处理事件
             try peer.sendHeader(length: UInt64(body.count))
             try peer.sendBytes(body.prefix(100))
             itemsStarted.signal()

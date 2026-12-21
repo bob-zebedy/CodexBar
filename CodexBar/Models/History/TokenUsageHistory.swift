@@ -70,7 +70,7 @@ nonisolated struct TokenUsageThreadSnapshot {
     var turns: [String: TokenUsage] = [:]
 }
 
-/// 相邻会话累计值构成独立观测, 重试复用同一个 ID 和采集时间
+/// 用同一会话前后两次的累计值计算增量, 重试时沿用原观测的 ID 和采集时间
 nonisolated struct TokenUsageObservation: Codable, Equatable {
     let id: String
     let observedAt: Date
@@ -94,7 +94,7 @@ nonisolated struct TokenUsageObservation: Codable, Equatable {
         self.current = current
     }
 
-    /// 开始时间未知时仍保存用量, 不因轮次元数据缺失丢弃有效消耗
+    /// 按轮次开始日期统计用量, 缺少开始时间时用采集日期
     var aggregationDate: Date {
         turnStartedAt ?? observedAt
     }

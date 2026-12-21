@@ -27,7 +27,12 @@ struct TaskGlowTests {
         #expect(edit.selection == NSRange(location: 4, length: 0))
     }
 
-    private func correctedEdit(in original: String, selection: NSRange, inserting input: String, sourceLocation: SourceLocation = #_sourceLocation) -> (text: String, selection: NSRange) {
+    private func correctedEdit(
+        in original: String,
+        selection: NSRange,
+        inserting input: String,
+        sourceLocation: SourceLocation = #_sourceLocation
+    ) -> (text: String, selection: NSRange) {
         var proposed = (original as NSString).replacingCharacters(in: selection, with: input) as NSString
         var proposedRange = NSRange(location: selection.location + (input as NSString).length, length: 0)
         let accepted = TaskGlowHexFormatter().isPartialStringValid(

@@ -99,7 +99,13 @@ struct BridgeRuntimeTests {
         await peer.close()
     }
 
-    private func verifyFileChangeRequest(_ runtime: BridgeRuntime, upstream: BridgeFixture, configurationID: UUID, task: BridgeJSON, turn: BridgeJSON) async throws {
+    private func verifyFileChangeRequest(
+        _ runtime: BridgeRuntime,
+        upstream: BridgeFixture,
+        configurationID: UUID,
+        task: BridgeJSON,
+        turn: BridgeJSON
+    ) async throws {
         try await runtime.receive(["method": "item/started", "params": ["threadId": task, "turnId": turn, "item": [
             "type": "fileChange", "id": "file1", "changes": [["path": "before", "kind": ["type": "update", "move_path": "after"]]]
         ]]])

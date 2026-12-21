@@ -233,6 +233,7 @@ nonisolated struct ActivityDataAggregate: Codable, Equatable {
         .sorted { $0.date < $1.date }
     }
 
+    /// 同步只传会话和轮次的去重数量, 原始 ID 留在本机用于增量聚合
     var syncedAggregate: SyncedActivityData {
         SyncedActivityData(
             aggregationVersion: aggregationVersion,

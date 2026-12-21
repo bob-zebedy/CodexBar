@@ -246,6 +246,7 @@ struct HistoryServiceTests {
         let store = ActivityDataSyncStore(directoryURL: root)
         try store.saveState(ActivityDataSyncState(deviceID: "local"))
         try store.saveFetchedRecords([record.id: record], cursor: nil)
+        // 本机已有事件但还没生成当天的汇总, 另一台设备的计数不能单独当作全天总数
         try HistoryDatabase(directoryURL: directory.url).append(HistoryEventRecord(activityData: TestFixtures.event(at: now)))
         let sync = SyncService(database: SyncDatabaseFixture(), directoryURL: root, isEnabled: { true })
         let history = HistoryService(directoryURL: directory.url, syncService: sync)

@@ -306,6 +306,7 @@ final class CodexStatusViewModel: ObservableObject {
     private func setRefreshing(_ refreshing: Bool) {
         isRefreshing = refreshing
         guard !refreshing else { return }
+        // 兑换后的主动复查优先, 没有待处理的复查时才按账户推送的时间安排刷新
         guard let trigger = pendingForcedRefreshTrigger else {
             scheduleNotificationRefresh()
             return

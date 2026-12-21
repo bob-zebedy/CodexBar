@@ -14,7 +14,7 @@ nonisolated enum UsageHeatmapTokenState: Equatable {
     }
 }
 
-/// 热力图单元格模型, 合并 app-server token 数据和本地活动统计
+/// 每日 Token 总量取自 app-server, 活动统计和 Token 明细取自历史快照
 nonisolated struct UsageHeatmapDay: Equatable, Identifiable {
     let startDate: String
     let tokenState: UsageHeatmapTokenState
@@ -52,6 +52,7 @@ nonisolated struct UsageHeatmapDay: Equatable, Identifiable {
             }
 
             let startDate = CodexDateFormat.dayString(from: date)
+            // 先确认接口提供了按日用量, 才能把缺少的历史日期记为 0, 今天的用量可能还没到
             let tokenState: UsageHeatmapTokenState = if !hasDailyUsageBuckets {
                 .unavailable
             } else if let count = usage?.tokenCount(on: startDate) {
@@ -127,6 +128,8 @@ nonisolated struct UsageHeatmapPeriod: Equatable {
         }
     }
 
+    /// 今天仍在等数据时先合计已知日期, 整周都在等待时保留 pending
+    /// 任一天的数据源不可用, 就无法给出可靠的周总量
     private static func totalTokenState(_ days: [UsageHeatmapDay]) -> UsageHeatmapTokenState {
         var total = 0
         var hasAvailableDay = false

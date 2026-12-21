@@ -181,7 +181,7 @@ nonisolated extension ActivityDisplayFormat {
         let waitingDuration = waitStart.map {
             ActivityLiveLabel("elapsed-waiting").text + " " + CodexDurationFormat.activityText(for: now.timeIntervalSince($0))
         }
-        // 等待起点缺失时只展示等待事实, 不把订阅连接的时间当成请求开始时间
+        // 缺少等待开始时间时只显示等待提示, 不从订阅时刻推算等待时长
         if waiting || live?.waiting != nil {
             return [running, waitingDuration ?? ActivityLiveLabel("waiting-default").text]
         }

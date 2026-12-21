@@ -1,6 +1,6 @@
 import Foundation
 
-/// 多次读取和重连共享同一预算, 单调时钟防止系统时间回拨延长请求
+/// 分页和重连共用截止时间, 系统时间回拨时按单调时钟超时, 快进时按原定日期截止
 nonisolated struct AppServerRequestBudget: Sendable {
     @TaskLocal static var current: AppServerRequestBudget?
 
@@ -21,7 +21,10 @@ nonisolated struct AppServerRequestBudget: Sendable {
     }
 
     func constrained(to date: Date, now: Date = Date()) -> Self {
-        Self(wallDeadline: min(wallDeadline, date), deadline: min(deadline, ContinuousClock.now.advanced(by: .seconds(max(0, date.timeIntervalSince(now))))))
+        Self(
+            wallDeadline: min(wallDeadline, date),
+            deadline: min(deadline, ContinuousClock.now.advanced(by: .seconds(max(0, date.timeIntervalSince(now)))))
+        )
     }
 
     func check() throws {

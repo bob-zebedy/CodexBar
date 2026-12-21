@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// 防睡眠子选项面板, 挂在设置窗口右侧, 顶边对齐设置页的防睡眠主开关行
 struct KeepAliveOptionsView: View {
     @ObservedObject var keepAliveController: KeepAliveController
     @ObservedObject var protectionSettings: ProtectionSettings

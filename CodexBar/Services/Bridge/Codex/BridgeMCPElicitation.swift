@@ -265,7 +265,11 @@ nonisolated enum BridgeMCPElicitation {
 
     // MARK: - 客户端展示与答复
 
-    func presentation(modes: Set<BridgeElicitationMode>, options: BridgeApprovalOptions, stage: BridgePendingRequest.Stage) -> BridgePendingRequest.Presentation? {
+    func presentation(
+        modes: Set<BridgeElicitationMode>,
+        options: BridgeApprovalOptions,
+        stage: BridgePendingRequest.Stage
+    ) -> BridgePendingRequest.Presentation? {
         switch self {
         case let .input(input):
             let scope: BridgeApprovalOptions.Scope?

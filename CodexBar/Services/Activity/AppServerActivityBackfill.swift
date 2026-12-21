@@ -34,7 +34,11 @@ actor AppServerActivityBackfill {
                 connection.close(waitForPeer: false)
                 return result
             }
-            guard page.nextCursor == nil || page.nextCursor != cursor, page.data.allSatisfy({ $0.turnId == reference.turnID }) else { throw AppServerError.invalidServerResponse }
+            // 一页里混入其他轮次或游标停在原处时整页作废, 防止写错归属或反复读取
+            guard page.nextCursor == nil || page.nextCursor != cursor,
+                  page.data.allSatisfy({ $0.turnId == reference.turnID }) else {
+                throw AppServerError.invalidServerResponse
+            }
             return Page(items: page.data, nextCursor: page.nextCursor, limit: pageLimit)
         }
     }

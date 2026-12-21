@@ -39,7 +39,12 @@ nonisolated enum TestFixtures {
         TokenUsageAggregate(date: HistoryStorage.dateKey(for: date), tokenUsage: tokenUsage, eventCount: eventCount)
     }
 
-    static func tokenUsageObservation(id: String = UUID().uuidString, at date: Date = now, tokenUsage: TokenUsage, previous: TokenUsage = .zero) -> TokenUsageObservation {
+    static func tokenUsageObservation(
+        id: String = UUID().uuidString,
+        at date: Date = now,
+        tokenUsage: TokenUsage,
+        previous: TokenUsage = .zero
+    ) -> TokenUsageObservation {
         TokenUsageObservation(id: id, observedAt: date, previous: previous, current: TokenUsageUpdate(total: previous.adding(tokenUsage)!, last: tokenUsage))
     }
 

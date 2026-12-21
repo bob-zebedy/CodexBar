@@ -74,8 +74,12 @@ extension ActivityMonitor {
     private static var fixtureRevision: UInt64 = 0
     private static let fixtureRecoveryID = UUID()
 
-    /// 展示和保护测试把任务图包装成 ActivityUpdate, 交给 ActivityMonitor 的 consume 方法
-    func acceptFixtureGraph(_ graph: ActivityTaskGraph, phase: ActivityUpdate.Phase = .lifecycleChanged, transitions: [ActivityTransition] = []) {
+    /// 展示和保护测试通过 consume 处理任务图, 与实时采集共用同一入口
+    func acceptFixtureGraph(
+        _ graph: ActivityTaskGraph,
+        phase: ActivityUpdate.Phase = .lifecycleChanged,
+        transitions: [ActivityTransition] = []
+    ) {
         Self.fixtureRevision &+= 1
         consume(ActivityUpdate(
             revision: Self.fixtureRevision,

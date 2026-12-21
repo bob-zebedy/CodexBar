@@ -110,7 +110,11 @@ nonisolated struct ActivityTaskGraph {
 
     // MARK: - 任务创建与恢复
 
-    mutating func apply(_ event: ActivityDataRecord, source: ActivityEventSource, into transitions: inout [ActivityTransition]) -> ActivityTaskKey? {
+    mutating func apply(
+        _ event: ActivityDataRecord,
+        source: ActivityEventSource,
+        into transitions: inout [ActivityTransition]
+    ) -> ActivityTaskKey? {
         guard event.origin == .main || event.origin == .auxiliary else { return nil }
         if deferUnassociatedSubagentEvent(event, source: source) {
             return nil
@@ -151,14 +155,26 @@ nonisolated struct ActivityTaskGraph {
             task.startedAt = task.startedAt ?? event.context?.turnStartedAt
             tasks[key] = task
         } else {
-            tasks[key] = ActivityTask(displayID: UUID(), key: key, event: event, state: .running, startedAt: event.context?.turnStartedAt, progressGeneration: 1)
+            tasks[key] = ActivityTask(
+                displayID: UUID(),
+                key: key,
+                event: event,
+                state: .running,
+                startedAt: event.context?.turnStartedAt,
+                progressGeneration: 1
+            )
         }
     }
 
     private mutating func resumeTask(from event: ActivityDataRecord) -> ActivityTaskKey? {
         guard let eventKey = ActivityTaskKey(event: event) else { return nil }
         let matchedKey = event.agentThreadID == nil ? eventKey : matchingSubagentParentTaskKey(for: event)
-        guard let key = matchedKey, recentEndedDate(for: key) == nil, pendingTerminalTasks[key] == nil, tasks[key] != nil || event.agentThreadID == nil else { return nil }
+        guard let key = matchedKey,
+              recentEndedDate(for: key) == nil,
+              pendingTerminalTasks[key] == nil,
+              tasks[key] != nil || event.agentThreadID == nil else {
+            return nil
+        }
         var task = tasks[key] ?? ActivityTask(displayID: UUID(), key: key, event: event, state: .running, startedAt: nil, progressGeneration: 0)
         guard task.acceptsExecutionEvent(event) else { return nil }
         task.mergeMetadata(from: event)
@@ -175,7 +191,11 @@ nonisolated struct ActivityTaskGraph {
     }
 
     private mutating func updateSubagentActivity(from event: ActivityDataRecord) {
-        guard let agentThreadID = event.agentThreadID, let rootThread = event.context?.rootThreadID, let rootTurn = event.context?.rootTurnID else { return }
+        guard let agentThreadID = event.agentThreadID,
+              let rootThread = event.context?.rootThreadID,
+              let rootTurn = event.context?.rootTurnID else {
+            return
+        }
         let key = ActivityTaskKey(thread: rootThread, turn: rootTurn)
         guard recentEndedDate(for: key) == nil, pendingTerminalTasks[key] == nil, var task = tasks[key],
               task.startedAt.map({ event.timestamp >= $0 }) ?? true else { return }
@@ -195,6 +215,7 @@ nonisolated struct ActivityTaskGraph {
 
     private mutating func applyLifecycleState(_ state: TurnLifecycleState, into transitions: inout [ActivityTransition]) {
         let key = ActivityTaskKey(thread: state.requestedThreadID, turn: state.turnID)
+        // 主轮次脱离跟踪后, 只要还有执行项在运行, 就为它保留原来的任务卡片
         if state.tracking != .live {
             pendingTerminalTasks[key] = nil
             if let task = tasks[key] {
@@ -202,6 +223,7 @@ nonisolated struct ActivityTaskGraph {
             }
             return
         }
+        // 只凭新轮次开始无法判断旧轮次如何结束, 等读到完整终态再归入完成或终止列表
         if var pending = pendingTerminalTasks[key] {
             Self.mergeLifecycleBackfill(from: state, into: &pending.task)
             if state.readStatus == .complete, let terminal = state.terminal {
@@ -318,6 +340,7 @@ nonisolated struct ActivityTaskGraph {
         guard recentEndedDate(for: key) == nil else { return }
         switch terminal {
         case let .completed(at, duration):
+            // 缺少结束时间时仍能给卡片排序, 计算耗时则不能拿补读时间代替结束时间
             let completedAt = max(at ?? abortFallback, task.lastActivityAt)
             let completion = ActivityCompletion(
                 id: UUID(),

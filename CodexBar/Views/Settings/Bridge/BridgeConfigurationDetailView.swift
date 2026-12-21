@@ -125,6 +125,7 @@ private struct BridgeMCPPreview: View {
     private func copy(_ text: String) {
         let item = NSPasteboardItem()
         item.setString(text, forType: .string)
+        // 导出的配置含访问凭据, 用 ConcealedType 提醒剪贴板工具跳过这条内容
         item.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
         NSPasteboard.general.clearContents()
         copyStatus = NSPasteboard.general.writeObjects([item]) ? .copied : .failed

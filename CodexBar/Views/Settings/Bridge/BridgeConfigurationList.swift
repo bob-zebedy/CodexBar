@@ -87,6 +87,7 @@ struct BridgeConfigurationList: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        // 整行按钮负责打开详情, 编辑和删除放在外层, 让各自的点击区域互不嵌套
         .overlay(alignment: .trailing) {
             let layout = compact ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 4))
             layout {

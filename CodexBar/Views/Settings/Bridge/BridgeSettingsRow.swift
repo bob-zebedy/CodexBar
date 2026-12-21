@@ -36,6 +36,7 @@ struct BridgeSettingsRow: View {
         }
     }
 
+    /// 启动监听失败时服务会撤销启用设置, 开关只读取持久化的值, 避免界面另存一份状态
     private func setEnabled(_ value: Bool) {
         guard !changing else { return }
         changing = true

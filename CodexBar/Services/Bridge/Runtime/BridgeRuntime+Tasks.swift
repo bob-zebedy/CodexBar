@@ -136,7 +136,12 @@ extension BridgeRuntime {
         }
     }
 
-    private func findTurn(in thread: String, lookup: TurnLookup, reader: any BridgeUpstream, budget: AppServerRequestBudget) throws -> BridgeJSON? {
+    private func findTurn(
+        in thread: String,
+        lookup: TurnLookup,
+        reader: any BridgeUpstream,
+        budget: AppServerRequestBudget
+    ) throws -> BridgeJSON? {
         let limit = if case .latest = lookup {
             1
         } else {
@@ -239,7 +244,13 @@ extension BridgeRuntime {
         }
     }
 
-    func submit(_ submission: BridgeSubmission, configuration: BridgeConfiguration, modes: Set<BridgeElicitationMode>, presentForm: @escaping @Sendable (BridgeJSON) async throws -> BridgeJSON) async throws -> BridgeJSON {
+    /// 同一操作重试时先核对回执, 线程已经创建但首轮尚未发送时沿用原线程
+    func submit(
+        _ submission: BridgeSubmission,
+        configuration: BridgeConfiguration,
+        modes: Set<BridgeElicitationMode>,
+        presentForm: @escaping @Sendable (BridgeJSON) async throws -> BridgeJSON
+    ) async throws -> BridgeJSON {
         let tool: BridgeTool = switch submission.target {
         case .workspace: .start
         case .task: .reply
@@ -267,9 +278,23 @@ extension BridgeRuntime {
                 id = createdThread
             } else {
                 if submission.interactive {
-                    return try await startInteractive(submission, in: workspace, key: key, configuration: configuration, modes: modes, presentForm: presentForm)
+                    return try await startInteractive(
+                        submission,
+                        in: workspace,
+                        key: key,
+                        configuration: configuration,
+                        modes: modes,
+                        presentForm: presentForm
+                    )
                 }
-                return try startTaskWithFirstTurn(submission, in: workspace, key: key, configuration: configuration, modes: modes, registry: nil)
+                return try startTaskWithFirstTurn(
+                    submission,
+                    in: workspace,
+                    key: key,
+                    configuration: configuration,
+                    modes: modes,
+                    registry: nil
+                )
             }
         case let .task(taskID, turn):
             let record = try requireTask(taskID, configurationID: configuration.id)
@@ -281,7 +306,14 @@ extension BridgeRuntime {
         return try sendInput(id, mode: mode, operation: key) { (submission.message, fingerprint) }
     }
 
-    private func startTaskWithFirstTurn(_ submission: BridgeSubmission, in workspace: String, key: BridgeOperationKey, configuration: BridgeConfiguration, modes: Set<BridgeElicitationMode>, registry: BridgeInteractiveThreadRegistry?) throws -> BridgeJSON {
+    private func startTaskWithFirstTurn(
+        _ submission: BridgeSubmission,
+        in workspace: String,
+        key: BridgeOperationKey,
+        configuration: BridgeConfiguration,
+        modes: Set<BridgeElicitationMode>,
+        registry: BridgeInteractiveThreadRegistry?
+    ) throws -> BridgeJSON {
         var options = try configuration.permissions.threadOptions(workspace: workspace, protectedDirectories: protectedDirectories)
         options["threadSource"] = registry == nil ? "codexbar_bridge" : "user"
         let route = BridgeFormCapabilities(modes, standardInput: configuration.permissions.standardFormInput)
@@ -307,6 +339,7 @@ extension BridgeRuntime {
 
     typealias StartReplies = AsyncStream<Result<BridgeJSON, Error>>
 
+    /// 相同操作和参数共用一次交互确认, 每个调用方可以单独退出等待
     final nonisolated class InteractiveStart: Sendable {
         let id: UUID
         let digest: Data
@@ -358,7 +391,14 @@ extension BridgeRuntime {
         }
     }
 
-    private func startInteractive(_ submission: BridgeSubmission, in workspace: String, key: BridgeOperationKey, configuration: BridgeConfiguration, modes: Set<BridgeElicitationMode>, presentForm: @escaping @Sendable (BridgeJSON) async throws -> BridgeJSON) async throws -> BridgeJSON {
+    private func startInteractive(
+        _ submission: BridgeSubmission,
+        in workspace: String,
+        key: BridgeOperationKey,
+        configuration: BridgeConfiguration,
+        modes: Set<BridgeElicitationMode>,
+        presentForm: @escaping @Sendable (BridgeJSON) async throws -> BridgeJSON
+    ) async throws -> BridgeJSON {
         guard configuration.permissions.usesInteractiveInput, modes.contains(.form), let registry = privacy.interactive else {
             throw BridgeFailure("interactive_input_unavailable", "Enable interactive input for this Bridge configuration and use a client with MCP forms.")
         }
@@ -372,10 +412,18 @@ extension BridgeRuntime {
                 let result: Result<BridgeJSON, Error>
                 do {
                     try await confirmInteractiveTask(submission.message, in: workspace, presentForm: presentForm)
+                    // 用户确认期间权限和目录指向都可能变化, 重新核对后再创建线程
                     guard try requireConfiguration(configuration.id).permissions == configuration.permissions else { throw BridgeFailure("policy_mismatch") }
                     guard try resolveWorkspace(workspace) == workspace else { throw BridgeFailure("workspace_changed") }
                     try registry.prepare()
-                    result = try .success(startTaskWithFirstTurn(submission, in: workspace, key: key, configuration: configuration, modes: modes, registry: registry))
+                    result = try .success(startTaskWithFirstTurn(
+                        submission,
+                        in: workspace,
+                        key: key,
+                        configuration: configuration,
+                        modes: modes,
+                        registry: registry
+                    ))
                 } catch is CancellationError {
                     result = .failure(BridgeFailure("client_form_expired"))
                 } catch {
@@ -415,7 +463,16 @@ extension BridgeRuntime {
         guard reply["action"] == "accept", reply["content"]["decision"] == "confirm" else { throw BridgeFailure("interactive_start_declined") }
     }
 
-    private func deliver(_ method: String, _ params: [String: BridgeJSON], key: BridgeOperationKey, task: String?, route: BridgeFormCapabilities, question: Bool = false) throws -> BridgeJSON {
+    /// 上游明确拒绝或不支持请求时, 普通提交记为失败, 提问则允许重新作答
+    /// 断线时无法判断上游是否已收到消息, 保留未决记录以免重复投递
+    private func deliver(
+        _ method: String,
+        _ params: [String: BridgeJSON],
+        key: BridgeOperationKey,
+        task: String?,
+        route: BridgeFormCapabilities,
+        question: Bool = false
+    ) throws -> BridgeJSON {
         do {
             return try exchange(method, params, route: route)
         } catch let failure as BridgeFailure where ["codex_rejected", "unsupported_capability"].contains(failure.code) {
@@ -450,8 +507,13 @@ extension BridgeRuntime {
                 try ensureQuestionsRecovered(current, turn: question.turn)
             }
             guard !current.status.isActive, current.status != .unknown else { throw BridgeFailure("turn_active") }
+            // 准备下一轮时可能重建订阅并更新任务, 发送前再核对一次轮次
             try prepareNextTurn(current)
-            guard let refreshed = try taskRecord(for: id), !refreshed.status.isActive, refreshed.status != .unknown else { throw BridgeFailure("turn_active") }
+            guard let refreshed = try taskRecord(for: id),
+                  !refreshed.status.isActive,
+                  refreshed.status != .unknown else {
+                throw BridgeFailure("turn_active")
+            }
             if mode.startsFirstTurn, refreshed.latestTurnID != nil {
                 throw BridgeFailure("turn_changed")
             }
@@ -463,7 +525,12 @@ extension BridgeRuntime {
         return current
     }
 
-    private func sendInput(_ id: String, mode: InputMode, operation: BridgeOperationKey, input: () throws -> (message: String, digest: Data)) throws -> BridgeJSON {
+    private func sendInput(
+        _ id: String,
+        mode: InputMode,
+        operation: BridgeOperationKey,
+        input: () throws -> (message: String, digest: Data)
+    ) throws -> BridgeJSON {
         var current = try prepareInput(id, mode: mode)
         let (message, digest) = try input()
         var params: [String: BridgeJSON] = ["threadId": .string(id), "input": [["type": "text", "text": .string(message), "text_elements": []]]]
@@ -481,7 +548,14 @@ extension BridgeRuntime {
         } else if let receipt = try store.reserve(operation, digest: digest, task: id) {
             return receipt
         }
-        let response = try deliver(target == nil ? "turn/start" : "turn/steer", params, key: operation, task: id, route: owner, question: question != nil)
+        let response = try deliver(
+            target == nil ? "turn/start" : "turn/steer",
+            params,
+            key: operation,
+            task: id,
+            route: owner,
+            question: question != nil
+        )
         let turn: String
         let cursorPosition: Int
         var updatedTask: BridgeTaskRecord?
@@ -504,7 +578,13 @@ extension BridgeRuntime {
         return cursor.receipt
     }
 
-    func commitInput(_ operation: BridgeOperationKey, cursor: BridgeCursor, updatedTask: BridgeTaskRecord?, previous: String?, answered item: String?) throws {
+    func commitInput(
+        _ operation: BridgeOperationKey,
+        cursor: BridgeCursor,
+        updatedTask: BridgeTaskRecord?,
+        previous: String?,
+        answered item: String?
+    ) throws {
         try store.complete(operation, cursor: cursor, task: updatedTask) {
             if let previous, updatedTask != nil {
                 try carryQuestions(task: cursor.task, from: previous, to: cursor.turn)
@@ -554,13 +634,25 @@ extension BridgeRuntime {
         let requestID = BridgeJSON.string(id)
         while let presentation = request.presentation(modes: modes, approvalOptions: approvalOptions) {
             let stage = request.stage
-            var response = try await presentWhilePending(presentation.form, task: task, requestID: id, configurationID: configurationID, using: presentForm)
+            var response = try await presentWhilePending(
+                presentation.form,
+                task: task,
+                requestID: id,
+                configurationID: configurationID,
+                using: presentForm
+            )
             // 用户填表期间, 请求可能已关闭或进入下一步
             request = try pending(task: task, id: id, configurationID: configurationID)
             guard request.stage == stage else { throw BridgeFailure("request_phase_changed") }
             var customText = BridgeJSON.null
             if response["action"] == "accept", let textForm = try request.questions?.customTextForm(for: response["content"], excluding: request.answered, options: approvalOptions) {
-                let followUp = try await presentWhilePending(textForm, task: task, requestID: id, configurationID: configurationID, using: presentForm)
+                let followUp = try await presentWhilePending(
+                    textForm,
+                    task: task,
+                    requestID: id,
+                    configurationID: configurationID,
+                    using: presentForm
+                )
                 try Task.checkCancellation()
                 request = try pending(task: task, id: id, configurationID: configurationID)
                 if followUp["action"] == "accept" {
@@ -597,7 +689,14 @@ extension BridgeRuntime {
                 default: throw BridgeFailure("invalid_form_response")
                 }
                 let key = try BridgeOperationKey.question(configurationID, task: task, origin: origin, item: questions.itemID)
-                let receipt = try submitQuestionReply(response["content"], customText: customText, questions: questions, request: request, key: key, clientModes: modes)
+                let receipt = try submitQuestionReply(
+                    response["content"],
+                    customText: customText,
+                    questions: questions,
+                    request: request,
+                    key: key,
+                    clientModes: modes
+                )
                 requests.close(request.id)
                 append(task: task, turn: request.turn, event: ["type": "response_submitted", "requestId": requestID])
                 return ["status": "submitted", "requestId": requestID, "taskId": receipt["taskId"], "turnId": receipt["turnId"], "cursor": receipt["cursor"]]
@@ -606,7 +705,14 @@ extension BridgeRuntime {
         throw try BridgeFailure("client_form_required", request.requiredClient(canInterrupt: taskRecord(for: task)?.status.isActive == true))
     }
 
-    private func submitQuestionReply(_ content: BridgeJSON, customText: BridgeJSON, questions: BridgeAsyncQuestions, request: BridgePendingRequest, key: BridgeOperationKey, clientModes: Set<BridgeElicitationMode>) throws -> BridgeJSON {
+    private func submitQuestionReply(
+        _ content: BridgeJSON,
+        customText: BridgeJSON,
+        questions: BridgeAsyncQuestions,
+        request: BridgePendingRequest,
+        key: BridgeOperationKey,
+        clientModes: Set<BridgeElicitationMode>
+    ) throws -> BridgeJSON {
         let task = request.task
         guard let original = try taskRecord(for: task), original.latestTurnID == request.turn else { throw BridgeFailure("turn_changed") }
         guard try resolveWorkspace(original.workspace) == original.workspace else { throw BridgeFailure("workspace_changed") }

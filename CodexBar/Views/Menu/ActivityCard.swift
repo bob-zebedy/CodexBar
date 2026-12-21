@@ -328,13 +328,12 @@ struct ActivityCard: View {
             }
         }
         .padding(.horizontal, MenuMetrics.panelPadding)
-        // 外侧留白跟随自然内容, 区域伸缩时保持顶部锚定, 不重新分配空白
+        // 内容和留白保持自然高度, 外层保持顶部对齐并裁去超出可见高度的部分
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity)
         .fixedSize(horizontal: false, vertical: true)
-        // 文字保持自然排版, 页间位移和可见高度由外层控制
         .transaction { $0.animation = nil }
-        // 在内容动画之外处理整页位移, 防止文字过渡改变卡片进出时的动画
+        // 将整页位移与文字过渡分开, 避免两段动画相互影响
         .geometryGroup()
     }
 

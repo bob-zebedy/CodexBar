@@ -98,6 +98,7 @@ extension ActivityMonitor {
         }
     }
 
+    /// 静默核对时按当前阈值恢复或隐藏任务, 只有正常计时到期才发起通知
     func reconcileProtection(
         now: Date,
         sendsNotification: Bool
@@ -376,6 +377,7 @@ extension ActivityMonitor {
         }
     }
 
+    /// 等待通知提交期间任务可能已经恢复, 即使进展时间相同也要核对进展序号和阈值
     func isProtectionCandidateRelevant(
         _ candidate: ProtectionCandidate,
         now: Date

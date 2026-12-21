@@ -9,6 +9,7 @@ nonisolated enum BridgeTurnStatus: String, CaseIterable {
         Self.active.contains(self)
     }
 
+    /// idle 和 unknown 都不能证明轮次已经结束, 此时仍需等待上游确认
     var isTerminal: Bool {
         switch self {
         case .completed, .interrupted, .failed: true

@@ -6,7 +6,7 @@ nonisolated struct HistoryEventRecord: Codable, Equatable {
 
     static let schemaVersion = 1
     let schemaVersion: Int
-    /// 采集记录的时间, 历史回填时可能晚于业务事件时间
+    /// 回填时 recordedAt 可能比事件晚几天, 按日聚合优先使用活动时间或用量归属日期
     let recordedAt: Date
     let context: ActivityDataContext?
     private let storedActivityData: ActivityDataRecord?
@@ -16,6 +16,7 @@ nonisolated struct HistoryEventRecord: Codable, Equatable {
         storedActivityData == nil ? .tokenUsage : .activityData
     }
 
+    /// 活动和用量共用一张事件表, 用来源前缀区分两类记录中相同的 ID
     var deduplicationID: String? {
         if let id = storedActivityData?.id {
             return "activityData:" + id

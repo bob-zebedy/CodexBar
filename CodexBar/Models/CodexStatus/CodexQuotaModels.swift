@@ -53,7 +53,7 @@ nonisolated struct CodexQuotaSnapshot: Equatable {
     }
 }
 
-/// 每种额度按 limit id 单独展示
+/// 界面按 limitID 区分额度, 服务端省略名称时也用它作为标题
 nonisolated struct CodexQuotaLimitSnapshot: Equatable, Identifiable {
     let limitID: String
     let limitName: String?
@@ -92,7 +92,7 @@ nonisolated enum QuotaWindowKind: String, Equatable {
     case secondary
 }
 
-/// 主窗口和次窗口共用剩余百分比的计算规则
+/// 用 kind 标识额度窗口, 周期长短由服务端返回的分钟数决定
 nonisolated struct QuotaWindow: Equatable, Identifiable {
     let kind: QuotaWindowKind
     let windowDurationMins: Int?
@@ -107,6 +107,7 @@ nonisolated struct QuotaWindow: Equatable, Identifiable {
         Self.windowLabel(for: windowDurationMins)
     }
 
+    /// 缺少用量时这里也返回 0, 判断额度是否用尽前先检查 hasData
     var remainingPercent: Int {
         guard let usedPercent else {
             return 0
@@ -170,7 +171,7 @@ nonisolated struct AccountRateLimitsResponse: Decodable {
     }
 }
 
-/// 可用次数和凭证明细分开返回, 有次数时也可能缺少明细
+/// 可用次数和凭证明细分开返回, 仅凭次数无法判断哪张凭证即将过期
 nonisolated struct RateLimitResetCreditsSummary: Decodable {
     let availableCount: Int
     let credits: [RateLimitResetCredit]?
@@ -191,7 +192,8 @@ nonisolated struct RateLimitResetCreditsSummary: Decodable {
         .sorted()
     }
 
-    /// 只选取明确可用且给出了过期时间的 Codex 额度重置凭证
+    /// 仅保留状态为 available 且有过期时间的 codexRateLimits 凭证
+    /// 明细缺失时返回 nil, 有明细但没有符合条件的凭证时返回空数组
     var autoResetCandidates: [AutoResetCandidate]? {
         guard let credits else {
             return nil

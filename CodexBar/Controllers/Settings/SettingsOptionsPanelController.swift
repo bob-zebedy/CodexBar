@@ -2,7 +2,7 @@ import AppKit
 import Combine
 import SwiftUI
 
-/// 设置窗口右侧的子选项面板, 同一时刻只展开一个
+/// 一次只展开一个设置子面板, 优先显示在窗口右侧, 右侧放不下时尝试左侧
 enum SettingsOptionsPanel: CaseIterable, Hashable {
     case mainPanel
     case menuBarIndicator
@@ -13,7 +13,6 @@ enum SettingsOptionsPanel: CaseIterable, Hashable {
 }
 
 /// AppSettingsView 发出请求, SettingsWindowController 决定展开或收起哪个子面板
-/// 子面板的顶边对齐主开关行
 enum SettingsOptionsPanelAction {
     case toggle(panel: SettingsOptionsPanel, anchorProvider: ScreenFrameProvider)
     case close(panel: SettingsOptionsPanel)
@@ -176,7 +175,6 @@ final class SettingsOptionsPanelController {
             return
         }
         (panel as? KeyableBorderlessPanel)?.sharedUndoManager = window.undoManager
-        // validFittingSize 已测过面板, 之后只调整了主窗口, 可以沿用这次测量
         let windowSurfaceFrame = SidePanelSupport.contentScreenFrame(for: contentView, in: window) ?? window.frame
         let screen = window.screen ?? NSScreen.main
         let visibleFrame = screen?.visibleFrame ?? windowSurfaceFrame
@@ -184,7 +182,7 @@ final class SettingsOptionsPanelController {
             anchorProvider.currentScreenFrame(in: window),
             menuSurfaceFrame: windowSurfaceFrame
         )
-        // clampsToSurfaceBottom 设为 false, 保持顶边对齐主开关行, 允许底边超出设置窗口
+        // 优先对齐锚点行的顶边, 允许面板底边超出设置窗口
         let position = SidePanelSupport.anchoredPosition(
             panelSize: panelSize,
             menuSurfaceFrame: windowSurfaceFrame,
@@ -263,8 +261,7 @@ final class SettingsOptionsPanelController {
             return
         }
 
-        // 改变窗口高度时同时移动原点, 让顶边始终对齐主开关行
-        // 单独修改 size 会固定底边, 导致顶边偏移
+        // 只改高度会固定底边, 同时移动原点才能保留原顶边, 超出屏幕时再调整
         var targetFrame = panel.frame
         let topEdge = targetFrame.maxY
         targetFrame.size = size

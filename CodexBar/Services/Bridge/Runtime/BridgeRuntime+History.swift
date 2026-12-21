@@ -56,7 +56,12 @@ nonisolated struct BridgeHistoryRetry {
 }
 
 extension BridgeRuntime {
-    func recoverHistoryIfNeeded(record: BridgeTaskRecord, turn: String, state: BridgeTurnStatus, knownEntry: BridgeJSON?) throws -> BridgeHistoryStatus {
+    func recoverHistoryIfNeeded(
+        record: BridgeTaskRecord,
+        turn: String,
+        state: BridgeTurnStatus,
+        knownEntry: BridgeJSON?
+    ) throws -> BridgeHistoryStatus {
         var buffer = ensureBuffer(turn, task: record.id)
         if deletedThreads.contains(record.id) {
             if state == .completed, buffer.answer == nil, !buffer.terminalHistoryRead {
@@ -86,6 +91,7 @@ extension BridgeRuntime {
         } catch is CancellationError {
             throw CancellationError()
         } catch let failure as BridgeFailure where failure.code != "bridge_reconnecting" {
+            // 重连无法修复循环游标或单条过大的记录, 停止对这份历史的自动重试
             if ["invalid_history_cursor", "history_item_too_large"].contains(failure.code) {
                 buffers[turn]?.historyUnavailable = true
                 buffers[turn]?.historyScan = nil
@@ -105,7 +111,13 @@ extension BridgeRuntime {
 
     // MARK: - 历史分页与答复核对
 
-    private func readHistory(record: BridgeTaskRecord, turn: String, state: BridgeTurnStatus, knownEntry: BridgeJSON?, buffer: BridgeTurnEvents) throws -> BridgeHistoryStatus {
+    private func readHistory(
+        record: BridgeTaskRecord,
+        turn: String,
+        state: BridgeTurnStatus,
+        knownEntry: BridgeJSON?,
+        buffer: BridgeTurnEvents
+    ) throws -> BridgeHistoryStatus {
         if state == .failed {
             if buffer.failureMessage == nil, !buffer.terminalHistoryRead {
                 guard let entry = try knownEntry ?? readTurn(in: record.id, .matching(turn)) else { return .unavailable }
@@ -126,6 +138,7 @@ extension BridgeRuntime {
             var scan = try buffer.historyScan ?? beginHistoryScan(record: record, turn: turn, originByItem: saved?.originByItem, state: state)
             var reader: (any BridgeUpstream)?
             defer { reader?.closeImmediately() }
+            // 每页读完都保存游标, 一次只读有限页, 让其他工具调用有机会继续执行
             for _ in 0 ..< 16 {
                 guard let origin = scan.turns.last else { break }
                 let page = try historyPage(task: record.id, turn: turn, origin: origin, scan: &scan, reader: &reader, budget: budget)
@@ -137,6 +150,7 @@ extension BridgeRuntime {
                     guard let saved else { continue }
                     try recoverQuestion(item, in: origin, for: record, turn: turn, saved: saved, scan: &scan)
                 }
+                // 只补正文时遇到 final_answer 即可停下, 核对提问还要继续查找答复
                 if !questions, scan.answer?.isExplicit == true {
                     scan.turns.removeAll()
                     break
@@ -179,7 +193,14 @@ extension BridgeRuntime {
         }
     }
 
-    private func historyPage(task: String, turn: String, origin: String, scan: inout BridgeHistoryScan, reader: inout (any BridgeUpstream)?, budget: AppServerRequestBudget) throws -> BridgeJSON {
+    private func historyPage(
+        task: String,
+        turn: String,
+        origin: String,
+        scan: inout BridgeHistoryScan,
+        reader: inout (any BridgeUpstream)?,
+        budget: AppServerRequestBudget
+    ) throws -> BridgeJSON {
         var params: [String: BridgeJSON] = ["threadId": .string(task), "turnId": .string(origin), "sortDirection": "desc"]
         if let cursor = scan.cursor {
             params["cursor"] = .string(cursor)
@@ -207,7 +228,12 @@ extension BridgeRuntime {
         }
     }
 
-    private func beginHistoryScan(record: BridgeTaskRecord, turn: String, originByItem: [String: String]?, state: BridgeTurnStatus) throws -> BridgeHistoryScan {
+    private func beginHistoryScan(
+        record: BridgeTaskRecord,
+        turn: String,
+        originByItem: [String: String]?,
+        state: BridgeTurnStatus
+    ) throws -> BridgeHistoryScan {
         var turns = originByItem.map { Set($0.values).subtracting([turn]).sorted() } ?? []
         turns.append(turn)
         // 表单答复可能开启新轮次, 在紧接的下一轮按题目标识和回复摘要核对提交

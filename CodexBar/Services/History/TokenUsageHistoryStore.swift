@@ -114,6 +114,7 @@ nonisolated struct TokenUsageHistorySnapshot {
     let aggregates: [TokenUsageAggregate]
     let coverage: TokenUsageReplayCoverage
 
+    /// 本地可展示上次计算的结果, 上传只取已处理完全部观测的日期
     var uploadableAggregates: [TokenUsageAggregate] {
         aggregates.filter { coverage.isComplete(for: $0.date) }
     }

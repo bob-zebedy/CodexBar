@@ -203,6 +203,7 @@ final class AutoResetWakeScheduler {
         }
     }
 
+    /// 时间戳 0 表示取消, 只有 Helper 确认后才能把本地计划标为已清除
     private func cancelOwnedSchedule(reason: String) async -> Bool {
         for delay in PowerHelperConfiguration.wakeCancellationRetryDelays {
             if delay > .zero {

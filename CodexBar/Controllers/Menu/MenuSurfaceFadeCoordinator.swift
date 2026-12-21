@@ -1,6 +1,6 @@
 import AppKit
 
-/// 菜单开始新的淡入或淡出时, 取消上一轮的收尾任务
+/// 快速开合菜单时取消上一次动画的收尾任务, 避免旧的淡出回调关掉刚打开的面板
 @MainActor
 final class MenuSurfaceFadeCoordinator {
     private let contentViewProvider: () -> NSView?

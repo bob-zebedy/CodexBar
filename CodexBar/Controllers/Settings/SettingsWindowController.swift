@@ -145,7 +145,7 @@ final class SettingsWindowController: HostingWindowController {
 
     static func makeWindow(hosting controller: NSHostingController<some View>) -> AuxiliaryHostingWindow {
         controller.sizingOptions = []
-        // NSHostingView 直接作为窗口内容时仍会改写窗口尺寸约束, 用普通容器隔离这条布局反馈路径
+        // 即使清空 sizingOptions, NSHostingView 直接作为窗口内容时仍会改写尺寸约束, 因此外面包一层 NSView
         let container = NSViewController()
         container.view = NSView(frame: NSRect(origin: .zero, size: Metrics.initialContentSize))
         container.addChild(controller)
@@ -209,7 +209,7 @@ final class SettingsWindowController: HostingWindowController {
         return controller
     }
 
-    /// 收起时只处理已创建的子面板
+    /// 收起时只查询已创建的子面板, 避免为了隐藏一个从未打开的面板去创建窗口
     private func existingOptionsPanelController(
         _ panel: SettingsOptionsPanel
     ) -> SettingsOptionsPanelController? {
@@ -371,7 +371,7 @@ final class SettingsWindowController: HostingWindowController {
         optionsDismissedByClick = nil
     }
 
-    /// 各子面板共用右侧位置, 先收起旧面板并跳过退场动画, 避免两段动画重叠
+    /// 切换子面板时立即收起旧面板, 避免退场和入场动画重叠
     private func handleOptionsAction(_ action: SettingsOptionsPanelAction) {
         switch action {
         case let .toggle(panel, anchorProvider):

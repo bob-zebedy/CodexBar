@@ -8,6 +8,7 @@ nonisolated struct AppServerWebSocketTests {
     func handshakeEndsExactlyBeforeFirstFrame(path: String) throws {
         let server = try AppServerWebSocketFixture(handshakePath: path, handshakeResponse: { accept in
             var bytes = Data("HTTP/1.1 101 \r\nuPgRaDe: WebSocket\r\nConnection: keep-alive\r\nconnection:\tUPGRADE, , custom-option\r\nsec-websocket-accept: \t\(accept)\t\r\nX-Padding: ".utf8)
+            // 让握手结束符刚好落在头部长度上限, 最后一个换行和首帧一起发送, 检查读取边界
             bytes.append(Data(repeating: 255, count: 16384 - bytes.count - 4))
             bytes.append(contentsOf: [13, 10, 13])
             return bytes
@@ -102,6 +103,7 @@ nonisolated struct AppServerWebSocketTests {
         let slowServer = try AppServerWebSocketFixture { peer in
             try peer.sendBytes(frame.prefix(offset))
             partialSent.signal()
+            // 等另一条连接答完审批才发剩余字节, 如果读取半帧时一直阻塞, 两边就会相互等待
             try #require(answered.wait(timeout: .now() + 3) == .success)
             let probe = try peer.readMessage()
             try peer.sendBytes(frame.dropFirst(offset))

@@ -182,6 +182,7 @@ unmount_app_dmgs() {
 
     for ((index = 0; index < image_count; index++)); do
         image_path="$(plutil -extract "images.${index}.image-path" raw -expect string "${image_info}")"
+        # Match the backing image name because a mounted volume can acquire a numeric suffix
         case "${image_path##*/}" in
             "${APP_NAME}.dmg"|"${APP_NAME}-v"*.dmg|"${APP_NAME}-"*-layout-rw.dmg)
             ;;

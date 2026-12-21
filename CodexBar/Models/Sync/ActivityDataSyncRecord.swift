@@ -154,7 +154,7 @@ nonisolated struct ActivityDataSyncRecord: SyncCacheRecord {
             let date = try container.decode(String.self, forKey: .date)
             try StorageVersion.require(schemaVersion, current: Self.schemaVersion, name: "ActivityDataAggregate")
             try AggregationVersion.require(aggregationVersion, current: AggregationVersion.activityData, name: "activityData")
-            // 旧版缓存可能省略分组字段, 读取时保留空映射的缺省值
+            // 旧缓存可缺少项目和模型分组, 补空字典时仍保留各项计数的缺失状态
             let counts = try ActivityDataCounts(from: container.superDecoder(forKey: .activityData), requiresBreakdown: false)
             try self.init(
                 deviceID: deviceID,

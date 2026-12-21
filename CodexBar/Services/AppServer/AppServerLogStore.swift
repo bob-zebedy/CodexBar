@@ -115,7 +115,15 @@ final nonisolated class AppServerLogStore: @unchecked Sendable {
     // MARK: - 写入交互日志
 
     func beginRequest(method: String, payload: String, connection: Connection? = nil, source: AppServerLogEntry.Source = .request) -> UUID {
-        let entry = AppServerLogEntry(id: UUID(), connection: connection?.name, requestedAt: Date(), source: source, status: .pending, method: method, request: payload)
+        let entry = AppServerLogEntry(
+            id: UUID(),
+            connection: connection?.name,
+            requestedAt: Date(),
+            source: source,
+            status: .pending,
+            method: method,
+            request: payload
+        )
         append(entry, bodyRetention: connection?.bodyRetention ?? .standard)
         return entry.id
     }
@@ -194,6 +202,7 @@ final nonisolated class AppServerLogStore: @unchecked Sendable {
 
     // MARK: - 分页查询与清空
 
+    /// 历史页按首次写入的位置向前翻, 请求收到响应后仍留在原来的位置
     func page(before position: Int64? = nil, limit: Int = 100, methods: Set<String> = []) async throws -> AppServerLogPage {
         try await perform { storage in
             let limit = min(max(1, limit), storage.limits.pageEntries)
@@ -209,6 +218,7 @@ final nonisolated class AppServerLogStore: @unchecked Sendable {
         }
     }
 
+    /// 请求补上响应后位置不变, 按 revision 刷新才能读到旧页里发生的更新
     func changes(since revision: Int64, methods: Set<String> = []) async throws -> AppServerLogPage {
         try await perform { storage in
             let stats = try storage.stats()
@@ -273,6 +283,7 @@ final nonisolated class AppServerLogStore: @unchecked Sendable {
                 let statement = try storage.prepare("SELECT position, payload, id FROM entries WHERE id = ?")
                 defer { sqlite3_finalize(statement) }
                 try storage.bind(id.uuidString, to: statement, at: 1)
+                // 请求等待期间可能已被清空或按保留期删除, 迟到的响应不能重新创建日志
                 guard try storage.step(statement) == SQLITE_ROW, var entry = storage.decode(statement, skipCorrupt: true) else { return }
                 entry.status = status
                 entry.detail = detail
@@ -496,7 +507,11 @@ final nonisolated class AppServerLogStore: @unchecked Sendable {
         let statement = try prepare("SELECT revision, generation, total FROM metadata")
         defer { sqlite3_finalize(statement) }
         guard try step(statement) == SQLITE_ROW else { throw failure() }
-        return Statistics(revision: sqlite3_column_int64(statement, 0), generation: sqlite3_column_int64(statement, 1), total: Int(sqlite3_column_int64(statement, 2)))
+        return Statistics(
+            revision: sqlite3_column_int64(statement, 0),
+            generation: sqlite3_column_int64(statement, 1),
+            total: Int(sqlite3_column_int64(statement, 2))
+        )
     }
 
     // 正文以 BLOB 保存, 查询时显式转为文本再读取 JSON 字段

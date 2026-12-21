@@ -7,6 +7,7 @@ nonisolated struct BridgeApprovalOptions {
         case session = "allow_session"
         case always = "allow_always"
 
+        /// 单次和本轮授权都省略 persist, 只有会话授权和永久授权需要上游记住选择
         var persistence: BridgeJSON? {
             switch self {
             case .session: "session"
@@ -27,6 +28,7 @@ nonisolated struct BridgeApprovalOptions {
         usesChinese ? "其他" : "Other"
     }
 
+    /// 只翻译客户端显示的标题, 回传的选项值与界面语言无关
     func schema(for scopes: [Scope]) -> BridgeJSON {
         var choices = scopes.map { scope -> BridgeJSON in
             let title: String = switch scope {

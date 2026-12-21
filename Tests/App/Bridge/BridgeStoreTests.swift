@@ -108,6 +108,7 @@ struct BridgeStoreTests {
         try store.beginFirstTurn(key)
         let cursor = BridgeCursor(epoch: UUID(), task: task.id, turn: "turn", sequence: 0)
         task.updateTurn(cursor.turn, status: .completed, at: expired)
+        // 只拦截回执更新, 验证失败后任务仍停在原状态, 重试也拿不到成功回执
         try store.db.run("""
         CREATE TEMP TRIGGER fail_receipt BEFORE UPDATE ON operations
         BEGIN SELECT RAISE(ABORT, 'fixture'); END
@@ -119,7 +120,15 @@ struct BridgeStoreTests {
         #expect(unknown?.detail == task.id)
         try store.db.run("DROP TRIGGER fail_receipt")
         try store.complete(key, cursor: cursor, task: task)
-        let active = BridgeTaskRecord(id: "running", configurationID: configurationID, workspace: "/fixture", title: "", latestTurnID: "active-turn", status: .running, updated: expired)
+        let active = BridgeTaskRecord(
+            id: "running",
+            configurationID: configurationID,
+            workspace: "/fixture",
+            title: "",
+            latestTurnID: "active-turn",
+            status: .running,
+            updated: expired
+        )
         try store.insertTask(active)
         let expiredQuestion = try BridgeOperationKey.question(configurationID, task: task.id, origin: cursor.turn, item: "question")
         let activeQuestion = try BridgeOperationKey.question(configurationID, task: active.id, origin: "active-turn", item: "question")

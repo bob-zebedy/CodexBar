@@ -98,6 +98,7 @@ nonisolated struct BridgePendingRequest {
         requiredModes?.isSubset(of: modes) == true
     }
 
+    /// 投递结果未确认时暂停作答, 已完成轮次的异步提问还要等历史补读确认是否已有答复
     func isReady(state: BridgeTurnStatus, history: BridgeHistoryStatus) -> Bool {
         !submissionUncertain && (!isMessageQuestion || state != .completed || history == .ready)
     }
@@ -199,6 +200,7 @@ nonisolated struct BridgePendingRequests {
         open[requestID]?.presentations[id] = presentation
     }
 
+    /// 同一请求可能在多个客户端展示, 切换阶段后旧表单的答复就失效了
     mutating func advance(_ id: String, to stage: BridgePendingRequest.Stage) {
         open[id]?.stage = stage
         for presentation in open[id]?.presentations.values ?? [:].values {
@@ -293,6 +295,7 @@ nonisolated struct BridgePendingRequests {
 }
 
 extension BridgeRuntime {
+    /// 等待表单期间其他客户端可能先答复, 返回时重新核对任务归属和表单阶段
     func presentWhilePending(
         _ form: BridgeJSON, task: String, requestID: String, configurationID: UUID,
         using presentForm: @escaping @Sendable (BridgeJSON) async throws -> BridgeJSON

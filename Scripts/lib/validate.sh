@@ -10,6 +10,7 @@ validate_power_helper_manager_distribution() {
     local entitlements=""
     local debugger_entitlement=""
 
+    # Check each slice explicitly, since inspecting only the host architecture can miss a signing mismatch
     for architecture in ${architectures}; do
         if ! details="$(codesign --display --verbose=4 --arch "${architecture}" "${manager_path}" 2>&1)"; then
             validation_fail "Power Helper manager ${architecture} signature metadata" "codesign could not read the signature" "${details}"
@@ -74,6 +75,7 @@ validate_final_app() {
     local manager_path="${contents_path}/Helpers/${manager_name}.app"
     local manager_executable="${manager_path}/Contents/MacOS/CodexBarPowerHelperManager"
     local power_helper_path="${manager_path}/Contents/Helpers/CodexBarPowerHelper"
+    # SMAppService resolves the daemon plist inside the manager app that registers it
     local launch_daemons_path="${manager_path}/Contents/Library/LaunchDaemons"
     local embedded_profile="${contents_path}/embedded.provisionprofile"
     local validation_dir="${TEMP_ROOT}/validation"
@@ -497,6 +499,7 @@ validate_final_app() {
             return 1
         fi
 
+        # A profile can list several certificates, and the one used to sign the app can appear anywhere in the list
         for ((profile_certificate_index = 0; profile_certificate_index < profile_certificate_count; profile_certificate_index++)); do
             profile_certificate_path="${validation_dir}/profile-certificate-${profile_certificate_index}.der"
             if ! plutil -extract "DeveloperCertificates.${profile_certificate_index}" raw -o - "${profile_plist}" |

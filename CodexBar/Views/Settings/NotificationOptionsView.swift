@@ -1,7 +1,6 @@
 import AppKit
 import SwiftUI
 
-/// 通知子选项面板, 挂在设置窗口右侧, 顶边对齐设置页的通知主开关行
 /// 通知开启时展开音效子行, 关闭时连同占位一起收起
 struct NotificationOptionsView: View {
     @ObservedObject var notificationSettings: NotificationSettings
@@ -171,7 +170,9 @@ struct NotificationOptionsView: View {
         )
     }
 
-    /// 自动重置关闭时, 通知开关显示为关闭并置灰, 不修改持久化的 isAutoResetEnabled
+    // 自动重置, 低电量保护或防睡眠时限不可用时, 对应的通知开关置灰并显示为关闭
+    // 用户的通知偏好保持不变
+
     private var autoResetNotificationRow: some View {
         let isFeatureEnabled = autoResetSettings.isEnabled
         let isDisplayedOn = isFeatureEnabled && notificationSettings.isAutoResetEnabled
@@ -191,8 +192,6 @@ struct NotificationOptionsView: View {
         )
     }
 
-    /// 可用性由 KeepAliveController 统一判定, 不可用时将通知开关显示为关闭并禁用交互
-    /// 仅调整展示状态, 保留持久化的 isLowBatteryEnabled
     private var lowBatteryRow: some View {
         let isProtectionOn = keepAliveController.isLowBatteryProtectionEnabled
         let isDisplayedOn = isProtectionOn && notificationSettings.isLowBatteryEnabled
@@ -212,8 +211,6 @@ struct NotificationOptionsView: View {
         )
     }
 
-    /// 防睡眠关闭或时长设为无限制时, 通知开关显示为关闭并置灰, 不修改持久化的 isKeepAliveLimitEnabled
-    /// 与低电量通知一样, 可用性由 KeepAliveController 判定
     private var keepAliveLimitRow: some View {
         let hasLimit = keepAliveController.isMaximumDurationEnabled
         let isDisplayedOn = hasLimit && notificationSettings.isKeepAliveLimitEnabled

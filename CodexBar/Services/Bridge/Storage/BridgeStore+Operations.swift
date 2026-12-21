@@ -85,6 +85,7 @@ nonisolated extension BridgeStore {
         }
     }
 
+    /// 发请求前先撤掉可以安全重试的标记, 否则发送后进程退出会导致首轮被重复投递
     func beginFirstTurn(_ key: BridgeOperationKey) throws {
         try db.updateOne("""
         UPDATE operations SET status = 'pending', error = NULL
@@ -92,6 +93,7 @@ nonisolated extension BridgeStore {
         """, key.bindings)
     }
 
+    /// 回执与任务轮次在同一事务中更新, 重试读到成功回执时也能查到对应的任务状态
     func complete(_ key: BridgeOperationKey, cursor: BridgeCursor, task: BridgeTaskRecord?, beforeTurnUpdate: () throws -> Void = {}) throws {
         try db.transaction {
             try beforeTurnUpdate()

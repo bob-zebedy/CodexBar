@@ -78,7 +78,14 @@ actor SyncDatabaseFixture: SyncDatabase {
         changesRecord = Self.copy(record)
     }
 
-    init(nextChangesError: CKError.Code? = nil, changesFail: Bool = false, failingName: String? = nil, failingDate: String? = nil, readFailure: Bool = false, uploadFailure: CKError.Code = .constraintViolation) {
+    init(
+        nextChangesError: CKError.Code? = nil,
+        changesFail: Bool = false,
+        failingName: String? = nil,
+        failingDate: String? = nil,
+        readFailure: Bool = false,
+        uploadFailure: CKError.Code = .constraintViolation
+    ) {
         self.nextChangesError = nextChangesError
         self.changesFail = changesFail
         self.failingName = failingName
@@ -87,6 +94,7 @@ actor SyncDatabaseFixture: SyncDatabase {
         self.uploadFailure = uploadFailure
     }
 
+    /// CKRecord 是引用类型, 直接返回原对象会让尚未保存的修改出现在下次读取中
     private nonisolated static func copy(_ record: CKRecord) -> CKRecord {
         record.copy() as? CKRecord ?? record
     }
@@ -134,6 +142,7 @@ actor SyncDatabaseFixture: SyncDatabase {
         deletedIDs.append(contentsOf: ids)
         for id in ids {
             stored[id] = nil
+            // 先删除再报网络错误, 模拟云端已经生效但确认消息丢失
             if deletionFails {
                 deletionFails = false
                 throw CKError(.networkFailure)
@@ -142,12 +151,21 @@ actor SyncDatabaseFixture: SyncDatabase {
         return (saved, Dictionary(uniqueKeysWithValues: ids.map { ($0, .success(())) }))
     }
 
-    func records(matching query: CKQuery, inZoneWith _: CKRecordZone.ID?, desiredKeys _: [CKRecord.FieldKey]?, resultsLimit _: Int) async throws -> QueryPage {
+    func records(
+        matching query: CKQuery,
+        inZoneWith _: CKRecordZone.ID?,
+        desiredKeys _: [CKRecord.FieldKey]?,
+        resultsLimit _: Int
+    ) async throws -> QueryPage {
         queryCount += 1
         return (stored.values.filter { $0.recordType == query.recordType }.map { ($0.recordID, .success(Self.copy($0))) }, nil)
     }
 
-    func records(continuingMatchFrom _: CKQueryOperation.Cursor, desiredKeys _: [CKRecord.FieldKey]?, resultsLimit _: Int) async throws -> QueryPage {
+    func records(
+        continuingMatchFrom _: CKQueryOperation.Cursor,
+        desiredKeys _: [CKRecord.FieldKey]?,
+        resultsLimit _: Int
+    ) async throws -> QueryPage {
         ([], nil)
     }
 

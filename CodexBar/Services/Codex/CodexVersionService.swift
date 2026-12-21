@@ -1,7 +1,7 @@
 import Foundation
 import os
 
-/// 设置页版本区域的完整快照
+/// 本机 Codex 安装版本的检测结果和刷新时间
 nonisolated struct CodexVersionSnapshot: Equatable {
     let installedItems: [CodexVersionItem]
     let refreshedAt: Date

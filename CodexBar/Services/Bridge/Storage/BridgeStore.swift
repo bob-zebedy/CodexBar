@@ -191,6 +191,7 @@ final nonisolated class BridgeStore {
         }
     }
 
+    /// 活跃任务不按时间清理, 任务仍在时还要保留投递结果待确认的提问记录
     @discardableResult
     func prune(now: Date) throws -> Set<String> {
         let cutoff: [BridgeSQLite.Value] = try [.integer(Self.milliseconds(now.addingTimeInterval(-Self.retention)))]

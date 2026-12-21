@@ -135,7 +135,14 @@ struct ActivityCardInteractionView: NSViewRepresentable {
         }
 
         @discardableResult
-        func scroll(delta: CGFloat, timestamp: TimeInterval, phase: NSEvent.Phase, momentum: NSEvent.Phase = [], precise: Bool = true, inside: Bool = true) -> Bool {
+        func scroll(
+            delta: CGFloat,
+            timestamp: TimeInterval,
+            phase: NSEvent.Phase,
+            momentum: NSEvent.Phase = [],
+            precise: Bool = true,
+            inside: Bool = true
+        ) -> Bool {
             // 只在手势开始时检查命中, 即使卡片缩小后指针落在外面, 本轮滑动仍可完成
             guard isEnabled, ownsGesture || inside else { return false }
             if phase.contains(.cancelled) {

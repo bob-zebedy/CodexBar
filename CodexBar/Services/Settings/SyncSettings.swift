@@ -3,7 +3,7 @@ import Combine
 import Foundation
 import os
 
-/// 设置页的跨设备同步状态
+/// 保存用户的同步选择, iCloud 暂时不可用时只暂停同步, 保留原来的开关值
 @MainActor
 final class SyncSettings: ObservableObject {
     @Published private(set) var isEnabled: Bool

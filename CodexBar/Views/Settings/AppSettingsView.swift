@@ -667,6 +667,8 @@ private extension AppSettingsView {
         )
     }
 
+    // MARK: - iCloud 同步
+
     var syncRow: some View {
         SettingsRowWithCaption(syncCaption) {
             SettingsToggleRow(
@@ -800,6 +802,7 @@ private extension AppSettingsView {
     }
 
     func requestHistoryRebuild() {
+        // 确认框和实际重建共用这份日期列表, 避免等待确认期间选择发生变化
         let dateKeys = selectedRebuildDateKeys
         guard let range = selectedRebuildRange, !dateKeys.isEmpty else { return }
         confirmation.present(
@@ -878,7 +881,6 @@ private extension AppSettingsView {
 
     // MARK: - 通知
 
-    /// 主开关行保留在设置窗口内, 子选项在右侧子面板中展开
     var notificationRow: some View {
         let caption = notificationSettings.authorizationMessage.map {
             SettingsStatusCaption(message: $0, action: notificationSettings.needsAuthorization ? .openNotificationSettings : nil)

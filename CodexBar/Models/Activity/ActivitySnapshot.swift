@@ -7,7 +7,7 @@ nonisolated enum ActivityRetention {
     static let terminalDisplayWindow: TimeInterval = 10 * 60
 }
 
-/// 正在运行或等待回应的任务摘要
+/// 运行和等待共用同一份任务摘要, 开始时间缺失时保留未知耗时
 nonisolated struct ActivityTaskSnapshot: Equatable, Identifiable {
     let id: UUID
     let projectName: String?
@@ -26,7 +26,7 @@ nonisolated struct ActivityTaskSnapshot: Equatable, Identifiable {
 /// 轮次结束后生成的记录, 仅凭这条记录无法判断任务是否成功
 nonisolated struct ActivityCompletion: Equatable, Identifiable {
     let id: UUID
-    // 延续运行期间的 UI 状态, 终态记录仍使用独立的 id
+    // 卡片用 taskID 延续运行时的交互状态, 用 id 区分每条结束记录
     var taskID: UUID?
     let projectName: String?
     let modelName: String?
@@ -86,7 +86,7 @@ nonisolated struct ProtectionNotice: Equatable, Sendable {
 
 /// UI 只读取该快照, 不直接读取或解释活动事件
 nonisolated struct ActivitySnapshot: Equatable {
-    /// 这里只记录等待审批的任务
+    /// 这里只收录等待审批的任务, 等待输入的任务仍保留在 runningTasks 中
     let approvalWaitingTasks: [ActivityTaskSnapshot]
     let runningTasks: [ActivityTaskSnapshot]
     let recentCompletions: [ActivityCompletion]
@@ -99,7 +99,7 @@ nonisolated struct ActivitySnapshot: Equatable {
         recentTerminations: []
     )
 
-    /// 面板还把等待其他交互的任务列为等待, 即使这类交互不阻塞执行
+    /// 面板把所有待回应的任务归到等待区, 包括仍能继续执行的异步提问
     var panelWaitingTasks: [ActivityTaskSnapshot] {
         approvalWaitingTasks + runningTasks.filter { $0.presentation?.waiting != nil }
     }
@@ -108,7 +108,7 @@ nonisolated struct ActivitySnapshot: Equatable {
         runningTasks.filter { $0.presentation?.waiting == nil }
     }
 
-    /// 通知和防睡眠只把审批和阻塞执行的输入请求算作等待
+    /// 通知和防睡眠只看会阻塞执行的等待, 异步提问期间仍按运行中处理
     var blockingWaitingTaskIDs: Set<UUID> {
         Set(approvalWaitingTasks.map(\.id)).union(
             runningTasks.lazy.filter { $0.presentation?.hasBlockingInputRequest == true }.map(\.id)

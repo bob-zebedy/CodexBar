@@ -43,7 +43,8 @@ nonisolated struct BridgePermissions: Codable, Equatable, Sendable {
     var approval = Approval.ask
     var approvalsReviewer = Reviewer.user
     var writableRoots: [String] = []
-    /// 缺少此字段使用普通 Bridge 线程
+    /// 完全访问且自动拒绝审批时, 只有显式开启此选项才允许提问
+    /// 旧配置缺少此字段时仍按普通线程处理
     var allowsInteractiveInput: Bool?
 
     var supportsInputException: Bool {
@@ -109,6 +110,7 @@ nonisolated struct BridgePermissions: Codable, Equatable, Sendable {
             if protectedDirectories.contains(where: { workspace.hasPrefix($0 + "/") }) {
                 filesystem[workspace] = "none"
             }
+            // 保存配置后目录可能被替换成符号链接, 使用前重新核对实际路径
             for root in writableRoots {
                 guard CodexPaths.canonicalPath(root) == root,
                       (try? URL(fileURLWithPath: root).resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else {
@@ -127,6 +129,7 @@ nonisolated struct BridgePermissions: Codable, Equatable, Sendable {
         return options
     }
 
+    /// 以上游返回的工作目录和实际权限为准, 配置写入成功仍可能有策略未生效
     func validate(_ result: BridgeJSON, workspace: String) throws {
         let policy = result["sandbox"]
         guard result["cwd"].text.map(CodexPaths.canonicalPath) == workspace, result["approvalPolicy"].text == approval.rawValue,
